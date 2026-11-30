@@ -44,7 +44,7 @@ Limits:
 ## 1. Install for yourself (all projects)
 
 ```bash
-claude plugin marketplace add hoanganhnvnb/engineering-team-kit
+claude plugin marketplace add anhiiro/engineering-team-kit
 claude plugin install engineering-team@engineering-team-kit
 ```
 
@@ -62,7 +62,7 @@ The repository is also its own marketplace. Releases are git tags (`v0.1.0`, …
 To pin, add the marketplace at a tag:
 
 ```bash
-claude plugin marketplace add hoanganhnvnb/engineering-team-kit#v0.1.1
+claude plugin marketplace add anhiiro/engineering-team-kit#v0.1.1
 claude plugin install engineering-team@engineering-team-kit
 ```
 
@@ -78,7 +78,7 @@ Anyone who trusts the project folder gets asked to install it:
 {
   "extraKnownMarketplaces": {
     "engineering-team-kit": {
-      "source": { "source": "github", "repo": "hoanganhnvnb/engineering-team-kit" }
+      "source": { "source": "github", "repo": "anhiiro/engineering-team-kit" }
     }
   },
   "enabledPlugins": {
@@ -93,7 +93,7 @@ which writes the `enabledPlugins` entry for you.
 ## 4. Local development
 
 ```bash
-git clone https://github.com/hoanganhnvnb/engineering-team-kit ~/src/engineering-team-kit
+git clone https://github.com/anhiiro/engineering-team-kit ~/src/engineering-team-kit
 cd /path/to/some/project
 claude --plugin-dir ~/src/engineering-team-kit
 ```
@@ -141,7 +141,7 @@ Re-add the marketplace at the tag you want and reinstall:
 ```bash
 claude plugin uninstall engineering-team@engineering-team-kit
 claude plugin marketplace remove engineering-team-kit
-claude plugin marketplace add hoanganhnvnb/engineering-team-kit#v0.1.0
+claude plugin marketplace add anhiiro/engineering-team-kit#v0.1.0
 claude plugin install engineering-team@engineering-team-kit
 ```
 

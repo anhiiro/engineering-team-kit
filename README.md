@@ -6,8 +6,8 @@ A Claude Code plugin that implements a change, has it reviewed independently, te
 
 [Quick start](#quick-start) · [Commands](#commands) · [How it works](#how-it-works) · [Documentation](#documentation) · [Contributing](#contributing)
 
-[![CI](https://github.com/hoanganhnvnb/engineering-team-kit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/hoanganhnvnb/engineering-team-kit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hoanganhnvnb/engineering-team-kit)](https://github.com/hoanganhnvnb/engineering-team-kit/releases)
+[![CI](https://github.com/anhiiro/engineering-team-kit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/anhiiro/engineering-team-kit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/anhiiro/engineering-team-kit)](https://github.com/anhiiro/engineering-team-kit/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 
@@ -37,7 +37,7 @@ Requirements: Claude Code with plugin support (built and tested on 2.1.329), `gi
 gets commits only), and Python 3.12+ (found automatically; see [docs/install.md](docs/install.md) if it isn't).
 
 ```bash
-claude plugin marketplace add hoanganhnvnb/engineering-team-kit
+claude plugin marketplace add anhiiro/engineering-team-kit
 claude plugin install engineering-team@engineering-team-kit
 ```
 
@@ -145,7 +145,7 @@ recorded runs; see [docs/validation.md](docs/validation.md).
 ## Contributing
 
 ```bash
-git clone https://github.com/hoanganhnvnb/engineering-team-kit && cd engineering-team-kit
+git clone https://github.com/anhiiro/engineering-team-kit && cd engineering-team-kit
 bash scripts/selftest.sh        # manifests + unit and structure tests
 claude --plugin-dir .           # try it
 ```

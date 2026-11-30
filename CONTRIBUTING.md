@@ -9,7 +9,7 @@ Requirements: Claude Code 2.1.329 or newer and Python 3.12+. Node is optional; i
 only used by the e2e fixtures.
 
 ```bash
-git clone https://github.com/hoanganhnvnb/engineering-team-kit
+git clone https://github.com/anhiiro/engineering-team-kit
 cd engineering-team-kit
 bash scripts/selftest.sh        # plugin validation + all unit and structure tests
 claude --plugin-dir .           # try your changes in a session
