@@ -7,7 +7,7 @@ discriminatory language are not accepted in issues, pull requests, discussions o
 other project space.
 
 To report a problem, contact the maintainer privately through GitHub
-([@hoanganhnvnb](https://github.com/hoanganhnvnb)), or use the repository's private
+([@anhiiro](https://github.com/anhiiro)), or use the repository's private
 vulnerability reporting if the issue is sensitive. Reports are handled confidentially.
 The maintainer may remove content and restrict participation, following the
 Contributor Covenant's enforcement guidelines.

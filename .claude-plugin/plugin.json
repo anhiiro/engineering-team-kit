@@ -6,10 +6,10 @@
   "description": "A small AI engineering team for Claude Code: a Lead that sizes the work, plus developer, reviewer, QA and UX agents, an evidence-based review loop, and quality gates that refuse to pass what didn't run. Respects each project's own rules and skills.",
   "author": {
     "name": "Hoang Anh",
-    "url": "https://github.com/hoanganhnvnb"
+    "url": "https://github.com/anhiiro"
   },
-  "homepage": "https://github.com/hoanganhnvnb/engineering-team-kit",
-  "repository": "https://github.com/hoanganhnvnb/engineering-team-kit",
+  "homepage": "https://github.com/anhiiro/engineering-team-kit",
+  "repository": "https://github.com/anhiiro/engineering-team-kit",
   "license": "MIT",
   "keywords": [
     "claude-code",
