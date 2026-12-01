@@ -7,7 +7,7 @@ implement ─► review ─► findings ─► fix ─► re-test ─► re-revi
 ```
 
 One **cycle** = the developer addresses a batch of findings + the reviewer re-checks.
-Increment `cycles` in the ledger each time a fix batch goes back to a developer.
+`run phase implement` after a review or test phase increments `cycles` by itself; don't edit it by hand.
 
 ## Steps
 

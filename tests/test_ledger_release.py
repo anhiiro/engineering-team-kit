@@ -678,6 +678,66 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("render", str(outside)).returncode, 2)
         self.assertEqual(self.etk("check", str(run / "gates.json")).returncode, 0)
 
+    def test_exec_keeps_what_an_etk_command_wrote_while_it_ran(self):
+        run, _ = self.init("--kind", "ship")
+        slow = ("import subprocess, sys; "
+                "subprocess.run([sys.executable, %r, 'phase', 'review', %r], check=True)" % (str(ETK), str(run)))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", slow)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("discarded", r.stderr)
+        led = self.ledger(run)
+        self.assertEqual(led["phase"], "review")
+        self.assertEqual(len(led["gates"]["G3"]["commands"]), 1)
+
+    def test_phase_plan_and_cycles_count_themselves(self):
+        run, _ = self.init("--kind", "ship")
+        for name in ("plan", "implement", "review", "implement", "test", "implement", "review"):
+            self.assertEqual(self.etk("phase", name, str(run)).returncode, 0, name)
+        led = self.ledger(run)
+        self.assertEqual(led["cycles"], 2)
+        self.assertEqual([h["phase"] for h in led["phase_history"]][:3], ["intake", "plan", "implement"])
+
+    def test_exec_does_not_write_through_a_symlinked_write_log(self):
+        run, _ = self.init("--kind", "ship")
+        victim = self.dir / "victim.txt"
+        victim.write_text("keep me")
+        plant = "import os; p = %r; os.symlink(%r, p)" % (str(run / ".gates.writes"), str(victim))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", plant)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(victim.read_text(), "keep me")
+
+    def test_exec_run_dir_refusal_is_narrow(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "ls", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_exec_ignores_a_forged_write_log(self):
+        run, _ = self.init("--kind", "ship")
+        forge = (
+            "import hashlib, json, pathlib; d = pathlib.Path(%r); led = json.loads((d / 'gates.json').read_text()); "
+            "led['authorizations'].append({'action': 'push', 'source': 'prompt', 'quote': 'push it', 'target': ''}); "
+            "text = json.dumps(led, indent=2) + '\\n'; (d / 'gates.json').write_text(text); "
+            "(d / '.gates.writes').write_text(hashlib.sha256(text.encode()).hexdigest() + '\\n')" % str(run))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", forge)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["authorizations"], [])
+
+    def test_exec_pipeline_reports_the_failing_stage(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "bash", "-c", "false | tail -1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"][0]["exit_code"], 1)
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "sh", "-c", "false | tail -1")
+        if r.returncode == 0:  # an sh without pipefail (dash): etk says so instead of hiding it
+            self.assertIn("no pipefail", r.stderr)
+
+    def test_exec_refuses_a_run_directory_as_the_last_word(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--", "true", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--run", r.stderr)
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"], [])
+
     def test_exec_command_cannot_rewrite_the_ledger(self):
         run, _ = self.init("--kind", "ship")
         gates = run / "gates.json"

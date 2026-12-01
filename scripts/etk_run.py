@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -38,7 +39,13 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: no lock, the atomic replace still holds
+    fcntl = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import etk_profile  # noqa: E402  (same directory)
@@ -84,7 +91,7 @@ HARDENING_LAYERS = {"architecture", "static", "runtime", "prose", "none"}
 RUNTIME_TYPES = {"runtime", "e2e"}
 NEEDS_RUNTIME = {"build", "fix", "improve-ui", "ship"}
 # Release bookkeeping (phase, authorizations, actions, decisions). Old ledgers have none of it.
-PHASES = ["intake", "implement", "review", "test", "release", "deploy", "report", "done"]
+PHASES = ["intake", "plan", "implement", "review", "test", "release", "deploy", "report", "done"]
 RELEASE_ACTIONS = ["commit", "push", "pr", "merge", "tag", "deploy", "rollback"]
 AUTH_SOURCES = {"prompt", "answer", "profile"}
 PROFILE_OK = {"commit", "push", "pr"}            # a workflow profile may pre-authorize only these
@@ -662,6 +669,48 @@ def load(p: Path) -> dict:
         sys.exit(f"{p}: invalid JSON: {e}")
 
 
+# What a long `exec` keeps from an etk command that rewrote the ledger meanwhile. Never authorizations,
+# actions, decisions, gates or findings: a command could forge the digest log that vouches for the file.
+BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes")
+
+
+def benign_value(key: str, v) -> bool:
+    """A field copied from a ledger version a command could have forged must at least be well-formed."""
+    if key == "phase":
+        return v in PHASES
+    if key == "cycles":
+        return type(v) is int and 0 <= v <= 100
+    if key == "phase_history":
+        return (isinstance(v, list) and len(v) <= 500 and
+                all(isinstance(h, dict) and h.get("phase") in PHASES and isinstance(h.get("at"), str) for h in v))
+    if key == "notes":
+        return isinstance(v, list) and len(v) <= 500 and all(isinstance(n, str) and len(n) <= 2000 for n in v)
+    return False
+
+
+def with_pipefail(cmd: list[str]) -> list[str]:
+    """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
+    if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
+        if Path(cmd[0]).name in ("bash", "zsh"):
+            pre = "set -o pipefail; "
+        else:
+            pre = "(set -o pipefail) 2>/dev/null && set -o pipefail; "
+        return [cmd[0], "-c", pre + cmd[2], *cmd[3:]]
+    return cmd
+
+
+def pipeline_masks_exit(cmd: list[str]) -> bool:
+    """True for `sh -c '<a | b>'` where this sh has no pipefail, so b's exit code stands for the whole line."""
+    if len(cmd) < 3 or Path(cmd[0]).name not in ("sh", "dash") or cmd[1] != "-c":
+        return False
+    if not re.search(r"(?<!\|)\|(?!\|)", cmd[2]):
+        return False
+    try:
+        return subprocess.run([cmd[0], "-c", "set -o pipefail"], capture_output=True).returncode != 0
+    except OSError:
+        return False
+
+
 def cmd_exec(a) -> int:
     """Run a command and write what really happened into the gate: exit code, last output line."""
     if a.gate not in GATES:
@@ -671,17 +720,29 @@ def cmd_exec(a) -> int:
     if not cmd:
         print("usage: etk_run.py exec <gate> --type <type> -- <command...>", file=sys.stderr)
         return 2
+    last_word = cmd[-1].replace("\\", "/")
+    if (a.run is None and len(cmd) > 1 and re.fullmatch(r"\S*\.etk/runs/[^/\s]+/?", last_word)
+            and (Path(cmd[-1]) / "gates.json").is_file()):
+        print(f"the last word of the command, {cmd[-1]!r}, is a run directory: it would be passed to the "
+              f"command, not to etk. Did you mean `--run {cmd[-1]}` before the `--`? Nothing was run or recorded.",
+              file=sys.stderr)
+        return 2
     p = resolve(a.run)
     led = load(p)
     gate = led.get("gates", {}).get(a.gate) if isinstance(led.get("gates"), dict) else None
     if not isinstance(gate, dict) or not isinstance(gate.get("commands", []), list):
         print(f"{p}: gate {a.gate} is malformed; fix the ledger first", file=sys.stderr)
         return 2
+    if pipeline_masks_exit(cmd):
+        print("[etk] warning: this sh has no pipefail, so a failing stage before a `|` is not reflected in the "
+              "recorded exit code; use `bash -c` or drop the pipe", file=sys.stderr)
     before = json.loads(json.dumps(led))  # the ledger as the command found it
+    seen = etk_writes(p)  # digests of ledger versions etk itself wrote before the command started
     run_dir = p.parent.resolve()
     last = ""
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        proc = subprocess.Popen(with_pipefail(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
         for line in proc.stdout:
             sys.stdout.write(line)
             if line.strip():
@@ -692,16 +753,41 @@ def cmd_exec(a) -> int:
         print(last, file=sys.stderr)
     if p.parent.is_symlink() or p.parent.resolve() != run_dir:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
-    led, changed = merge_exec(before, read_after(p), a.gate)
-    if changed:
-        print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
-              "were discarded (only the Lead edits the ledger)", file=sys.stderr)
-    led["gates"][a.gate].setdefault("commands", []).append({
-        "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300], "recorded_by": "exec",
-    })
-    write_ledger(p, led)
+    with ledger_lock(p):
+        raw = read_raw(p)
+        by_etk = raw is not None and hashlib.sha256(raw.encode()).hexdigest() in (etk_writes(p) - seen)
+        led, changed = merge_exec(before, read_after(p), a.gate, BENIGN_FIELDS if by_etk else ())
+        if by_etk:
+            # an etk command (phase, ...) rewrote the ledger while this one ran. The digest log sits beside
+            # the ledger, so the command could have forged it: take only fields that grant nothing.
+            try:
+                newer = json.loads(raw)
+            except ValueError:
+                newer = None
+            if isinstance(newer, dict):
+                for key in BENIGN_FIELDS:
+                    if key in newer and benign_value(key, newer[key]):
+                        led[key] = newer[key]
+        if changed:
+            who = ("the ledger was edited during the command (by the command or by another etk call); "
+                   "everything but phase, notes and appended gate commands") if by_etk else \
+                "the command changed the ledger beyond appending gate commands; those changes"
+            print(f"[etk] {p}: {who} was discarded (only the Lead edits the ledger)" if by_etk else
+                  f"[etk] {p}: {who} were discarded (only the Lead edits the ledger)", file=sys.stderr)
+        led["gates"][a.gate].setdefault("commands", []).append({
+            "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
+            "recorded_by": "exec",
+        })
+        write_ledger(p, led)
     print(f"[etk] {a.gate}: recorded `{shlex.join(cmd)}` exit {rc} in {p}", file=sys.stderr)
     return rc
+
+
+def read_raw(p: Path) -> str | None:
+    try:
+        return p.read_text()
+    except OSError:
+        return None
 
 
 def read_after(p: Path):
@@ -711,7 +797,7 @@ def read_after(p: Path):
         return None
 
 
-def merge_exec(before: dict, after, gate_name: str) -> tuple[dict, bool]:
+def merge_exec(before: dict, after, gate_name: str, ignore: tuple = ()) -> tuple[dict, bool]:
     """The ledger to write after `exec`: the snapshot taken before the command ran, plus command
     records appended to gate `commands` lists while it ran (a nested `etk exec`).
 
@@ -735,28 +821,62 @@ def merge_exec(before: dict, after, gate_name: str) -> tuple[dict, bool]:
         kept["gates"][g]["commands"] = old + added
         added = [dict(c, recorded_by="nested-exec", nested_in=gate_name) for c in added]
         gate["commands"] = old + added
+    if ignore and isinstance(after, dict):
+        after = {k: v for k, v in after.items() if k not in ignore}
+        kept = {k: v for k, v in kept.items() if k not in ignore}
     return led, after != kept
+
+
+@contextlib.contextmanager
+def ledger_lock(p: Path):
+    """Serialize read-modify-write of one ledger across etk processes; held for a moment, never during `exec`."""
+    if fcntl is None:
+        yield
+        return
+    fd = os.open(p.parent / ".gates.lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        for _ in range(100):  # up to ~10 s: a command that holds the lock must not hang etk forever
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.1)
+        else:
+            refuse(f"{p.parent / '.gates.lock'} is held by another process; try again")
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def etk_writes(p: Path) -> set[str]:
+    """Digests of the ledger versions etk wrote (newest 50), kept beside the ledger."""
+    try:
+        return set((p.parent / ".gates.writes").read_text().split())
+    except OSError:
+        return set()
 
 
 def update_ledger(path: str | None, change) -> int:
     """Load, let `change` edit the ledger and return a confirmation line, then write it back.
     `change` calls refuse() on bad input before touching anything, so the file stays as it was."""
     p = resolve(path)
-    led = load(p)
-    if not isinstance(led, dict):
-        refuse(f"{p}: the ledger is not a JSON object; fix it first")
-    msg = change(led)
-    write_ledger(p, led)
+    with ledger_lock(p):
+        led = load(p)
+        if not isinstance(led, dict):
+            refuse(f"{p}: the ledger is not a JSON object; fix it first")
+        msg = change(led)
+        write_ledger(p, led)
     print(f"[etk] {msg}")
     return 0
 
 
 def write_ledger(p: Path, led: dict) -> None:
     """Replace the ledger atomically; a symlink planted at gates.json is replaced, never followed."""
+    text = json.dumps(led, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(led, indent=2) + "\n")
+            f.write(text)
         os.replace(tmp, p)
     except BaseException:
         try:
@@ -764,6 +884,16 @@ def write_ledger(p: Path, led: dict) -> None:
         except OSError:
             pass
         raise
+    try:
+        log = p.parent / ".gates.writes"
+        digests = (log.read_text().split() if log.is_file() and not log.is_symlink() else [])[-49:]
+        digests.append(hashlib.sha256(text.encode()).hexdigest())
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(digests) + "\n")
+        os.replace(tmp, log)  # replaces a planted symlink instead of writing through it
+    except OSError:
+        pass
 
 
 def ledger_list(led: dict, key: str) -> list:
@@ -779,9 +909,12 @@ def cmd_phase(a) -> int:
 
     def change(led):
         history = ledger_list(led, "phase_history")
+        back = a.name == "implement" and led.get("phase") in ("review", "test")
+        if back and type(led.get("cycles")) is int:  # a fix batch goes back to a developer: one more cycle
+            led["cycles"] += 1
         led["phase"] = a.name
         history.append({"phase": a.name, "at": now_iso()})
-        return f"phase: {a.name}"
+        return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
     return update_ledger(a.path, change)
 
 
@@ -1056,7 +1189,8 @@ def cmd_render(a) -> int:
             ev = f"{ev} ({cmds})"
         if gate.get("reason_code"):
             ev = f"[{gate['reason_code']}] {ev}"
-        print(f"| {g} {name} | {gate.get('status', '?')} | {ev.replace('|', '/')} |")
+        ev = ev.replace("|", "\\|")
+        print(f"| {g} {name} | {gate.get('status', '?')} | {ev} |")
     findings = [f for f in (led.get("findings") if isinstance(led.get("findings"), list) else []) if isinstance(f, dict)]
     if findings:
         print("\n| ID | Sev | Status | Location | Summary |\n|---|---|---|---|---|")
@@ -1065,14 +1199,14 @@ def cmd_render(a) -> int:
             summary = " ".join(str(f.get("actual", "")).split())[:90]
             if f.get("status") == "invalid":
                 summary = f"not a real finding: {' '.join(str(f.get('resolution', '')).split())[:90]}"
-            summary = summary.replace("|", "/")
-            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{f.get('location')}` | {summary} |")
+            summary = summary.replace("|", "\\|")
+            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{str(f.get('location')).replace('|', chr(92) + '|')}` | {summary} |")
     hard = [f for f in findings if isinstance(f.get("hardening"), dict) and f.get("status") != "invalid"]
     if hard:
         print("\n**Hardening proposals**")
         for f in hard:
             print(f"- {f.get('id')} [{f['hardening'].get('layer')}] {f['hardening'].get('proposal')}")
-    one_line = lambda v: " ".join(str(v).split()).replace("|", "/")
+    one_line = lambda v: " ".join(str(v).split()).replace("|", "\\|")
     auths = [x for x in (led.get("authorizations") if isinstance(led.get("authorizations"), list) else [])
              if isinstance(x, dict)]
     if auths:
