@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -119,7 +120,8 @@ DECISION_STATUSES = {"pending", "approved", "autonomous", "superseded"}
 MIN_QUOTE = 3
 RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
 # Evidence that says nothing: "see review", "ok", "n/a", "done"... (short and without a command or a path).
-PLACEHOLDER = re.compile(r"(see\b.*|xem\b.*|n/?a|tbd|todo|ok|okay|done|pass(ed)?|same as above|\.+|-+)", re.I)
+PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pass(ed)?( all)?|same as above|"
+                         r"looks? good|lgtm|verified|reviewed|all good|fine|\.+|-+)", re.I)
 TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
 
 
@@ -407,7 +409,11 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
             errors.append(f"G3: NOT_APPLICABLE on a {kind} run needs reason_code {sorted(G3_NA_REASONS)}; "
                           "if tests exist but can't run, that's BLOCKED")
         if st == "PASS" and g in COMMAND_BACKED:
-            cmds = [c for c in (gate.get("commands") or []) if not (isinstance(c, dict) and c.get("superseded") is True)]
+            cmds = [c for c in (gate.get("commands") or []) if not is_superseded(c)]
+            hidden = [c for c in (gate.get("commands") or []) if is_superseded(c) and c.get("exit_code") != 0]
+            if hidden:
+                warnings.append(f"{g}: {len(hidden)} failing command(s) were superseded; reasons: "
+                                + "; ".join(str(c.get("superseded_reason", ""))[:60] for c in hidden))
             if not cmds:
                 errors.append(f"{g}: PASS without any recorded command — tests that did not run cannot pass")
             for c in cmds:
@@ -736,6 +742,10 @@ def benign_value(key: str, v) -> bool:
     return False
 
 
+def is_superseded(c) -> bool:
+    return isinstance(c, dict) and c.get("superseded") is True
+
+
 def with_pipefail(cmd: list[str]) -> list[str]:
     """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
     if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
@@ -745,6 +755,45 @@ def with_pipefail(cmd: list[str]) -> list[str]:
             pre = "(set -o pipefail) 2>/dev/null && set -o pipefail; "
         return [cmd[0], "-c", pre + cmd[2], *cmd[3:]]
     return cmd
+
+
+def write_marker(marker: Path, data: dict) -> None:
+    """Tell `status` a command is running. Never written through a symlink a command planted."""
+    try:
+        marker.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return
+    try:
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data))
+    except OSError:
+        pass
+
+
+def read_marker(marker: Path) -> dict | None:
+    """The running-command marker if it is a small regular file naming a real gate and a live pid."""
+    try:
+        if not stat.S_ISREG(os.lstat(marker).st_mode):
+            return None
+        with open(marker, "rb") as f:
+            data = json.loads(f.read(2048).decode("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("gate") not in GATES or _ts(data.get("started")) is None:
+        return None
+    pid = data.get("pid")
+    if type(pid) is int:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            pass
+    data["cmd"] = re.sub(r"[\x00-\x1f\x7f]", " ", str(data.get("cmd", "")))[:200]
+    return data
 
 
 def pipeline_masks_exit(cmd: list[str]) -> bool:
@@ -789,10 +838,7 @@ def cmd_exec(a) -> int:
     run_dir = p.parent.resolve()
     last = ""
     marker = p.parent / ".exec.running"
-    try:
-        marker.write_text(json.dumps({"gate": a.gate, "cmd": shlex.join(cmd)[:200], "started": now_iso()}))
-    except OSError:
-        pass
+    write_marker(marker, {"gate": a.gate, "cmd": shlex.join(cmd)[:200], "started": now_iso(), "pid": os.getpid()})
     try:
         proc = subprocess.Popen(with_pipefail(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 errors="replace")
@@ -804,10 +850,11 @@ def cmd_exec(a) -> int:
     except OSError as exc:
         last, rc = f"could not start: {exc}", 127
         print(last, file=sys.stderr)
-    try:
-        marker.unlink()
-    except OSError:
-        pass
+    finally:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
     if p.parent.is_symlink() or p.parent.resolve() != run_dir:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
     with ledger_lock(p):
@@ -1412,9 +1459,13 @@ def cmd_gate(a) -> int:
         if not isinstance(gates, dict):
             refuse("ledger field gates is not an object; fix the ledger first")
         gate = gates.setdefault(a.gate, {"status": "NOT_RUN", "evidence": "", "commands": []})
-        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not c.get("superseded")]
+        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
         if a.status == "PASS" and a.gate in COMMAND_BACKED and not live:
             refuse(f"{a.gate} PASS needs a recorded command: run `etk.sh exec {a.gate} --type test -- <cmd>` first")
+        red = [c for c in live if c.get("exit_code") != 0 and not c.get("pre_existing_failures")]
+        if a.status == "PASS" and a.gate in COMMAND_BACKED and red:
+            refuse(f"{a.gate} PASS but `{red[0].get('cmd')}` exited {red[0].get('exit_code')}: fix it, rerun, "
+                   "and supersede the failed record")
         if a.status != "NOT_RUN":
             gate["evidence"] = real_text("--evidence", a.evidence)
         gate["status"] = a.status
@@ -1431,11 +1482,19 @@ def cmd_command(a) -> int:
         refuse(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}")
 
     def change(led):
-        cmds = (led.get("gates") or {}).get(a.gate, {}).get("commands")
+        gate = (led.get("gates") or {}).get(a.gate)
+        cmds = gate.get("commands") if isinstance(gate, dict) else None
         if not isinstance(cmds, list) or not 1 <= a.index <= len(cmds) or not isinstance(cmds[a.index - 1], dict):
             refuse(f"{a.gate} has no command #{a.index}")
         c = cmds[a.index - 1]
+        later = [x for x in cmds[a.index:] if isinstance(x, dict) and not is_superseded(x)
+                 and x.get("type") == c.get("type") and x.get("exit_code") == 0]
+        if c.get("exit_code") != 0 or not later:
+            if c.get("exit_code") != 0 and not later:
+                refuse(f"command #{a.index} failed and no later {c.get('type')} command in {a.gate} passed: "
+                       "rerun it with `exec` first; a failure can't be superseded by nothing")
         c["superseded"] = True
+        c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)
         return f"{a.gate} command #{a.index} superseded: `{c.get('cmd')}`"
     return update_ledger(a.path, change)
@@ -1479,19 +1538,17 @@ def cmd_status(a) -> int:
           f"cycle {led.get('cycles')}/{led.get('max_cycles')} · outcome {led.get('outcome')}")
     print(f"open findings {len(open_f)} ({len(blocking)} blocking) · pending decisions {len(decisions)} · "
           f"followups {len(led.get('followups') or [])}")
-    running = None
-    try:
-        running = json.loads((p.parent / ".exec.running").read_text())
-    except (OSError, ValueError):
-        pass
-    if isinstance(running, dict):
+    for text in (led.get("in_scope") or []) if isinstance(led.get("in_scope"), list) else []:
+        print(f"in scope: {str(text)[:100]}")
+    running = read_marker(p.parent / ".exec.running")
+    if running:
         print(f"running: {running.get('gate')} `{running.get('cmd')}` for {minutes(_ts(running.get('started')))} min")
     else:
         last = None
         for g, gate in (led.get("gates") or {}).items():
             for c in (gate.get("commands") or []) if isinstance(gate, dict) else []:
-                if isinstance(c, dict) and (last is None or c.get("exit_code") is not None):
-                    last = (g, c)
+                if isinstance(c, dict) and not is_superseded(c) and c.get("exit_code") is not None:
+                    last = (g, c)  # the ledger lists commands in the order they ran within a gate
         if last:
             print(f"last command: {last[0]} `{last[1].get('cmd')}` exit {last[1].get('exit_code')}")
     if type(tb) is int and total is not None and total > tb:
@@ -1730,7 +1787,8 @@ def main() -> int:
     i.add_argument("--timebox", default=None, metavar="45m|2h",
                    help="soft time limit: status and check say so when the run goes past it")
     i.add_argument("--scope", action="append", default=[], metavar="TEXT",
-                   help="what the user asked for, in their words (repeatable); anything else is a followup")
+                   help="what the user asked for, in their words (repeatable); shown by `status`. Work "
+                        "outside it goes to `followup add`; `decide --changes scope` can't be autonomous")
     i.set_defaults(fn=cmd_init)
     for name, fn in (("check", cmd_check), ("render", cmd_render), ("ready", cmd_ready)):
         s = sub.add_parser(name)
