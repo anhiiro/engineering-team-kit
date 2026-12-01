@@ -3,6 +3,28 @@
 All notable changes to this plugin. Versions follow semver; the version in
 `.claude-plugin/plugin.json` is what installed copies pin to.
 
+## 0.7.0
+
+- **Breaking:** the skills `build`, `fix`, `review`, `test` and `improve-ui` are folded into
+  `team`. Migrate: `/engineering-team:build X` -> `/engineering-team:team X`; `fix X` -> `team fix X`;
+  `review X` -> `team review X`; `test X` -> `team test X`; `improve-ui X` -> `team ui X`.
+  `review --fix` becomes "review, then fix it" in plain words. `init`, `retro` and `readme` are unchanged.
+- **Breaking:** sizes small/medium/large become two modes, `lean` (default: you or one developer,
+  one independent reviewer, real tests) and `full` (ledger gates, second security reviewer), switched
+  on by `run init --risk auth,money,migration,security,data` or by asking. Old names still parse as aliases.
+- New `using-etk` skill, also handed to every session by a `SessionStart` hook, so "use etk" works
+  in any project with the plugin installed. New `workflows/core.md`: the short rulebook the Lead reads first.
+- Ledger: `run finding|ac|gate|command|followup|spawn` replace hand-editing `gates.json`;
+  `run status` (phase, elapsed, cycles, running command); `--timebox` and `--scope` on `run init`;
+  `phase_history` and `cycles` are recorded automatically; `run stats` shows time per phase.
+- Fixed: a long `exec` no longer overwrites ledger changes made while it ran (locked, atomic writes);
+  `exec` keeps the exit code of a failing pipe; `act` checks authorization when it records
+  (`authorize --retroactive` for earlier ones); push targets compare equal with or without `origin/`;
+  linked worktrees share the main checkout's profile binding; `check` honors `decide --extend-cycles`.
+- Guard: `git rm` and `git mv` of tracked files are allowed. `hooks/guard.py` is split into
+  `hooks/guardlib/` (rules, shell, checks) with identical verdicts, verified by the corpus.
+- Autonomous decisions are capped at five per run; the rest are asked once, up front.
+
 ## 0.6.0
 
 - New `/engineering-team:init`: run it once at the start of a project. It detects the VCS,
