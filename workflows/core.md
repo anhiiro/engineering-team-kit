@@ -3,7 +3,8 @@
 1. **Scope is what the user said.** Put their words in `run init --scope "<quote>"`.
    Anything else you notice goes to `run followup add`, not into the code and not into a new run.
 2. **Lean by default** (`workflows/routing.md`): implement → one independent review → real
-   tests → report. A risk tag (`auth`, `money`, `migration`, `security`, `data`) means full.
+   tests → report. A risk tag (`auth`, `money`, `migration`, `security`, `data`; including user input going
+   into SQL) means full: you pass `--risk`, and `run init` also spots risk words in the task.
 3. **Ask once, early.** At most 5 autonomous decisions per run; more than that is one
    question to the user at the start (`workflows/decisions.md`). Never settle scope, the
    cycle limit, merge, deploy or rollback yourself.

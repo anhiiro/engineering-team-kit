@@ -63,7 +63,7 @@ that must hold needs a hook, a test or a project config setting.
 What you'll see:
 
 1. A short restatement of the goal and 2–7 acceptance criteria (with any assumptions).
-2. The size it picked and why ("medium: new endpoint + UI + permission check").
+2. The size it picked and why ("lean: developer + one reviewer; full when it touches auth or money").
 3. Progress as the developer, reviewer and QA/UX agents report back, plus the findings
    the Lead accepted or rejected and why.
 4. A final report: what changed, ACs met or not, a gate table, findings, the commands
@@ -180,8 +180,8 @@ claude
 - No Shopify guidance appears, because the snapshot found no Shopify signals.
 - The CLAUDE.md rules ("domain must not import infra", "SQL uses `?` binding") are quoted
   in the briefs. The reviewer treats a violation as at least `high`.
-- Touching SQL and user data makes this security-sensitive, so it runs at least medium,
-  with an independent reviewer and G6 covering injection and data exposure.
+- Touching SQL and user data makes this security-sensitive, so it runs in full mode,
+  with two independent reviewers and G6 covering injection and data exposure.
 - `protected_paths` from `.claude/engineering-team.json` (e.g. `schema.sql`) mean the
   team asks before changing the schema.
 

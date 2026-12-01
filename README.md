@@ -77,9 +77,9 @@ Only `team` can be started by Claude on its own; the others, `init` included, ru
 ```mermaid
 flowchart TD
   A[Request] --> B["Lead: discover, criteria, size"]
-  B -->|small| C[Lead implements]
-  B -->|medium| D[Developer]
-  B -->|large| E["Parallel developers<br/>in git worktrees"]
+  B -->|tiny| C[Lead implements]
+  B -->|lean| D[Developer]
+  B -->|"full (risk tag)"| E["Developer + security reviewer<br/>(parallel worktrees if independent)"]
   D <--> F["Fresh reviewer<br/>(+ QA, + UX)"]
   E --> F
   C --> G["Gates G1-G6 in a ledger"]

@@ -44,7 +44,7 @@ printed. Pass it to every ledger command.
      - Size the task with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`.
      - Open the ledger with `run init "<goal>" --kind ship --scope "<the user's words>"` and add
        `--risk <tags>` when the change touches auth, money, a DB migration, security or user data
-       (that turns on full mode). Add `--timebox 45m` when the user gave a time budget.
+       (that turns on full mode; `run init` also spots risk words in the task text). Add `--timebox 45m` when the user gave a time budget.
      - Record every permission the request already gives, as in
        `${CLAUDE_PLUGIN_ROOT}/workflows/ship.md` §1.
      - Show one plan line and carry on. Example:

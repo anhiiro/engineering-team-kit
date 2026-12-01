@@ -38,14 +38,14 @@ Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
    hide it.
    Check whether the same mistake exists in sibling code paths, and mention them, but only
    fix them if they're clearly the same bug.
-4. **Size and ledger.** Small (obvious, 1–2 files) → you fix it. Otherwise medium: a
-   developer fixes, a fresh reviewer checks. Security-sensitive or data-corrupting bugs
-   are always at least medium.
+4. **Size and ledger.** Lean by default: a tiny, obvious fix (1–2 files) you do yourself;
+   otherwise a developer fixes and a fresh reviewer checks. A security-sensitive or
+   data-corrupting bug gets `--risk <tag>` (auth, money, migration, security, data): full mode.
    ```bash
-   sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<bug>" --mode lean|full --kind fix
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<bug>" --kind fix [--risk security]
    ```
 5. **Fix** minimally. Run the reproduction test (now green) and the module suite.
-6. **Review loop** (medium+): `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`. Ask the
+6. **Review loop** (every fix but a tiny one): `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`. Ask the
    reviewer specifically: does the fix address the root cause, and could it break other
    callers?
 7. **Regression (G4):** run the wider suite + lint/typecheck. If tests were already failing

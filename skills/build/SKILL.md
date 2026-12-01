@@ -43,13 +43,14 @@ Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
 
 ## 2. Size it and open a ledger
 
-Pick **small / medium / large** using `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`.
-In short: 1–2 obvious files → small (you do it). Real logic, several files, or
-anything security-sensitive → medium (developer + independent reviewer). Several
-independent parts with a contract between them → large.
+Use `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`. In short: **lean** by default. A tiny
+change (1–2 obvious files) you do yourself; anything else gets a developer and one
+independent reviewer. If the change touches auth, money, a DB migration, security or
+user data (including user input going into SQL), say so with `--risk`: that is full mode,
+with a second reviewer on the security lens. Don't skip the tag because the change is small.
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<goal>" --mode lean|full --kind build
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<goal>" --kind build [--risk auth,money,migration,security,data]
 ```
 
 It prints the run directory (`<run dir>` below). Pass it to every later ledger command.
