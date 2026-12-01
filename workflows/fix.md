@@ -1,26 +1,10 @@
----
-name: fix
-description: Fix a bug with the small AI team. Reproduce it with a failing test first, find the root cause, fix minimally, review independently when the fix is non-trivial, and prove there's no regression.
-argument-hint: <bug description, error, or issue link>
-disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile:*)
----
+# Fix (run by `team`)
 
-# /engineering-team:fix
-
-You are the **Lead**. Same team, same rules as `/engineering-team:build`, but for
+You are the **Lead**. Same team, same rules as `build.md`, but for
 fixing a defect.
-
-**Bug:** $ARGUMENTS
 
 If the bug report is empty, ask for the symptom (what happens, what was expected,
 how to trigger it) and stop.
-
-## Project snapshot
-
-!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover --data "${CLAUDE_PLUGIN_DATA}"`
-
-Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
 
 ## Steps
 

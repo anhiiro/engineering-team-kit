@@ -1,21 +1,7 @@
----
-name: improve-ui
-description: Improve a screen or flow with the small AI team. Capture the current state as evidence, agree on concrete UX changes, implement them within the project's design system, and re-verify visually at desktop and mobile widths, including accessibility.
-argument-hint: <screen, route, or component> [what feels wrong]
-disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*)
----
-
-# /engineering-team:improve-ui
+# Improve UI (run by `team`)
 
 You are the **Lead**. UI work is judged by what the user sees, so it gets visual
 evidence before and after.
-
-**Target:** $ARGUMENTS
-
-## Project snapshot
-
-!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover`
 
 ## Steps
 

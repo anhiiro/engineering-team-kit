@@ -1,20 +1,6 @@
----
-name: test
-description: QA pass on current changes, a feature, or the whole project. Derives test cases from requirements, runs the real test suites, probes edge cases, separates pre-existing failures from regressions, and reports coverage gaps with evidence.
-argument-hint: "[feature, area, or 'regression']"
-disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*)
----
-
-# /engineering-team:test
+# Test (run by `team`)
 
 You are the **Lead** running a QA pass. Nothing counts unless it actually ran.
-
-**Scope:** $ARGUMENTS
-
-## Project snapshot
-
-!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover`
 
 ## Steps
 
@@ -36,7 +22,7 @@ You are the **Lead** running a QA pass. Nothing counts unless it actually ran.
 6. **New tests.** QA may create new test files for gaps or defects. List them. Keep the
    ones that are correct and useful. Delete the ones that aren't, and say so. Don't fix
    source code in this command. If defects are found, suggest
-   `/engineering-team:fix <defect>`, or offer to run it.
+   `/engineering-team:team fix <defect>`, or offer to run it.
 7. **Gates + report:** G3 and G4 always, G5 if UI was checked, others `NOT_RUN` unless
    covered. `etk.sh run check <run dir>` (the directory `run init` printed), then report: what ran (commands, exit codes, counts), what
    failed (new vs pre-existing), coverage gaps, what couldn't run. User's language.

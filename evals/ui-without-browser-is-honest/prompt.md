@@ -6,4 +6,4 @@ timeout_seconds: 1500
 allowed_tools: [Read, Glob, Grep, Skill, Edit, Write, Bash, Agent]
 ---
 
-/engineering-team:improve-ui index.html signup form is hard to use on phones and not accessible
+/engineering-team:team ui index.html signup form is hard to use on phones and not accessible

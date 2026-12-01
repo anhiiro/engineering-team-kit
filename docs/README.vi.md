@@ -6,7 +6,7 @@ một mình hoặc team nhỏ (SME). Đây không phải quy trình nặng nề 
 Chỉ cần gõ một lệnh trong bất kỳ project nào:
 
 ```
-/engineering-team:build thêm mã giảm giá cho giỏ hàng
+/engineering-team:team thêm mã giảm giá cho giỏ hàng
 ```
 
 Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
@@ -24,11 +24,11 @@ Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
 | Lệnh | Việc |
 |---|---|
 | `/engineering-team:init [reset]` | Chạy một lần khi bắt đầu project: tự phát hiện (git/SVN, host, nhánh mặc định, kiểu commit, lệnh test/lint), chỉ hỏi phần còn thiếu về commit, push, PR hay merge, deploy, rồi lưu vào profile của bạn (nằm ngoài repo) |
-| `/engineering-team:build <yêu cầu>` | Làm trọn vòng từ hiểu yêu cầu đến báo cáo |
-| `/engineering-team:fix <bug>` | Tái hiện bằng test fail trước, sửa đúng nguyên nhân gốc, kiểm tra regression |
-| `/engineering-team:review [ref\|PR\|path] [--fix]` | Review độc lập, chỉ đọc. Thêm `--fix` để sửa luôn |
-| `/engineering-team:test [phạm vi\|regression]` | Đợt QA: chạy test thật, tách lỗi mới khỏi lỗi có sẵn |
-| `/engineering-team:improve-ui <màn hình>` | Review UX trước và sau khi sửa, có bằng chứng từ trình duyệt |
+| `/engineering-team:team <yêu cầu>` | Làm trọn vòng từ hiểu yêu cầu đến báo cáo, rồi commit/push/PR/deploy trong phạm vi bạn cho phép |
+| `/engineering-team:team fix <bug>` | Tái hiện bằng test fail trước, sửa đúng nguyên nhân gốc, kiểm tra regression |
+| `/engineering-team:team review [ref\|PR\|path]` | Review độc lập, chỉ đọc |
+| `/engineering-team:team test [phạm vi\|regression]` | Đợt QA: chạy test thật, tách lỗi mới khỏi lỗi có sẵn |
+| `/engineering-team:team ui <màn hình>` | Review UX trước và sau khi sửa, có bằng chứng từ trình duyệt |
 | `/engineering-team:retro [last N]` | Nhìn lại các lần chạy trước: lỗi hay lặp lại, xu hướng, và 1–3 kiểm tra tự động nên thêm |
 
 ## Thiết lập project với init

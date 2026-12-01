@@ -112,8 +112,7 @@ Don't copy them from memory.
 7. **Summary.** Finish with exactly five lines: what was detected; what was saved or kept
    (and whether it is confirmed); where the profile file lives (`profile path --data DATA`);
    anything in the repository you ignored; the next command to try, such as
-   `/engineering-team:build <feature>`, `/engineering-team:fix <bug>` or
-   `/engineering-team:team <task>`.
+   `/engineering-team:team <task>` or `/engineering-team:team fix <bug>`.
 
 Running init again is safe: `profile remember` ignores a note that is already saved, and init
 leaves confirmed fields alone unless the user chooses reset.

@@ -10,7 +10,7 @@ All commands run in the project you have open. Install the plugin once
 /engineering-team:init reset
 ```
 
-Run it once at the start of a project, before any `build`, `fix` or `team` run. It
+Run it once at the start of a project, before the first `team` run. It
 detects first (git or SVN, the host and whether its CLI is signed in, the default branch,
 your commit style and language, commit tooling, deploy candidates, and the stack with its
 test and lint commands) and reports that in a few lines. Then it:
@@ -54,68 +54,55 @@ push, merge or deploy), but `profile show --brief` only prints how many there ar
 checks or enforces them. Use them as reminders for the Lead, not as guarantees. A rule
 that must hold needs a hook, a test or a project config setting.
 
-## build
+## team
 
 ```
-/engineering-team:build add CSV export to the orders page, admin only
+/engineering-team:team add CSV export to the orders page, admin only
+/engineering-team:team fix checkout total is off by one cent when two discounts apply, see issue #142
+/engineering-team:team review main
+/engineering-team:team test regression
+/engineering-team:team ui /settings page: the form is cramped on mobile and errors are unclear
 ```
+
+One command; the first word picks the job (build when it is none of the others). You can
+also just ask: "use etk to fix this".
 
 What you'll see:
 
 1. A short restatement of the goal and 2–7 acceptance criteria (with any assumptions).
 2. The size it picked and why ("lean: developer + one reviewer; full when it touches auth or money").
-3. Progress as the developer, reviewer and QA/UX agents report back, plus the findings
-   the Lead accepted or rejected and why.
+3. One status line per phase, then the developer, reviewer and QA/UX agents' findings the
+   Lead accepted or rejected and why.
 4. A final report: what changed, ACs met or not, a gate table, findings, the commands
    that ran with exit codes, and what wasn't verified.
 
 Changes are left uncommitted unless you said otherwise. The run ledger is in
-`.etk/runs/<id>/gates.json`.
+`.etk/runs/<id>/gates.json`; `run status` shows where a run is.
+
+- **fix**: the Lead reproduces the bug with a failing test before changing code. If it
+  can't reproduce it, it says what it tried and asks, instead of guessing.
+- **review**: reads a diff, a branch (`main`), a PR number (read-only, needs `gh`) or a path.
+  Nothing in your working tree changes unless you say "and fix it".
+- **test**: runs the real suites, probes edge cases, and separates new failures from old ones.
+- **ui**: needs a browser tool in the session (Claude in Chrome, or a Playwright MCP
+  server) for real visual verification. Set `ui.start` and `ui.url` in
+  `.claude/engineering-team.json` so the UX reviewer knows how to open the app.
 
 Tips:
 - Put constraints in the request: "no new dependencies", "keep the API backward compatible",
   "commit when done".
-- If you want it bigger or smaller than it picked, say so: "treat this as large" or "just do
+- If you want it bigger or smaller than it picked, say so: "treat this as full" or "just do
   it yourself, no review".
 
-## fix
+## using-etk
 
 ```
-/engineering-team:fix checkout total is off by one cent when two discounts apply, see issue #142
+/engineering-team:using-etk
 ```
 
-The Lead reproduces it with a failing test before changing code. If it can't reproduce
-the bug, it tells you what it tried and asks for more information instead of guessing.
-
-## review
-
-```
-/engineering-team:review                  # uncommitted changes (or branch vs main)
-/engineering-team:review main             # current branch vs main
-/engineering-team:review 128              # GitHub PR #128 (read-only, needs gh)
-/engineering-team:review src/billing/     # a path, as it is now
-/engineering-team:review main --fix       # review, then fix confirmed findings
-```
-
-Without `--fix`, nothing in your working tree changes.
-
-## test
-
-```
-/engineering-team:test                    # the current changes
-/engineering-team:test regression         # full suite, separate new vs pre-existing failures
-/engineering-team:test the coupon flow
-```
-
-## improve-ui
-
-```
-/engineering-team:improve-ui /settings page: the form is cramped on mobile and errors are unclear
-```
-
-For real visual verification, a browser tool needs to be available in the session (e.g.
-Claude in Chrome, or a Playwright MCP server). Set `ui.start` and `ui.url` in
-`.claude/engineering-team.json` so the UX reviewer knows how to open the app.
+One page on what etk is, which command fits which job, and where the conventions live. It
+is also handed to every session at start, so "use the etk process" or "follow etk's
+conventions" works in any project where the plugin is installed.
 
 ## readme
 
@@ -152,7 +139,7 @@ In a Shopify theme or app repo (say, a theme with its own `liquid-conventions` s
 ```
 cd ~/work/acme-theme
 claude
-> /engineering-team:build show a Sale badge on product cards when compare_at_price > price
+> /engineering-team:team show a Sale badge on product cards when compare_at_price > price
 ```
 
 What's different here, and why:
@@ -174,7 +161,7 @@ In a Python service with strict layering rules in CLAUDE.md:
 ```
 cd ~/work/accounts-service
 claude
-> /engineering-team:build add an admin search for users by email prefix, max 50 results
+> /engineering-team:team add an admin search for users by email prefix, max 50 results
 ```
 
 - No Shopify guidance appears, because the snapshot found no Shopify signals.
