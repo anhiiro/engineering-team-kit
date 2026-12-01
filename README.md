@@ -74,20 +74,6 @@ Only `team` can be started by Claude on its own; the others, `init` included, ru
 
 ## How it works
 
-```mermaid
-flowchart TD
-  A[Request] --> B["Lead: discover, criteria, size"]
-  B -->|tiny| C[Lead implements]
-  B -->|lean| D[Developer]
-  B -->|"full (risk tag)"| E["Developer + security reviewer<br/>(parallel worktrees if independent)"]
-  D <--> F["Fresh reviewer<br/>(+ QA, + UX)"]
-  E --> F
-  C --> G["Gates G1-G6 in a ledger"]
-  F --> G
-  G --> H["etk run check, then release (G7)<br/>commit, push, PR, deploy"]
-  H --> J[Report]
-```
-
 - **Sizing.** One or two obvious files: the Lead does it. Real logic or anything
   security-sensitive: developer plus independent reviewer. Several independent parts: a
   contract first, then parallel developers. ([routing](workflows/routing.md))
