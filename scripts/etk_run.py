@@ -60,7 +60,7 @@ GATES = {
     "G7": "Release",
 }
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "NOT_APPLICABLE"}
-SEVERITIES = ["critical", "high", "medium", "low"]
+SEVERITIES = ["critical", "high", "medium", "low", "nit"]
 FINDING_STATUSES = {"open", "fixed", "verified", "disputed", "accepted_risk", "wont_fix", "invalid"}
 BLOCKING = {"critical", "high"}
 OUTCOMES = {"COMPLETE", "INCOMPLETE", "BLOCKED", "IN_PROGRESS"}
@@ -87,7 +87,7 @@ G3_NA_REASONS = {"docs_only", "no_test_setup"}
 FINDING_FIELDS = ["id", "severity", "location", "evidence", "expected", "actual", "remediation", "status"]
 MIN_EVIDENCE = 12
 COMMAND_TYPES = {"test", "lint", "typecheck", "build", "runtime", "e2e", "static", "other"}
-HARDENING_LAYERS = {"architecture", "static", "runtime", "prose", "none"}
+HARDENING_LAYERS = {"architecture", "static", "runtime", "test", "prose", "none"}
 RUNTIME_TYPES = {"runtime", "e2e"}
 NEEDS_RUNTIME = {"build", "fix", "improve-ui", "ship"}
 # Release bookkeeping (phase, authorizations, actions, decisions). Old ledgers have none of it.
@@ -432,10 +432,14 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                 errors.append(f"finding {fid}: hardening.layer must be one of {sorted(HARDENING_LAYERS)}")
             elif not isinstance(h.get("proposal"), str) or not h["proposal"].strip():
                 errors.append(f"finding {fid}: hardening.proposal must be a non-empty string")
-        if f.get("status") in {"disputed", "accepted_risk", "wont_fix", "invalid"} and not str(f.get("resolution", "")).strip():
+        if f.get("status") in {"disputed", "accepted_risk", "wont_fix", "invalid"} \
+                and not str(f.get("resolution") or f.get("reason") or "").strip():  # `reason` is an alias
             errors.append(f"finding {fid}: status {f.get('status')} needs a 'resolution' explaining why")
 
     cycles, max_cycles = ledger.get("cycles", 0), ledger.get("max_cycles", 3)
+    for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
+        if isinstance(d, dict) and d.get("status") == "approved" and type(d.get("extends_max_cycles")) is int:
+            max_cycles = max(max_cycles, d["extends_max_cycles"]) if isinstance(max_cycles, int) else max_cycles
     if isinstance(cycles, int) and isinstance(max_cycles, int) and cycles > max_cycles:
         warnings.append(f"{cycles} remediation cycles exceeds max_cycles={max_cycles}; this should have been escalated")
 
@@ -579,7 +583,8 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
                           f"{'/'.join(sorted(NEEDS_AC))} runs")
         at = _ts(ac.get("at"))
         match = [au for au in auths if au["action"] == act
-                 and (not _text(au.get("target")) or _text(au.get("target")).lower() == target.lower())
+                 and (not _text(au.get("target"))
+                      or norm_target(_text(au.get("target"))).lower() == norm_target(target).lower())
                  and not (at and _ts(au.get("granted_at")) and _ts(au.get("granted_at")) > at)]
         if not match:
             errors.append(f"{label}: no authorization for it (record the user's permission with `authorize` first)")
@@ -957,6 +962,22 @@ def profile_unconfirmed(prof: dict) -> str | None:
     return None
 
 
+def norm_target(target: str | None, action: str | None = None) -> str:
+    """`origin/main`, `refs/heads/main` and `main` are one branch; an empty push/pr/commit target is the
+    branch checked out now."""
+    t = (target or "").strip()
+    for pre in ("refs/heads/", "origin/"):
+        if t.startswith(pre):
+            t = t[len(pre):]
+    if not t and action in {"push", "pr", "commit"}:
+        try:
+            out = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, timeout=5)
+            t = out.stdout.strip() if out.returncode == 0 else ""
+        except OSError:
+            t = ""
+    return t
+
+
 def cmd_authorize(a) -> int:
     check_data(a.data)
     quote = (a.quote or "").strip()
@@ -985,15 +1006,25 @@ def cmd_authorize(a) -> int:
         proj = stored.get("project") if isinstance(stored, dict) else None
         bound = {k: proj[k] for k in etk_profile.BOUND_FIELDS}
 
+    if a.retroactive and a.source == "profile":
+        refuse("--retroactive records the user's own earlier words; it can't be used with --source profile")
+
     def change(led):
-        au = {"action": a.action, "target": a.target or "", "source": a.source, "quote": quote,
-              "condition": a.condition or "pass", "granted_at": now_iso()}
+        granted = now_iso()
+        target = norm_target(a.target) if a.target else ""
+        if a.retroactive:  # the user said yes before the step was recorded: date it just before the first one
+            times = sorted(x["at"] for x in ledger_list(led, "actions")
+                           if isinstance(x, dict) and x.get("action") == a.action and isinstance(x.get("at"), str))
+            if times:
+                granted = (dt.datetime.fromisoformat(times[0]) - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
+        au = {"action": a.action, "target": target, "source": a.source, "quote": quote,
+              "condition": a.condition or "pass", "granted_at": granted}
         if digest:
             au["profile_hash"] = digest
             au["binding"] = bound
             led["profile_hash"] = digest
         ledger_list(led, "authorizations").append(au)
-        return f"authorized {a.action}{' ' + a.target if a.target else ''} ({a.source}: {quote[:60]!r})"
+        return f"authorized {a.action}{' ' + target if target else ''} ({a.source}: {quote[:60]!r})"
     return update_ledger(a.path, change)
 
 
@@ -1073,6 +1104,22 @@ def cmd_preflight(a) -> int:
     return 0
 
 
+def push_elsewhere(command: str | None) -> str | None:
+    """Why a recorded `git push <remote> …` doesn't go to the bound remote: it names another remote or a URL."""
+    if not command:
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if "push" not in words:
+        return None
+    rest = [w for w in words[words.index("push") + 1:] if not w.startswith("-")]
+    if rest and rest[0] != etk_profile.BOUND_REMOTE:
+        return f"the push command names {rest[0]!r}, not the profile's remote {etk_profile.BOUND_REMOTE!r}"
+    return None
+
+
 def cmd_act(a) -> int:
     check_data(a.data)
     production = a.production
@@ -1093,8 +1140,10 @@ def cmd_act(a) -> int:
     def change(led):
         actions = ledger_list(led, "actions")
         moved = None
+        act_target = norm_target(a.target, a.action)
         if a.action in {"push", "pr"}:
-            moved = profile_authorization_moved(led, a.action, a.data)
+            moved = (push_elsewhere(a.command) if a.action == "push" else None) \
+                or profile_authorization_moved(led, a.action, a.data)
             if moved and not a.force_record:
                 refuse(f"{a.action} refused: {moved}")
         wrong_kind = kind_blocker(led)
@@ -1106,12 +1155,22 @@ def cmd_act(a) -> int:
             refuse(f"{a.action} refused: the run isn't ready for release (`run ready` fails): "
                    + "; ".join(blockers[:5]) + ("; …" if len(blockers) > 5 else "")
                    + ". Settle the gates first, or record a step that already happened with --force-record")
-        actions.append({"action": a.action, "target": a.target or "", "ref": a.ref or "", "url": a.url or "",
+        if not a.force_record:
+            granted = [x for x in ledger_list(led, "authorizations") if isinstance(x, dict)
+                       and x.get("action") == a.action
+                       and (not x.get("target") or norm_target(str(x["target"])).lower() == act_target.lower())]
+            if not granted:
+                refuse(f"{a.action} refused: no authorization for it is recorded. Run `authorize --action "
+                       f"{a.action}` first (`--retroactive` if the user already said yes), or --force-record")
+        actions.append({"action": a.action, "target": act_target if a.action in {"push", "pr", "commit"} else (a.target or ""),
+                        "ref": a.ref or "", "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
+        if a.action == "pr" and a.base:
+            actions[-1]["base"] = norm_target(a.base)
         if a.action in {"push", "pr"}:
             actions[-1]["binding_ok"] = not moved
-        return (f"recorded {a.action}{' ' + a.target if a.target else ''} exit {a.exit}"
+        return (f"recorded {a.action}{' ' + act_target if act_target else ''} exit {a.exit}"
                 + (" (production)" if production else "") + ("" if ok else " (gates had not passed)")
                 + (" (binding had moved)" if moved else ""))
     return update_ledger(a.path, change)
@@ -1140,6 +1199,14 @@ def cmd_decide(a) -> int:
         for key, val in (("recommended", a.recommended), ("status", a.status), ("answer_quote", a.answer_quote)):
             if val is not None:
                 d[key] = val
+        if a.extend_cycles is not None:
+            if d.get("status") != "approved" or len(str(d.get("answer_quote") or "").strip()) < MIN_QUOTE:
+                refuse("--extend-cycles needs the decision approved (--status approved) with the user's "
+                       "verbatim --answer-quote; a Lead can't extend its own limit")
+            if a.extend_cycles <= led.get("max_cycles", 3):
+                refuse(f"--extend-cycles {a.extend_cycles} is not above max_cycles={led.get('max_cycles')}")
+            d["extends_max_cycles"] = a.extend_cycles
+            led["max_cycles"] = a.extend_cycles
         return f"decision {a.id} [{d.get('level')}] {d.get('status')}"
     return update_ledger(a.path, change)
 
@@ -1338,8 +1405,15 @@ def cmd_stats(a) -> int:
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    """Says what is wrong first, in one line (with the valid values), instead of a usage dump."""
+
+    def error(self, message):
+        self.exit(2, f"etk_run: error: {message}\n(`{self.prog} -h` shows the usage)\n")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
     i.add_argument("task")
@@ -1369,12 +1443,15 @@ def main() -> int:
     au.add_argument("--source", required=True, choices=sorted(AUTH_SOURCES))
     au.add_argument("--quote", default="", help="the user's verbatim words (required unless --source profile)")
     au.add_argument("--target", default="")
+    au.add_argument("--retroactive", action="store_true",
+                    help="the user said yes before the step was recorded: date the authorization just before it")
     au.add_argument("--condition", default="pass")
     au.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; required for --source profile")
     ac = sub.add_parser("act", help="record a release action that was performed")
     ac.add_argument("--action", required=True, choices=RELEASE_ACTIONS)
     for opt in ("--target", "--ref", "--url", "--command"):
         ac.add_argument(opt, default="")
+    ac.add_argument("--base", default="", help="for a PR: the branch it targets (--target is its source branch)")
     ac.add_argument("--exit", required=True, type=int)
     ac.add_argument("--production", action="store_true")
     ac.add_argument("--data", default=None, metavar="DIR",
@@ -1385,7 +1462,7 @@ def main() -> int:
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
                          "profile's binding moved (binding_ok false); `check` fails both")
     pf = sub.add_parser("preflight", help="right before a push or PR: ready, plus the profile binding re-check")
-    pf.add_argument("--action", required=True, choices=["push", "pr"])
+    pf.add_argument("--action", required=True, choices=["commit", "push", "pr"])
     pf.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; needed when the profile authorized it")
     pf.add_argument("path", nargs="?", metavar="RUN")
     pf.set_defaults(fn=cmd_preflight)
@@ -1397,6 +1474,8 @@ def main() -> int:
     de.add_argument("--recommended", default=None)
     de.add_argument("--status", default=None, choices=sorted(DECISION_STATUSES))
     de.add_argument("--answer-quote", default=None)
+    de.add_argument("--extend-cycles", type=int, default=None, metavar="N",
+                    help="raise max_cycles to N; needs --status approved and the user's --answer-quote")
     for s, fn in ((ph, cmd_phase), (au, cmd_authorize), (ac, cmd_act), (de, cmd_decide)):
         s.add_argument("path", nargs="?", metavar="RUN")
         s.set_defaults(fn=fn)

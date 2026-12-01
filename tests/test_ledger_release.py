@@ -265,6 +265,10 @@ class ReleaseLedgerTests(unittest.TestCase):
     def test_action_without_authorization_fails_check(self):
         run = self.ship_run()
         r = self.etk("act", "--action", "push", "--data", str(self.data), "--target", "origin/feat", "--exit", "0", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no authorization for it is recorded", r.stderr)
+        r = self.etk("act", "--action", "push", "--data", str(self.data), "--target", "origin/feat", "--exit", "0",
+                     "--force-record", str(run))
         self.assertEqual(r.returncode, 0, r.stderr)
         out = self.check(run).stdout
         self.assertIn("no authorization", out)
@@ -287,7 +291,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         out = self.etk("render", str(run)).stdout
         self.assertIn("**Authorizations**", out)
-        self.assertIn("| push | origin/feat | abc123 | 0 |", out)
+        self.assertIn("| push | feat | abc123 | 0 |", out)
 
     def test_push_authorized_by_the_users_words_records_without_data(self):
         run = self.ship_run()
@@ -354,7 +358,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.write(run, led)
         r = self.etk("ready", str(run))
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertEqual(self.etk("act", "--action", "commit", "--exit", "0", str(run)).returncode, 0)
+        self.assertEqual(self.etk("act", "--action", "commit", "--exit", "0", "--force-record", str(run)).returncode, 0)
         self.assertTrue(self.ledger(run)["actions"][0]["gates_ok"])
 
     def test_review_and_test_runs_cannot_release(self):
@@ -375,14 +379,15 @@ class ReleaseLedgerTests(unittest.TestCase):
             self.assertEqual((run / "gates.json").read_text(), before)
             r = self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "0", "--force-record", str(run))
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn(f"action #1 (push): a {kind} run can't release", self.check(run).stdout)
+            self.assertRegex(self.check(run).stdout, rf"action #1 \(push[^)]*\): a {kind} run can't release")
         run, led = self.init("--kind", "fix")
         self.write(run, self.passing(led, g7=False))
         self.assertEqual(self.etk("ready", str(run)).returncode, 0)
 
     def test_rollback_is_exempt_from_gates_but_needs_user_words(self):
         run, _ = self.init("--kind", "ship")
-        self.etk("act", "--action", "rollback", "--target", "prod", "--exit", "0", "--data", str(self.data), str(run))
+        self.etk("act", "--action", "rollback", "--target", "prod", "--exit", "0", "--data", str(self.data),
+                 "--force-record", str(run))
         led = self.ledger(run)
         led["authorizations"] = [{"action": "rollback", "source": "profile", "quote": "", "target": ""}]
         self.write(run, led)
@@ -532,9 +537,9 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.auth_profile(run, "push")
         self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "1", str(run))
         out = self.complete(run, g7="FAIL").stdout
-        self.assertIn("COMPLETE but action #1 (push) exited 1", out)
+        self.assertRegex(out, r"COMPLETE but action #1 \(push[^)]*\) exited 1")
         out = self.complete(run, g7="PASS").stdout
-        self.assertIn("G7: PASS but action #1 (push) exited 1", out)
+        self.assertRegex(out, r"G7: PASS but action #1 \(push[^)]*\) exited 1")
 
     def test_successful_retry_settles_a_failed_action(self):
         run = self.ship_run()
@@ -688,6 +693,56 @@ class ReleaseLedgerTests(unittest.TestCase):
         led = self.ledger(run)
         self.assertEqual(led["phase"], "review")
         self.assertEqual(len(led["gates"]["G3"]["commands"]), 1)
+
+    def test_target_names_are_normalized_and_default_to_the_branch(self):
+        run = self.ship_run()
+        self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push it", "--target",
+                 "origin/feat", str(run))
+        self.assertEqual(self.ledger(run)["authorizations"][-1]["target"], "feat")
+        r = self.etk("act", "--action", "push", "--data", str(self.data), "--target", "refs/heads/feat",
+                     "--exit", "0", "--command", "git push origin feat", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["actions"][-1]["target"], "feat")
+
+    def test_push_to_another_remote_is_recorded_as_moved(self):
+        run = self.ship_run()
+        self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push it", str(run))
+        r = self.etk("act", "--action", "push", "--data", str(self.data), "--target", "feat", "--exit", "0",
+                     "--command", "git push https://example.com/x.git feat", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("names", r.stderr)
+
+    def test_retroactive_authorization_clears_check(self):
+        run = self.ship_run()
+        self.etk("act", "--action", "push", "--data", str(self.data), "--target", "feat", "--exit", "0",
+                 "--force-record", str(run))
+        self.assertEqual(self.check(run).returncode, 1)
+        r = self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push it", "--retroactive",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("no authorization", self.check(run).stdout)
+        r = self.etk("authorize", "--action", "push", "--source", "profile", "--retroactive", str(run))
+        self.assertEqual(r.returncode, 2)
+
+    def test_preflight_commit_and_nit_severity_are_accepted(self):
+        run = self.ship_run()
+        r = self.etk("preflight", "--action", "commit", str(run))
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        led = self.ledger(run)
+        led["findings"] = [{"id": "F1", "severity": "nit", "location": "a.py:1", "evidence": "long enough evidence",
+                            "expected": "x", "actual": "y", "remediation": "z", "status": "open",
+                            "hardening": {"layer": "test", "proposal": "a test"}}]
+        self.write(run, led)
+        self.assertNotIn("severity", self.check(run).stdout)
+
+    def test_extend_cycles_needs_the_users_words(self):
+        run, _ = self.init("--kind", "ship")
+        base = ["decide", "--id", "D1", "--level", "L4", "--question", "more cycles?", "--extend-cycles", "5"]
+        self.assertEqual(self.etk(*base, str(run)).returncode, 2)
+        self.assertEqual(self.etk(*base, "--status", "approved", str(run)).returncode, 2)
+        r = self.etk(*base, "--status", "approved", "--answer-quote", "ok go on to 5", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["max_cycles"], 5)
 
     def test_phase_plan_and_cycles_count_themselves(self):
         run, _ = self.init("--kind", "ship")
