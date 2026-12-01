@@ -630,6 +630,7 @@ GIT_DIR_AND_CLEAN = (
         "git clean -dn",
         "git clean --dry-run -d",
         "git rm src/a.js",
+        "git mv src/a.js src/b.js",
         "git rm --cached src/a.js",
         "git rm -r --cached dist",
         "rm .gitignore",

@@ -59,7 +59,12 @@ class LedgerTests(unittest.TestCase):
 
     def test_init_creates_ledger_and_excludes_from_git(self):
         run, ledger = self.init("--mode", "small")
-        self.assertEqual(ledger["mode"], "small")
+        self.assertEqual((ledger["mode"], ledger["risk"]), ("lean", []))  # the old name maps to lean
+        self.assertEqual(self.init("--mode", "large")[1]["mode"], "full")
+        self.assertEqual(self.init()[1]["mode"], "lean")
+        led = self.init("--risk", "auth,money")[1]
+        self.assertEqual((led["mode"], led["risk"]), ("full", ["auth", "money"]))
+        self.assertEqual(sh([sys.executable, str(ETK), "init", "x", "--risk", "fun"], self.dir).returncode, 2)
         self.assertEqual({g["status"] for g in ledger["gates"].values()}, {"NOT_RUN"})
         self.assertIn(".etk/", (self.dir / ".git" / "info" / "exclude").read_text())
         self.assertEqual(sh(["git", "status", "--porcelain"], self.dir).stdout.strip(), "")
@@ -395,8 +400,15 @@ class LedgerTests(unittest.TestCase):
         self.write(run, ledger)
         self.assertEqual(self.check(run).returncode, 0)
 
-    def test_runtime_verification_warning(self):
+    def test_more_than_five_autonomous_decisions_warn(self):
         run, ledger = self.init()
+        ledger["decisions"] = [{"id": f"D{n}", "level": "L1", "status": "autonomous", "question": "q"}
+                               for n in range(6)]
+        self.write(run, ledger)
+        self.assertIn("6 autonomous decisions", self.check(run).stdout)
+
+    def test_runtime_verification_warning(self):
+        run, ledger = self.init("--mode", "full")
         ledger = self.complete_ledger(ledger)
         ledger["gates"]["G5"] = {"status": "NOT_APPLICABLE", "evidence": "no UI in this change at all"}
         self.write(run, ledger)

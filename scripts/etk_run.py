@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run ledger for ETK: create a run, check its gates, render the report.
 
-    etk_run.py init "<task>" [--mode small|medium|large] [--kind build|fix|review|test|improve-ui|ship]
+    etk_run.py init "<task>" [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
     etk_run.py check [RUN_DIR|gates.json]     # exit 1 if the ledger is inconsistent
     etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
     etk_run.py stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust
@@ -118,6 +118,12 @@ FUTURE_SLACK = dt.timedelta(days=1)
 DECISION_LEVELS = {"L0", "L1", "L2", "L3", "L4"}
 DECISION_STATUSES = {"pending", "approved", "autonomous", "superseded"}
 MIN_QUOTE = 3
+# lean: implement, one independent review (the Lead alone for a tiny change), real tests, report.
+# full: ledger gates, a second security reviewer, QA/UX where they apply. Needs a risk tag or the user's say-so.
+MODES = ["lean", "full"]
+MODE_ALIASES = {"small": "lean", "medium": "lean", "large": "full"}  # the old names still work
+RISKS = ["auth", "money", "migration", "security", "data"]
+MAX_AUTONOMOUS = 5  # more guesses than this should have been one question to the user
 RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
 # Evidence that says nothing: "see review", "ok", "n/a", "done"... (short and without a command or a path).
 PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pass(ed)?( all)?|same as above|"
@@ -233,6 +239,13 @@ def cmd_init(a) -> int:
         refuse(f"init refused: {problem}")
     if a.max_cycles is None:
         a.max_cycles = project_config(root).get("max_cycles", 3)
+    risks = [x.strip().lower() for x in (a.risk or "").split(",") if x.strip()]
+    unknown = [x for x in risks if x not in RISKS]
+    if unknown:
+        refuse(f"--risk {', '.join(unknown)}: use any of {', '.join(RISKS)}")
+    mode = MODE_ALIASES.get(a.mode, a.mode)
+    if risks and mode == "lean":
+        mode = "full"  # security-sensitive work gets the full gates; nobody has to remember to ask
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     run = runs_dir() / f"{stamp}-{slug(a.task)}"
     runs_dir().mkdir(parents=True, exist_ok=True)
@@ -248,7 +261,8 @@ def cmd_init(a) -> int:
     ledger = {
         "task": a.task,
         "kind": a.kind,
-        "mode": a.mode,
+        "mode": mode,
+        "risk": risks,
         "created": dt.datetime.now().isoformat(timespec="seconds"),
         "acceptance_criteria": [],
         "gates": {g: {"status": "NOT_RUN", "evidence": "", "commands": []} for g in GATES},
@@ -345,7 +359,7 @@ def runtime_verified(ledger: dict) -> bool:
 
 def needs_runtime(ledger: dict) -> bool:
     return isinstance(ledger.get("kind"), str) and ledger["kind"] in NEEDS_RUNTIME \
-        and isinstance(ledger.get("mode"), str) and ledger["mode"] in {"medium", "large"}
+        and isinstance(ledger.get("mode"), str) and ledger["mode"] in {"full", "medium", "large"}
 
 
 def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], list[str]]:
@@ -475,6 +489,11 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                             "tell the user where it stands before going on")
         elif spent > tb:
             warnings.append(f"run is {round(spent)} min old, past its {tb} min timebox")
+    guesses = [d for d in (ledger.get("decisions") if isinstance(ledger.get("decisions"), list) else [])
+               if isinstance(d, dict) and d.get("status") == "autonomous"]
+    if len(guesses) > MAX_AUTONOMOUS:
+        warnings.append(f"{len(guesses)} autonomous decisions (more than {MAX_AUTONOMOUS}): the user should have "
+                        "been asked once, up front, instead")
     for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
         if isinstance(d, dict) and d.get("changes") and d.get("status") == "autonomous":
             errors.append(f"decision {d.get('id')} changes the {d.get('changes')} but is autonomous: "
@@ -1781,7 +1800,10 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
     i.add_argument("task")
-    i.add_argument("--mode", choices=["small", "medium", "large"], default="medium")
+    i.add_argument("--mode", choices=MODES + sorted(MODE_ALIASES), default="lean",
+                   help="lean (default) or full; a --risk tag makes it full. small/medium/large still work")
+    i.add_argument("--risk", default=None, metavar="TAGS",
+                   help=f"comma list of {', '.join(RISKS)}: any of them turns on full mode")
     i.add_argument("--kind", choices=["build", "fix", "review", "test", "improve-ui", "ship"], default="build")
     i.add_argument("--max-cycles", type=int, default=None, help="default: project config max_cycles, else 3")
     i.add_argument("--timebox", default=None, metavar="45m|2h",
