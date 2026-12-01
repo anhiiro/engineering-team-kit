@@ -27,8 +27,12 @@ scripts/
   etk_run.py           ledger: init / check / render / stats / latest / phase / authorize / act / decide
   etk_profile.py       per-developer workflow profile in ${CLAUDE_PLUGIN_DATA} (never in the repo)
 hooks/
-  hooks.json           PreToolUse → run-guard.sh (exits at once unless the caller is an ETK agent)
-  guard.py             parses each command segment; blocks push/deploy/discarding work/secrets,
+  hooks.json           SessionStart → session-start.sh (the using-etk intro);
+                       PreToolUse → run-guard.sh (exits at once unless the caller is an ETK agent)
+  guard.py             entry: reads the hook input, applies the time budget, decides
+  guardlib/rules.py    data tables: roles, patterns, flag and tool lists (add a rule here)
+  guardlib/shell.py    tokenizer and parser for shell commands, path helpers
+  guardlib/checks.py   the verdicts: blocks push/deploy/discarding work/secrets,
                        shell writes by reviewers, overwrites by QA
 templates/             project config + docs/agent templates (incl. FEATURES, LESSONS)
 evals/                 `claude plugin eval` cases: behaviour tests for the skills

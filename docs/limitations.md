@@ -68,7 +68,7 @@ Honest list. If one of these bites you, an issue is welcome.
   `Bash` and `Monitor` commands go through the same shell checks; file tools and `mcp__*`
   tools have their own rules; a short list of read-only tools (Read, Grep, Glob, WebFetch…)
   passes. Anything else is blocked for our agents. If Claude Code adds a harmless tool and
-  an agent needs it, add it to `SAFE_TOOLS` in `hooks/guard.py`. The main session only pays
+  an agent needs it, add it to `SAFE_TOOLS` in `hooks/guardlib/rules.py`. The main session only pays
   for a `sh` start per tool call; the wrapper exits before Python runs.
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
@@ -197,3 +197,11 @@ it, and plain prompts for trivial edits.
 - Project memory (`docs/agent/`) is only as good as what gets written there. Agents are told
   to record facts and keep files short, but you should still read the diff of those files
   like any other change.
+
+## What the guard costs
+
+For an `engineering-team:*` subagent every tool call starts the guard once (`hooks.json`, timeout 10 s,
+matcher `*`; it stops itself after 8 s and blocks). Measured on 2026-12-01 with `python3.12`, a `git status &&
+ls src` call, median of 30 runs: 78 ms for the single 1800-line `guard.py`, 62 ms after the split into
+`guard.py` + `guardlib/` (the modules are byte-compiled and cached, the entry script is not). The main session
+and other plugins' agents pay only for a `sh` start; the wrapper exits before Python runs.

@@ -24,7 +24,7 @@ tokens. Run them when you change a skill or an agent, not on every commit.
 - Keep each change small and focused. Add a test for new behaviour in `tests/`.
 - Skills, agents and workflows are prompts, so every line costs tokens on every run.
   Keep them short, and put detail in the reference file the step reads.
-- The guard (`hooks/guard.py`) is a seatbelt. If you add a rule, add rows to
+- The guard (`hooks/guard.py` and `hooks/guardlib/`: data in `rules.py`, checks in `checks.py`) is a seatbelt. If you add a rule, add rows to
   `tests/test_guard_corpus.py` for both the blocked and the allowed case.
 - Update `CHANGELOG.md` under the next version.
 
