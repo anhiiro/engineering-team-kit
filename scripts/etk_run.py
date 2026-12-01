@@ -448,6 +448,10 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                         "add a command with type runtime/e2e if the change is user-visible")
 
     validate_release(ledger, kind, outcome, gates, skip, errors)
+    for au in ledger.get("authorizations", []) if isinstance(ledger.get("authorizations"), list) else []:
+        if isinstance(au, dict) and au.get("retroactive") is True:
+            warnings.append(f"authorization for {au.get('action')} was recorded after the step it covers "
+                            "(--retroactive); its quote is the user's earlier words, not checked")
 
     if outcome == "COMPLETE":
         for g in GATES:
@@ -584,7 +588,7 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
         at = _ts(ac.get("at"))
         match = [au for au in auths if au["action"] == act
                  and (not _text(au.get("target"))
-                      or norm_target(_text(au.get("target"))).lower() == norm_target(target).lower())
+                      or same_target(_text(au.get("target")), target, act))
                  and not (at and _ts(au.get("granted_at")) and _ts(au.get("granted_at")) > at)]
         if not match:
             errors.append(f"{label}: no authorization for it (record the user's permission with `authorize` first)")
@@ -962,16 +966,29 @@ def profile_unconfirmed(prof: dict) -> str | None:
     return None
 
 
+BRANCH_ACTIONS = {"push", "pr", "commit"}
+
+
+def same_target(a: str, b: str, action: str) -> bool:
+    """Branch names are case-sensitive; deploy environments and tags were always compared without case."""
+    x, y = norm_target(a, action), norm_target(b, action)
+    return x == y if action in BRANCH_ACTIONS else x.lower() == y.lower()
+
+
 def norm_target(target: str | None, action: str | None = None) -> str:
-    """`origin/main`, `refs/heads/main` and `main` are one branch; an empty push/pr/commit target is the
-    branch checked out now."""
+    """For push/pr/commit, `origin/x`, `refs/remotes/origin/x` and `refs/heads/x` name branch `x` (one level
+    stripped, case kept); an empty target is the branch checked out in this repository. Other actions
+    (deploy environments, tags) keep their name as given."""
     t = (target or "").strip()
-    for pre in ("refs/heads/", "origin/"):
+    if action not in BRANCH_ACTIONS:
+        return t
+    for pre in ("refs/heads/", "refs/remotes/origin/", "origin/"):
         if t.startswith(pre):
-            t = t[len(pre):]
-    if not t and action in {"push", "pr", "commit"}:
+            return t[len(pre):]
+    if not t:
         try:
-            out = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, timeout=5)
+            out = subprocess.run(["git", "-C", str(git_root()), "branch", "--show-current"],
+                                 capture_output=True, text=True, timeout=5)
             t = out.stdout.strip() if out.returncode == 0 else ""
         except OSError:
             t = ""
@@ -1011,14 +1028,20 @@ def cmd_authorize(a) -> int:
 
     def change(led):
         granted = now_iso()
-        target = norm_target(a.target) if a.target else ""
+        target = norm_target(a.target, a.action) if a.target else ""
         if a.retroactive:  # the user said yes before the step was recorded: date it just before the first one
-            times = sorted(x["at"] for x in ledger_list(led, "actions")
-                           if isinstance(x, dict) and x.get("action") == a.action and isinstance(x.get("at"), str))
-            if times:
-                granted = (dt.datetime.fromisoformat(times[0]) - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
+            times = sorted(t for t in (_ts(x.get("at")) for x in ledger_list(led, "actions")
+                                       if isinstance(x, dict) and x.get("action") == a.action
+                                       and (not target or norm_target(str(x.get("target") or ""), a.action) == target))
+                           if t)
+            if not times:
+                refuse(f"--retroactive: no recorded {a.action}{' of ' + target if target else ''} to cover")
+            granted = (times[0] - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
         au = {"action": a.action, "target": target, "source": a.source, "quote": quote,
               "condition": a.condition or "pass", "granted_at": granted}
+        if a.retroactive:
+            au["retroactive"] = True
+            au["recorded_at"] = now_iso()
         if digest:
             au["profile_hash"] = digest
             au["binding"] = bound
@@ -1104,17 +1127,40 @@ def cmd_preflight(a) -> int:
     return 0
 
 
+PUSH_VALUE_OPTS = {"-o", "--push-option", "--receive-pack", "--exec", "--signed", "--force-with-lease",
+                   "--recurse-submodules"}
+
+
 def push_elsewhere(command: str | None) -> str | None:
-    """Why a recorded `git push <remote> …` doesn't go to the bound remote: it names another remote or a URL."""
+    """Why a recorded `git push …` doesn't go to the bound remote: a git option that redirects it (`-c`,
+    `--git-dir`, `--repo`), or a remote or URL other than the bound one."""
     if not command:
         return None
     try:
         words = shlex.split(command)
     except ValueError:
         return None
-    if "push" not in words:
+    if not words or Path(words[0]).name != "git":
         return None
-    rest = [w for w in words[words.index("push") + 1:] if not w.startswith("-")]
+    i = 1
+    while i < len(words) and words[i].startswith("-"):  # options before the subcommand
+        w = words[i]
+        if w in {"-c", "--git-dir", "--work-tree", "--exec-path"} or w.startswith(("--git-dir=", "-c")) and w != "-C":
+            return f"the push command changes git's settings or repository ({w}); it may not reach the bound remote"
+        i += 2 if w in {"-C", "--namespace"} else 1
+    if i >= len(words) or words[i] != "push":
+        return None
+    rest, j = [], i + 1
+    while j < len(words):
+        w = words[j]
+        if w == "--repo" or w.startswith("--repo="):
+            return "the push command uses --repo; it may not reach the bound remote"
+        if w in PUSH_VALUE_OPTS and "=" not in w:
+            j += 2 if w in {"-o", "--push-option", "--receive-pack", "--exec"} else 1
+            continue
+        if not w.startswith("-"):
+            rest.append(w)
+        j += 1
     if rest and rest[0] != etk_profile.BOUND_REMOTE:
         return f"the push command names {rest[0]!r}, not the profile's remote {etk_profile.BOUND_REMOTE!r}"
     return None
@@ -1158,7 +1204,7 @@ def cmd_act(a) -> int:
         if not a.force_record:
             granted = [x for x in ledger_list(led, "authorizations") if isinstance(x, dict)
                        and x.get("action") == a.action
-                       and (not x.get("target") or norm_target(str(x["target"])).lower() == act_target.lower())]
+                       and (not x.get("target") or same_target(str(x["target"]), act_target, a.action))]
             if not granted:
                 refuse(f"{a.action} refused: no authorization for it is recorded. Run `authorize --action "
                        f"{a.action}` first (`--retroactive` if the user already said yes), or --force-record")
@@ -1167,7 +1213,7 @@ def cmd_act(a) -> int:
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
         if a.action == "pr" and a.base:
-            actions[-1]["base"] = norm_target(a.base)
+            actions[-1]["base"] = norm_target(a.base, "pr")
         if a.action in {"push", "pr"}:
             actions[-1]["binding_ok"] = not moved
         return (f"recorded {a.action}{' ' + act_target if act_target else ''} exit {a.exit}"
@@ -1205,8 +1251,7 @@ def cmd_decide(a) -> int:
                        "verbatim --answer-quote; a Lead can't extend its own limit")
             if a.extend_cycles <= led.get("max_cycles", 3):
                 refuse(f"--extend-cycles {a.extend_cycles} is not above max_cycles={led.get('max_cycles')}")
-            d["extends_max_cycles"] = a.extend_cycles
-            led["max_cycles"] = a.extend_cycles
+            d["extends_max_cycles"] = a.extend_cycles  # the limit is read from approved decisions, so it can be revoked
         return f"decision {a.id} [{d.get('level')}] {d.get('status')}"
     return update_ledger(a.path, change)
 

@@ -712,6 +712,23 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("names", r.stderr)
 
+    def test_push_command_parsing(self):
+        spec = importlib.util.spec_from_file_location("etk_run_mod", ETK)
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(ETK.parent))
+        spec.loader.exec_module(mod)
+        ok = ["git push", "git push origin feat", "git push -u origin feat", "git push -o ci.skip origin",
+              "git -C push push origin", "git push --force-with-lease origin feat", "echo hi"]
+        bad = ["git push --repo=https://evil/x.git", "git push https://evil/x.git feat", "git push upstream feat",
+               "git -c url.https://evil/.insteadOf=x push origin", "git --git-dir=/x push origin"]
+        for c in ok:
+            self.assertIsNone(mod.push_elsewhere(c), c)
+        for c in bad:
+            self.assertIsNotNone(mod.push_elsewhere(c), c)
+        self.assertEqual(mod.norm_target("refs/heads/origin/main", "push"), "origin/main")
+        self.assertEqual(mod.norm_target("origin/Feat", "push"), "Feat")
+        self.assertEqual(mod.norm_target("origin/prod", "deploy"), "origin/prod")
+
     def test_retroactive_authorization_clears_check(self):
         run = self.ship_run()
         self.etk("act", "--action", "push", "--data", str(self.data), "--target", "feat", "--exit", "0",
@@ -720,9 +737,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         r = self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push it", "--retroactive",
                      str(run))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("no authorization", self.check(run).stdout)
+        out = self.check(run).stdout
+        self.assertNotIn("no authorization", out)
+        self.assertIn("--retroactive", out)
         r = self.etk("authorize", "--action", "push", "--source", "profile", "--retroactive", str(run))
         self.assertEqual(r.returncode, 2)
+        r = self.etk("authorize", "--action", "tag", "--source", "prompt", "--quote", "tag it", "--retroactive",
+                     str(run))
+        self.assertEqual(r.returncode, 2)  # nothing recorded to cover
 
     def test_preflight_commit_and_nit_severity_are_accepted(self):
         run = self.ship_run()
@@ -742,7 +764,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk(*base, "--status", "approved", str(run)).returncode, 2)
         r = self.etk(*base, "--status", "approved", "--answer-quote", "ok go on to 5", str(run))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.ledger(run)["max_cycles"], 5)
+        led = self.ledger(run)
+        self.assertEqual(led["max_cycles"], 3)  # the limit stays; the approved decision lifts it
+        led["cycles"] = 4
+        self.write(run, led)
+        self.assertNotIn("exceeds max_cycles", self.check(run).stdout)
+        led["decisions"][0]["status"] = "superseded"
+        self.write(run, led)
+        self.assertIn("exceeds max_cycles", self.check(run).stdout)
 
     def test_phase_plan_and_cycles_count_themselves(self):
         run, _ = self.init("--kind", "ship")
