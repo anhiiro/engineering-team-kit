@@ -103,7 +103,10 @@ Fill G1–G6 in the ledger per `${CLAUDE_PLUGIN_ROOT}/quality/gates.md`. G3/G4 `
 entries list every command with its real exit code. Prefer recording them with
 `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" exec G3 --type test --run <run dir> -- <cmd>`, which runs the
 command and writes the real exit code into the ledger (it asks for permission, by design).
-Then:
+Record the rest with the CLI, not by editing `gates.json`: `run finding add|resolve`, `run ac set`,
+`run gate set G2 --status PASS --evidence "<what was checked>"`, `run command supersede` for a failed
+attempt you reran, and `run followup add` for work outside what the user asked for (don't do it).
+`run status` shows where the run stands. Then:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check <run dir>

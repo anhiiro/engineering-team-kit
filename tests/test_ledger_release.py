@@ -712,6 +712,113 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("names", r.stderr)
 
+    def test_finding_ac_and_gate_commands_replace_hand_edits(self):
+        run, _ = self.init("--kind", "build")
+        r = self.etk("finding", "add", "--severity", "medium", "--location", "a.py:3", "--evidence", "see review",
+                     "--expected", "x", "--actual", "y", "--remediation", "z", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("says nothing", r.stderr)
+        r = self.etk("finding", "add", "--severity", "nit", "--location", "a.py:3",
+                     "--evidence", "the loop never ends when n is 0", "--expected", "stop", "--actual", "hangs",
+                     "--remediation", "guard n", "--cycle", "1", "--source-review", "R1", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["findings"][0]["id"], "F1")
+        r = self.etk("finding", "resolve", "--id", "F1", "--status", "wont_fix", str(run))
+        self.assertEqual(r.returncode, 2)  # needs a resolution
+        r = self.etk("finding", "resolve", "--id", "F1", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["findings"][0]["status"], "fixed")
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", str(run)).returncode, 2)  # new needs text
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", "--text", "code applies 10%", "--status", "met",
+                                  str(run)).returncode, 0)
+        r = self.etk("gate", "set", "G3", "--status", "PASS", "--evidence", "all 12 tests pass", str(run))
+        self.assertEqual(r.returncode, 2)  # no command recorded
+        self.assertEqual(self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", "ok", str(run)).returncode, 2)
+        r = self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", "reviewed by fresh reviewer R1, no blockers",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["gates"]["G2"]["status"], "PASS")
+
+    def test_superseded_command_stops_blocking_pass(self):
+        run, _ = self.init("--kind", "build")
+        self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "false")
+        self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "true")
+        led = self.ledger(run)
+        led["gates"]["G3"]["status"] = "PASS"
+        led["gates"]["G3"]["evidence"] = "second run passes, first was a typo"
+        self.write(run, led)
+        self.assertIn("exit_code 1", self.check(run).stdout)
+        r = self.etk("command", "supersede", "G3", "--index", "1", "--reason", "typo in the first command line",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = self.check(run).stdout
+        self.assertNotIn("exit_code 1", out)
+        self.assertIn("failing command(s) were superseded", out)
+        # a failure with nothing passing after it can't be hidden
+        run2, _ = self.init("--kind", "build")
+        self.etk("exec", "G3", "--type", "test", "--run", str(run2), "--", "false")
+        r = self.etk("command", "supersede", "G3", "--index", "1", "--reason", "pretend it never ran", str(run2))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no later", r.stderr)
+        r = self.etk("gate", "set", "G3", "--status", "PASS", "--evidence", "tests pass, honest", str(run2))
+        self.assertEqual(r.returncode, 2)
+
+    def test_status_timebox_scope_followups_and_spawns(self):
+        run, led = self.init("--kind", "build", "--timebox", "1h", "--scope", "add discount codes")
+        self.assertEqual((led["timebox_minutes"], led["in_scope"]), (60, ["add discount codes"]))
+        out = self.etk("status", str(run)).stdout
+        self.assertIn("phase intake", out)
+        self.assertIn("60 min timebox", out)
+        led = self.ledger(run)
+        led["created"] = "2000-01-01T00:00:00"
+        self.write(run, led)
+        self.assertIn("timebox", self.check(run).stdout)
+        self.assertIn("OVER TIMEBOX", self.etk("status", str(run)).stdout)
+        self.assertIn("in scope: add discount codes", self.etk("status", str(run)).stdout)
+        self.assertEqual(self.etk("followup", "add", "--text", "also build Crisp support", str(run)).returncode, 0)
+        self.assertEqual(len(self.ledger(run)["followups"]), 1)
+        self.assertEqual(self.etk("spawn", "--role", "developer", "--model", "sonnet", str(run)).returncode, 0)
+        self.assertEqual(self.etk("init", "x", "--timebox", "soon").returncode, 2)
+        # a decision that changes the scope can't be autonomous
+        self.etk("decide", "--id", "D9", "--level", "L2", "--question", "build Crisp too?", "--changes", "scope",
+                 "--status", "autonomous", str(run))
+        self.assertIn("changes the scope but is autonomous", self.check(run).stdout)
+
+    def test_status_shows_a_running_command_and_ignores_a_planted_marker(self):
+        run, _ = self.init("--kind", "build")
+        slow = ("import subprocess, sys; "
+                "print(subprocess.run([sys.executable, %r, 'status', %r], capture_output=True, text=True).stdout)"
+                % (str(ETK), str(run)))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", slow)
+        self.assertIn("running: G3", r.stdout)
+        self.assertFalse((run / ".exec.running").exists())
+        victim = self.dir / "victim.txt"
+        victim.write_text("keep me")
+        (run / ".exec.running").symlink_to(victim)
+        self.assertNotIn("running:", self.etk("status", str(run)).stdout)
+        self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "true")
+        self.assertEqual(victim.read_text(), "keep me")
+
+    def test_placeholder_evidence(self):
+        run, _ = self.init("--kind", "build")
+        for text in ("same as above", "see the review above", "see review above"):
+            r = self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", text, str(run))
+            self.assertEqual(r.returncode, 2, text)
+        r = self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", "see src/foo.py:12: guard added",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_stats_report_minutes_by_phase(self):
+        run, _ = self.init("--kind", "build")
+        led = self.ledger(run)
+        led["phase_history"] = [{"phase": "intake", "at": "2026-01-01T10:00:00"},
+                                {"phase": "implement", "at": "2026-01-01T10:10:00"},
+                                {"phase": "review", "at": "2026-01-01T10:40:00"}]
+        self.write(run, led)
+        out = self.etk("stats", "--json").stdout
+        mins = json.loads(out)["avg_minutes_by_phase"]
+        self.assertEqual((mins["intake"], mins["implement"]), (10.0, 30.0))
+
     def test_push_command_parsing(self):
         spec = importlib.util.spec_from_file_location("etk_run_mod", ETK)
         mod = importlib.util.module_from_spec(spec)
