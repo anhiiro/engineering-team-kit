@@ -42,7 +42,7 @@ Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
    developer fixes, a fresh reviewer checks. Security-sensitive or data-corrupting bugs
    are always at least medium.
    ```bash
-   sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<bug>" --mode <mode> --kind fix
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<bug>" --mode lean|full --kind fix
    ```
 5. **Fix** minimally. Run the reproduction test (now green) and the module suite.
 6. **Review loop** (medium+): `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`. Ask the

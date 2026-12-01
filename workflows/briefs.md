@@ -46,7 +46,7 @@ Use your standard report format (files changed, tests run with exit codes, AC st
 For a fix cycle add the findings JSON and: "For each finding return `fixed` with the
 change + test, or `disputed` with evidence."
 
-For a worktree developer (large mode) add: "Commit your work on the worktree
+For a worktree developer (full mode) add: "Commit your work on the worktree
 branch with a plain descriptive message when done. Don't push."
 
 ## Reviewer brief: add

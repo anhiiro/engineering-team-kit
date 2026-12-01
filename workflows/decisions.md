@@ -21,6 +21,14 @@ themselves), pushing to a
 protected or default branch when the profile isn't trunk-based, changing the agreed
 scope, deleting data or files the run didn't create. Confidence never lowers a level.
 
+## Budget
+
+At most **5 autonomous decisions** per run (`run check` warns past that). If you are
+about to guess a sixth, you were missing an answer at intake: ask it once, in the
+planning gate. A decision that changes the agreed scope or the cycle limit is never
+autonomous: record it with `run decide --changes scope|cycles` and wait for the user.
+Quote the user's words in `run init --scope`; a decision that contradicts them is theirs.
+
 ## Gates: the only places you ask
 
 1. **Planning gate (intake).** After discovery, in one AskUserQuestion call: missing

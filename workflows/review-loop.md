@@ -29,8 +29,11 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
    agent carries its own blind spots forward. Small fixes: the Lead may fix directly.
    The developer returns, per finding: `fixed` (what changed + test) or `disputed`
    (evidence).
-4. **Re-test.** Run the relevant tests again yourself or via QA. Don't take "tests
-   pass" from a report: the command and exit code go in the ledger.
+4. **Re-test, in tiers.** Between cycles run only the tests of the code the fix touched,
+   yourself or via QA. Run the full suite once, before the push. Don't take "tests
+   pass" from a report: the command and exit code go in the ledger. If the feature can
+   run for real (the app, a script, the endpoint), do it before the second review round:
+   it catches what two reviewers reading the same code miss.
 5. **Re-review.** A fresh reviewer gets the new diff plus the list of findings
    marked fixed. It marks each `verified` or re-opens it, and may add new findings
    (new IDs). Scope it to the changes + the findings, not a full re-review of everything.

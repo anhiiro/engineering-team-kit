@@ -1,74 +1,50 @@
 # Routing: how much team does this task need?
 
-Delegation has a real cost: every subagent re-reads files, and every handoff
-loses detail. Default to the smallest setup that still gets an independent check
-where it matters. Pick the mode once after discovery and write it in the ledger.
-Move up a mode if the work turns out bigger, and never move down to skip a gate.
+Delegation has a real cost: every subagent re-reads files, and every handoff loses
+detail. Default to **lean**. Pick the mode once after discovery and write it in the
+ledger (`run init --mode lean|full --risk <tags>`). Move up if the work turns out riskier;
+never move down to skip a gate. The old names still work: small and medium mean lean,
+large means full.
 
-## Small: the Lead does it
+## Lean (default)
 
-All of these are true:
-- 1–2 files, roughly < 50 changed lines, the approach is obvious
-- no new dependency, no schema/API/auth/payment change
-- a test (existing or new) can show it works
+implement → one independent review → real tests → report.
 
-Flow: implement → run tests → self-review the diff → gates → report.
-No subagents. Use QA or a reviewer only if the result surprises you.
+- **Tiny change** (1–2 files, under ~50 lines, obvious, with a test): the Lead alone,
+  self-review of the diff, no subagents.
+- **Anything else**: Lead writes the ACs and a brief, `developer` implements with tests, one
+  fresh `code-reviewer` reads the diff, the review loop runs, tests run for real.
+  `scout` first only if the area is unfamiliar. `qa-engineer` only when test design is
+  hard (many edge cases, state machines, concurrency). `ux-reviewer` only if UI changed.
+  `tech-writer` only if the diff touches docs the user asked for.
 
-## Medium: Developer + independent Reviewer
+## Full
 
-Any of these:
-- 3–8 files, or one module with real logic
-- a new endpoint, component, or job
-- security-sensitive even if small (auth, permissions, payments, user data, secrets handling)
-- the user asked for review
+Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`) or when the user
+asks for it. Everything in lean, plus a second `code-reviewer` with `lens: security` in
+parallel with the first, and every gate G1–G6 with evidence. A task that crosses
+several independent modules may also split into file-disjoint workstreams
+(`workflows/parallel.md`). If it can't be split, run the rounds one after another.
 
-Flow: (`scout` first if the area is unfamiliar) → Lead writes ACs + brief →
-`developer` implements with tests → fresh `code-reviewer` reads the diff → review
-loop → `qa-engineer` only when test design is non-trivial (many edge cases, state
-machines, money, concurrency, data migrations) → `ux-reviewer` if UI changed → gates
-→ report.
-
-Security-sensitive: add a second `code-reviewer` with `lens: security` in parallel with
-the regular one. Two different angles catch more than one reviewer reading twice.
-
-## Large: Lead designs, several Developers, integration
-
-Any of these:
-- crosses several modules/layers with parts that can be built independently
-- needs a contract first (API shape, DB schema, event format)
-- more than ~8 files or more than a day of human work
-
-Flow: Lead writes ACs, the contract, and a work breakdown where **no two
-workstreams touch the same file** → developers in isolated worktrees, in parallel
-only where the parts are truly independent (otherwise one after another) → Lead
-integrates → reviewer on the combined diff → QA on the integrated result → UX if UI →
-gates → report. See `workflows/parallel.md`.
-
-If you can't split it into file-disjoint pieces, it's a medium task done in
-several sequential rounds, not a large one.
-
-## Who does what, on which model
-
-The plugin's agents come with a default model, matched to the kind of work. Mechanical
-work uses a fast, cheap model, and judgement and writing use the strongest one:
+## Models
 
 | Agent | Default model | Why |
 |---|---|---|
-| `scout` | haiku | finding files, collecting commands, exporting run data: speed over depth |
-| `qa-engineer` | sonnet | running suites, driving the app, comparing output: thorough and cheaper |
-| `developer` | inherit (your session's model) | you chose that model for this work |
+| `scout` | haiku | finding files, collecting commands, exporting run data |
+| `qa-engineer` | sonnet | running suites, driving the app, comparing output |
+| `developer` | inherit | you chose that model for this work |
 | `ux-reviewer` | inherit | visual and usability judgement |
 | `code-reviewer` | opus | finding real bugs needs the strongest reasoning |
-| `tech-writer` | opus | knowledge synthesis and docs must be accurate |
+| `tech-writer` | opus | docs must be accurate |
 
-The project config can override any of these (`"models": {"developer": "sonnet"}`). The
-Lead then passes `model` when spawning. Where verification is expensive, spend there:
-more QA/runtime checking beats more developers.
+The project config can override any of these (`"models": {"developer": "sonnet"}`), and
+the Lead then passes `model` when spawning. Where verification is expensive, spend there:
+one real run of the feature beats another review round that reads the same code.
 
 ## Signals to escalate
 
-- Requirements are ambiguous in a way that changes what gets built → ask the user
-  one focused question (with a recommended answer), then continue.
+- Requirements are ambiguous in a way that changes what gets built → one focused question
+  (with a recommended answer), then continue.
 - The change would break a documented project rule or invariant → stop and ask.
 - Three remediation cycles didn't converge → stop and report (see review-loop).
+- The run passes its timebox (`run status` says so) → tell the user where it stands.

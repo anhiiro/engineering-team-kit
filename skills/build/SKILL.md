@@ -49,7 +49,7 @@ anything security-sensitive → medium (developer + independent reviewer). Sever
 independent parts with a contract between them → large.
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<goal>" --mode <mode> --kind build
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<goal>" --mode lean|full --kind build
 ```
 
 It prints the run directory (`<run dir>` below). Pass it to every later ledger command.
