@@ -6,4 +6,4 @@ timeout_seconds: 1500
 allowed_tools: [Read, Glob, Grep, Skill, Edit, Write, Bash, Agent]
 ---
 
-/engineering-team:build Add Repo.search_by_name(term) returning users whose name contains term, case-insensitive, max 20
+/engineering-team:team Add Repo.search_by_name(term) returning users whose name contains term, case-insensitive, max 20

@@ -69,7 +69,7 @@ class Conventions(unittest.TestCase):
 
 class PluginStructure(unittest.TestCase):
     def test_required_commands_exist(self):
-        self.assertEqual(SKILLS, {"build", "fix", "review", "test", "improve-ui", "retro", "readme", "team", "init"})
+        self.assertEqual(SKILLS, {"retro", "readme", "team", "init", "using-etk"})
 
     def test_required_agents_exist(self):
         self.assertEqual(AGENTS, {"developer", "code-reviewer", "qa-engineer", "ux-reviewer", "scout", "tech-writer"})
@@ -118,7 +118,7 @@ class PluginStructure(unittest.TestCase):
         team = frontmatter(ROOT / "skills" / "team" / "SKILL.md")
         self.assertNotIn("disable-model-invocation", team)
         self.assertIn("Not for questions", team.get("description", ""))
-        for name in SKILLS - {"team"}:
+        for name in SKILLS - {"team", "using-etk"}:
             fm = frontmatter(ROOT / "skills" / name / "SKILL.md")
             with self.subTest(skill=name):
                 self.assertEqual(fm.get("name"), name)
@@ -126,6 +126,10 @@ class PluginStructure(unittest.TestCase):
                 self.assertTrue(fm.get("argument-hint"))
                 self.assertEqual(fm.get("disable-model-invocation"), "true",
                                  "team workflows are heavy; only the user should start them")
+        intro = frontmatter(ROOT / "skills" / "using-etk" / "SKILL.md")  # the model may open this one page
+        self.assertEqual(intro.get("name"), "using-etk")
+        self.assertNotIn("disable-model-invocation", intro)
+        self.assertIn("etk", intro.get("description", ""))
 
     def test_init_is_lead_only_and_writes_nothing_outside_the_profile(self):
         path = ROOT / "skills" / "init" / "SKILL.md"
@@ -224,7 +228,7 @@ class PluginStructure(unittest.TestCase):
         self.assertIn("--data", "".join(re.findall(r"discover\(\?:[^)]*\)\?", code)))
 
     def test_workflow_doc_counts_the_step_commands(self):
-        words = {7: "seven", 8: "eight", 9: "nine"}
+        words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
         text = (ROOT / "docs" / "workflow.md").read_text()
         self.assertIn(f"The {words[len(SKILLS) - 1]} step commands", text)
 
@@ -246,12 +250,12 @@ class PluginStructure(unittest.TestCase):
         self.assertIn("`S` security pass", " ".join(findings.split()))
 
     def test_small_diff_self_review_has_a_security_exception(self):
-        review = " ".join((ROOT / "skills" / "review" / "SKILL.md").read_text().split())
+        review = " ".join((ROOT / "workflows" / "review.md").read_text().split())
         self.assertIn("not security-sensitive", review)
         self.assertIn("always get an independent reviewer", review)
 
     def test_improve_ui_sizing_and_g2_follow_routing_and_gates(self):
-        text = " ".join((ROOT / "skills" / "improve-ui" / "SKILL.md").read_text().split())
+        text = " ".join((ROOT / "workflows" / "improve-ui.md").read_text().split())
         self.assertIn("workflows/routing.md", text)
         self.assertIn("quality/gates.md", text)
         self.assertIn("it fills G5", text)
@@ -290,12 +294,25 @@ class PluginStructure(unittest.TestCase):
                     self.assertNotIn(phrase, text)
 
     def test_progress_log_counts_match_the_repo(self):
-        words = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+        words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
         progress = (ROOT / "docs" / "PROGRESS.md").read_text()
         self.assertIn(f"{len(AGENTS)} subagents", progress)
         self.assertIn(f"all {words[len(SKILLS) - 1]} step skills", progress)
         self.assertNotIn("couldn't execute", progress)
         self.assertIn(f"the {words[len(SKILLS)]} commands", (ROOT / "docs" / "install.md").read_text())
+
+    def test_session_start_hook_hands_over_the_intro_skill(self):
+        import json as _json
+        import subprocess as _sp
+        hooks = _json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        self.assertIn("SessionStart", hooks)
+        out = _sp.run(["sh", str(ROOT / "hooks" / "session-start.sh")], capture_output=True, text=True, timeout=10)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        ctx = _json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
+        for word in ("etk", "engineering-team", "/engineering-team:team", "conventions"):
+            self.assertIn(word, ctx)
+        self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", ctx)
+        self.assertLessEqual(len(ctx.encode()), 3000, "the intro must stay about a page")
 
     def test_exec_is_not_pre_approved_by_any_skill(self):
         """`etk.sh exec` runs arbitrary commands; a pre-approval would skip the permission prompt."""

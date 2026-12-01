@@ -1,6 +1,18 @@
 {
-  "description": "Seatbelt for engineering-team subagents: blocks push/deploy/destructive git, secret files and write-style MCP tools. No effect on the main session or other plugins.",
+  "description": "Tells every session what etk is (SessionStart), and a seatbelt for engineering-team subagents: blocks push/deploy/destructive git, secret files and write-style MCP tools. No effect on the main session or other plugins.",
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "*",

@@ -3,8 +3,8 @@
 The `team` skill takes one task from request to shipped. It implements or fixes the
 change, has it reviewed and tested independently, and loops until the gates pass. Then
 it commits, pushes, opens a PR or merges, and deploys, but only as far as your workflow
-profile and your own words allow. The eight step commands (`/engineering-team:init`, `build`,
-`fix`, `review`, `test`, `improve-ui`, `retro`, `readme`) still work on their own.
+profile and your own words allow. The four step commands (`/engineering-team:init`, `retro`,
+`readme`, `using-etk`) work on their own; build, fix, review, test and UI work all go through `team`.
 
 ## Asking for it
 
@@ -27,7 +27,7 @@ and then works through it without checking in.
 | Phase | What happens |
 |---|---|
 | intake | Load your profile (and ask what's missing, once, unless `init` already did), size the task, open the ledger, note the permissions your request already gives |
-| implement | Same as `build` / `fix` / `improve-ui`: a developer agent for anything beyond small |
+| implement | Same as `workflows/build.md`, `fix.md` or `improve-ui.md`: a developer agent for anything beyond a tiny change |
 | review, test | A fresh reviewer and QA run the review loop until gates G1–G6 pass, or `max_cycles` is reached |
 | release | Commit only this run's files, push the current branch, open a PR or merge, tag |
 | deploy | Run the target you named, then its verify step |

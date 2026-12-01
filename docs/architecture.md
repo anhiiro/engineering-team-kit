@@ -8,7 +8,7 @@
   marketplace.json     this repo is its own marketplace (source "./")
 skills/                commands; the main session runs them as Lead
   team/                the one model-invocable skill: implement → review/test → release → deploy
-  build/ fix/ review/ test/ improve-ui/ retro/ readme/ init/   user-only step commands
+  team/ using-etk/ retro/ readme/ init/   team is the one work command; build, fix, review, test, ui live in workflows/
 agents/                subagents the Lead spawns as engineering-team:<name>
   scout.md             haiku; read-only fact gathering and run-data export
   developer.md         session model; full tools except Agent
@@ -44,7 +44,7 @@ their agent file or in the brief the Lead writes, never only in a skill.
 subagents (subagents shouldn't spawn more; the agents disallow the `Agent` tool), and it
 keeps the whole picture. A separate "orchestrator agent" would only add a handoff.
 
-**Skills, not commands.** Plugin skills are namespaced (`/engineering-team:build`), take
+**Skills, not commands.** Plugin skills are namespaced (`/engineering-team:team`), take
 `$ARGUMENTS`, can inject live context with `` !`…` ``, and can point at supporting files
 via `${CLAUDE_PLUGIN_ROOT}`. They're marked `disable-model-invocation: true`, so the team
 workflow starts only when you ask for it, not because a prompt mentioned "fix".

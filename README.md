@@ -61,13 +61,13 @@ You can also just ask; Claude starts `team` for build, fix, ship and deploy requ
 | Command | What it does |
 |---|---|
 | `/engineering-team:init [reset]` | Once per project: detect, then ask only what is missing about commit, push, PR or merge and deploy; save it to your profile outside the repo |
-| `/engineering-team:team <task>` | Implement, review, test and fix until it passes, then commit, push, PR and deploy as you allow |
-| `/engineering-team:build <feature>` | Feature loop up to the gates and a report |
-| `/engineering-team:fix <bug>` | Failing test first, root-cause fix, no regressions |
-| `/engineering-team:review [ref\|PR\|path] [--fix]` | Independent read-only review; `--fix` runs the fix loop |
-| `/engineering-team:test [scope\|regression]` | QA pass: real suites, edge cases, new vs pre-existing failures |
-| `/engineering-team:improve-ui <screen>` | Before/after UX review in a browser, then fix and re-verify |
+| `/engineering-team:team <task>` | Build: implement, review, test and fix until it passes, then commit, push, PR and deploy as you allow |
+| `/engineering-team:team fix <bug>` | Failing test first, root-cause fix, no regressions |
+| `/engineering-team:team review [ref\|PR\|path]` | Independent read-only review |
+| `/engineering-team:team test [scope\|regression]` | QA pass: real suites, edge cases, new vs pre-existing failures |
+| `/engineering-team:team ui <screen>` | Before/after UX review in a browser, then fix and re-verify |
 | `/engineering-team:retro [last N]` | Recurring findings and the checks worth adding |
+| `/engineering-team:using-etk` | One page on what etk is and which command to use (also loaded at session start) |
 | `/engineering-team:readme [focus]` | Audit and redesign the README against the real repository |
 
 Only `team` can be started by Claude on its own; the others, `init` included, run when you type them.

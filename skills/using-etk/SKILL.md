@@ -1,0 +1,33 @@
+---
+name: using-etk
+description: What etk is and how to use it. Use when the user mentions etk, engineering-team, "the etk process", "etk conventions" or "quy trình / convention của etk", or asks which etk command or convention applies.
+---
+
+# etk (engineering-team) in one page
+
+**etk** is this plugin (`engineering-team`, also written engineering-team-kit): a small AI team
+with one Lead (the main session), independent reviewers, real test runs and a run ledger.
+You never need all of it. Start from the table.
+
+| The user wants | Use |
+|---|---|
+| to build, fix, review, test, improve a UI, ship or deploy | `/engineering-team:team [fix\|review\|test\|ui] <task>` |
+| etk set up for this project (git host, branches, test commands, what may be pushed) | `/engineering-team:init` |
+| lessons from past runs | `/engineering-team:retro` |
+| a README audit or rewrite | `/engineering-team:readme` |
+| "use etk's conventions / process" | read the files below, then follow them |
+
+**The process, short** (`${CLAUDE_PLUGIN_ROOT}/workflows/core.md` is the whole rulebook, about one page):
+lean by default (implement, one independent review, real tests, report); full only for auth, money,
+DB migration, security or user data. Scope is the user's words; anything else becomes a followup.
+Ask once, early. Test in tiers. Only the Lead commits, pushes or deploys, and only with permission.
+
+**Conventions** (`${CLAUDE_PLUGIN_ROOT}/conventions/`; the project's own rules win over them):
+`git.md` branches and commits · `naming.md` · `style.md` · `testing-errors.md` · `api.md` ·
+`database.md` · `security.md` · `ui.md` · `versioning.md` · `docs-review.md`.
+Read only the topic that matches the change.
+
+**Run commands** (`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run ...`): `init`, `status`, `phase`,
+`finding`, `gate`, `check`, `exec` (records a test command with its real exit code).
+
+If the request is a question about etk, answer from this page and the files above; don't start a run.

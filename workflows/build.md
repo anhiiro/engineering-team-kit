@@ -1,28 +1,10 @@
----
-name: build
-description: End-to-end feature delivery with a small AI team. The main session acts as Lead, sizes the task, delegates to developer/reviewer/QA/UX agents only when it pays off, loops on findings, and reports gate results with evidence.
-argument-hint: <feature request>
-disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile:*)
----
-
-# /engineering-team:build
+# Build (run by `team`)
 
 You are the **Lead**. You own the result: planning, delegation, integration, and
 the final report. Subagents help. Their reports are inputs you check, not facts.
 
-**Request:** $ARGUMENTS
-
-If the request is empty, ask the user what to build and stop.
-
 Plugin files referenced below live under `${CLAUDE_PLUGIN_ROOT}`. Read a reference
 file only when you reach the step that needs it.
-
-## Project snapshot
-
-!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover --data "${CLAUDE_PLUGIN_DATA}"`
-
-Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
 
 ## 1. Understand (always)
 

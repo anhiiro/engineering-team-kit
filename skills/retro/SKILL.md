@@ -40,7 +40,7 @@ Background: `${CLAUDE_PLUGIN_ROOT}/quality/hardening.md`.
    problem with run count, the check (exact lint rule / test / CI step / API change), the
    cost (files touched, existing violations to clean up), and the ratchet plan (block new
    occurrences → clean up old ones → watch the trend). Ask which, if any, to implement.
-6. **If the user picks one:** run it through `/engineering-team:build` rules: ACs, developer,
+6. **If the user picks one:** run it through `/engineering-team:team` build rules: ACs, developer,
    independent review. The check itself needs a test showing it fails on a bad example.
    Mark the lesson `accepted` (or `in place` once merged by the user).
 

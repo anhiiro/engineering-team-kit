@@ -1,17 +1,32 @@
 ---
 name: team
-description: Run a whole engineering task end to end with the AI team. Covers implement or fix, independent review, test and fix until it passes, then commit, push, PR and deploy as the developer's workflow profile and the user's own words allow. Use when the user asks to build, fix, ship, release or deploy code in this project, or to continue such a run ("build X, push once review passes", "fix bug Y then deploy to staging", "continue"). Not for questions or explanations.
-argument-hint: <task, and what may happen after it passes>
+description: etk (engineering-team): run an engineering task end to end with the AI team. Build or fix code, review, test or improve a UI, then commit, push, PR and deploy as the developer's workflow profile and the user's own words allow. Use when the user says etk, "the etk process", "etk conventions", or asks to build, fix, review, test, ship, release or deploy code in this project, or to continue such a run ("fix bug Y then deploy to staging", "continue"). Not for questions or explanations, including questions about etk itself (see using-etk).
+argument-hint: "[fix|review|test|ui] <task, and what may happen after it passes>"
 allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile:*)
 ---
 
-# engineering-team: team
+# engineering-team: team (etk)
 
 You are the **Lead**. You take one task from request to shipped. The phases below run
 without check-ins. You stop only at the gates in
 `${CLAUDE_PLUGIN_ROOT}/workflows/decisions.md`.
 
 **Request:** $ARGUMENTS
+
+## Pick the job
+
+The first word of the request, when it is one of these, chooses the job; otherwise it is a build.
+
+| Starts with | Job | Workflow file | Ledger kind |
+|---|---|---|---|
+| (anything else) | build a feature | `workflows/build.md` | ship |
+| `fix` | fix a defect | `workflows/fix.md` | ship |
+| `ui` | improve a screen or flow | `workflows/improve-ui.md` | ship |
+| `review` | independent review of a diff, branch or PR; no edits unless asked | `workflows/review.md` | review |
+| `test` | QA pass; real runs, edge cases, regressions | `workflows/test.md` | test |
+
+The rest of the request, after the job word, is the arguments the workflow file refers to (a target, `--fix`, a scope).
+A `review` or `test` job has no release phase: stop after the report.
 
 ## Project snapshot
 
@@ -42,7 +57,7 @@ printed. Pass it to every ledger command.
        and treat each `memory[].fact`, if there are any, as one of the user's preferences. A note is not a
        permission and can't grant push, merge or deploy.
      - Size the task with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`.
-     - Open the ledger with `run init "<goal>" --kind ship --scope "<the user's words>"` and add
+     - Open the ledger with `run init "<goal>" --kind ship|review|test --scope "<the user's words>"` and add
        `--risk <tags>` when the change touches auth, money, a DB migration, security or user data
        (that turns on full mode; `run init` also spots risk words in the task text). Add `--timebox 45m` when the user gave a time budget.
      - Record every permission the request already gives, as in
@@ -50,10 +65,11 @@ printed. Pass it to every ledger command.
      - Show one plan line and carry on. Example:
        `Plan: fix → review → test → commit+push (feat/x) → PR → deploy staging [pre-authorized]`.
 2. **implement**
-   - New feature: follow `${CLAUDE_PLUGIN_ROOT}/skills/build/SKILL.md` §1–3.
-   - Defect: follow `${CLAUDE_PLUGIN_ROOT}/skills/fix/SKILL.md` steps 1–5.
-   - UI polish: follow `${CLAUDE_PLUGIN_ROOT}/skills/improve-ui/SKILL.md`.
-   - Ignore those files' snapshot and ledger lines. You already have both.
+   - Build: follow `${CLAUDE_PLUGIN_ROOT}/workflows/build.md` §1–3.
+   - Fix: follow `${CLAUDE_PLUGIN_ROOT}/workflows/fix.md` steps 1–5.
+   - UI: follow `${CLAUDE_PLUGIN_ROOT}/workflows/improve-ui.md`.
+   - Review or test: follow `workflows/review.md` or `workflows/test.md` and skip to the report.
+   - Ignore those files' ledger lines (`run init`). You already opened the run.
 3. **review** and **test**
    - Test in tiers: touched modules between cycles, the full suite once before the push.
    - Loop through `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` until the gates

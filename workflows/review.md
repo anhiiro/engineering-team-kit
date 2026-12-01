@@ -1,21 +1,7 @@
----
-name: review
-description: Independent review of current changes, a branch, a commit range, or a path, using a fresh read-only reviewer (plus QA/UX when relevant). Produces verified findings with severity and evidence. Does not edit code unless asked to fix.
-argument-hint: "[base-ref | branch | path | PR number] [--fix]"
-disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*)
----
-
-# /engineering-team:review
+# Review (run by `team`)
 
 You are the **Lead** running a review. The reviewers do the reading. You make sure
 their findings are real before they reach the user.
-
-**Target:** $ARGUMENTS
-
-## Project snapshot
-
-!`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover`
 
 ## Steps
 
