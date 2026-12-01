@@ -4,7 +4,7 @@
 dir=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd) || exit 0
 f="$dir/skills/using-etk/SKILL.md"
 [ -f "$f" ] || exit 0
-body=$(awk '/^---$/ && n < 2 { n++; next } n >= 2 { print }' "$f" | tr '\t' ' ')
+body=$(awk '/^---$/ && n < 2 { n++; next } n >= 2 { print }' "$f" | tr '\t\r' '  ')
 safe=$(printf '%s' "$dir" | sed -e 's/[&|\\]/\\&/g')
 body=$(printf '%s\n' "$body" | sed -e "s|\${CLAUDE_PLUGIN_ROOT}|$safe|g")
 esc=$(printf '%s\n' "$body" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk '{ printf "%s\\n", $0 }')

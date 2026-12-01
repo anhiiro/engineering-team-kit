@@ -1,6 +1,6 @@
 ---
 name: team
-description: etk (engineering-team): run an engineering task end to end with the AI team. Build or fix code, review, test or improve a UI, then commit, push, PR and deploy as the developer's workflow profile and the user's own words allow. Use when the user says etk, "the etk process", "etk conventions", or asks to build, fix, review, test, ship, release or deploy code in this project, or to continue such a run ("fix bug Y then deploy to staging", "continue"). Not for questions or explanations.
+description: etk (engineering-team): run an engineering task end to end with the AI team. Build or fix code, review, test or improve a UI, then commit, push, PR and deploy as the developer's workflow profile and the user's own words allow. Use when the user says etk, "the etk process", "etk conventions", or asks to build, fix, review, test, ship, release or deploy code in this project, or to continue such a run ("fix bug Y then deploy to staging", "continue"). Not for questions or explanations, including questions about etk itself (see using-etk).
 argument-hint: "[fix|review|test|ui] <task, and what may happen after it passes>"
 allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile:*)
 ---
@@ -25,6 +25,7 @@ The first word of the request, when it is one of these, chooses the job; otherwi
 | `review` | independent review of a diff, branch or PR; no edits unless asked | `workflows/review.md` | review |
 | `test` | QA pass; real runs, edge cases, regressions | `workflows/test.md` | test |
 
+The rest of the request, after the job word, is the arguments the workflow file refers to (a target, `--fix`, a scope).
 A `review` or `test` job has no release phase: stop after the report.
 
 ## Project snapshot

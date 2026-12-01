@@ -134,7 +134,7 @@ Honest list. If one of these bites you, an issue is welcome.
     ancestor (`rm -rf .`, moving a parent directory) isn't caught, and the match is
     case-sensitive (`LICENSE` doesn't protect `license` on a case-insensitive filesystem).
   - A shell script created earlier in the command through a symlinked parent directory isn't
-    recognised as "created in this command".
+    recognised as "created in this run".
   - `cp`/`mv` into a directory (`cp .env somedir/`) isn't resolved to the file it creates, so
     the secret-file check misses it when the destination is only a directory.
   - `gh api` and npm option spellings beyond the common ones (abbreviated or unusual
