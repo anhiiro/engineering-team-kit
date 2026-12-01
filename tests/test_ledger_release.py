@@ -697,6 +697,20 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(led["cycles"], 2)
         self.assertEqual([h["phase"] for h in led["phase_history"]][:3], ["intake", "plan", "implement"])
 
+    def test_exec_does_not_write_through_a_symlinked_write_log(self):
+        run, _ = self.init("--kind", "ship")
+        victim = self.dir / "victim.txt"
+        victim.write_text("keep me")
+        plant = "import os; p = %r; os.symlink(%r, p)" % (str(run / ".gates.writes"), str(victim))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", plant)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(victim.read_text(), "keep me")
+
+    def test_exec_run_dir_refusal_is_narrow(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "ls", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_exec_ignores_a_forged_write_log(self):
         run, _ = self.init("--kind", "ship")
         forge = (

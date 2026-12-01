@@ -39,6 +39,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 try:
@@ -673,6 +674,20 @@ def load(p: Path) -> dict:
 BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes")
 
 
+def benign_value(key: str, v) -> bool:
+    """A field copied from a ledger version a command could have forged must at least be well-formed."""
+    if key == "phase":
+        return v in PHASES
+    if key == "cycles":
+        return type(v) is int and 0 <= v <= 100
+    if key == "phase_history":
+        return (isinstance(v, list) and len(v) <= 500 and
+                all(isinstance(h, dict) and h.get("phase") in PHASES and isinstance(h.get("at"), str) for h in v))
+    if key == "notes":
+        return isinstance(v, list) and len(v) <= 500 and all(isinstance(n, str) and len(n) <= 2000 for n in v)
+    return False
+
+
 def with_pipefail(cmd: list[str]) -> list[str]:
     """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
     if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
@@ -706,7 +721,8 @@ def cmd_exec(a) -> int:
         print("usage: etk_run.py exec <gate> --type <type> -- <command...>", file=sys.stderr)
         return 2
     last_word = cmd[-1].replace("\\", "/")
-    if len(cmd) > 1 and re.fullmatch(r"\S*\.etk/runs/[^/\s]+/?", last_word):
+    if (a.run is None and len(cmd) > 1 and re.fullmatch(r"\S*\.etk/runs/[^/\s]+/?", last_word)
+            and (Path(cmd[-1]) / "gates.json").is_file()):
         print(f"the last word of the command, {cmd[-1]!r}, is a run directory: it would be passed to the "
               f"command, not to etk. Did you mean `--run {cmd[-1]}` before the `--`? Nothing was run or recorded.",
               file=sys.stderr)
@@ -750,11 +766,14 @@ def cmd_exec(a) -> int:
                 newer = None
             if isinstance(newer, dict):
                 for key in BENIGN_FIELDS:
-                    if key in newer:
+                    if key in newer and benign_value(key, newer[key]):
                         led[key] = newer[key]
         if changed:
-            print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
-                  "were discarded (only the Lead edits the ledger)", file=sys.stderr)
+            who = ("the ledger was edited during the command (by the command or by another etk call); "
+                   "everything but phase, notes and appended gate commands") if by_etk else \
+                "the command changed the ledger beyond appending gate commands; those changes"
+            print(f"[etk] {p}: {who} was discarded (only the Lead edits the ledger)" if by_etk else
+                  f"[etk] {p}: {who} were discarded (only the Lead edits the ledger)", file=sys.stderr)
         led["gates"][a.gate].setdefault("commands", []).append({
             "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
             "recorded_by": "exec",
@@ -814,9 +833,16 @@ def ledger_lock(p: Path):
     if fcntl is None:
         yield
         return
-    fd = os.open(p.parent / ".gates.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fd = os.open(p.parent / ".gates.lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        for _ in range(100):  # up to ~10 s: a command that holds the lock must not hang etk forever
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.1)
+        else:
+            refuse(f"{p.parent / '.gates.lock'} is held by another process; try again")
         yield
     finally:
         os.close(fd)  # closing releases the lock
@@ -862,7 +888,10 @@ def write_ledger(p: Path, led: dict) -> None:
         log = p.parent / ".gates.writes"
         digests = (log.read_text().split() if log.is_file() and not log.is_symlink() else [])[-49:]
         digests.append(hashlib.sha256(text.encode()).hexdigest())
-        log.write_text("\n".join(digests) + "\n")
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(digests) + "\n")
+        os.replace(tmp, log)  # replaces a planted symlink instead of writing through it
     except OSError:
         pass
 
@@ -1171,7 +1200,7 @@ def cmd_render(a) -> int:
             if f.get("status") == "invalid":
                 summary = f"not a real finding: {' '.join(str(f.get('resolution', '')).split())[:90]}"
             summary = summary.replace("|", "\\|")
-            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{f.get('location')}` | {summary} |")
+            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{str(f.get('location')).replace('|', chr(92) + '|')}` | {summary} |")
     hard = [f for f in findings if isinstance(f.get("hardening"), dict) and f.get("status") != "invalid"]
     if hard:
         print("\n**Hardening proposals**")
