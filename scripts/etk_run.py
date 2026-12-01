@@ -14,7 +14,15 @@
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--data DIR] [--force-record] [RUN]      # --data is required for deploy/rollback
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
-                      [--status S] [--answer-quote Q] [RUN]     # level and question: new ids only
+                      [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N] [RUN]
+    etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
+    etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
+                      --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
+    etk_run.py ac set --id AC-1 [--text T] [--status open|partial|met|unmet] [RUN]
+    etk_run.py gate set G2 --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
+    etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
+    etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
+    etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
 
 Without a path, the newest run under `.etk/runs/` is used. Runs that git tracks, symlinks
 and future-dated run names are never picked, and explicit paths must lie inside `.etk/runs/`.
@@ -110,6 +118,9 @@ DECISION_LEVELS = {"L0", "L1", "L2", "L3", "L4"}
 DECISION_STATUSES = {"pending", "approved", "autonomous", "superseded"}
 MIN_QUOTE = 3
 RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
+# Evidence that says nothing: "see review", "ok", "n/a", "done"... (short and without a command or a path).
+PLACEHOLDER = re.compile(r"(see\b.*|xem\b.*|n/?a|tbd|todo|ok|okay|done|pass(ed)?|same as above|\.+|-+)", re.I)
+TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
 
 
 def git_root() -> Path:
@@ -205,6 +216,14 @@ def project_config(root: Path) -> dict:
         return {}
 
 
+def parse_timebox(raw: str) -> int:
+    m = re.fullmatch(r"\s*(\d+)\s*(m|min|h|hr)?\s*", raw or "", re.I)
+    if not m or int(m.group(1)) < 1:
+        refuse(f"--timebox {raw!r}: use minutes or hours, like 45m, 2h or 90")
+    n = int(m.group(1))
+    return n * 60 if (m.group(2) or "m").lower() in {"h", "hr"} else n
+
+
 def cmd_init(a) -> int:
     root = git_root()
     problem = runs_area_problem(root)
@@ -242,7 +261,12 @@ def cmd_init(a) -> int:
         "actions": [],
         "decisions": [],
         "profile_hash": None,
+        "in_scope": [x.strip() for x in (a.scope or []) if x.strip()],
+        "followups": [],
+        "last_seen": now_iso(),
     }
+    if a.timebox:
+        ledger["timebox_minutes"] = parse_timebox(a.timebox)
     (run / "gates.json").write_text(json.dumps(ledger, indent=2) + "\n")
     print(run)
     return 0
@@ -383,7 +407,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
             errors.append(f"G3: NOT_APPLICABLE on a {kind} run needs reason_code {sorted(G3_NA_REASONS)}; "
                           "if tests exist but can't run, that's BLOCKED")
         if st == "PASS" and g in COMMAND_BACKED:
-            cmds = gate.get("commands") or []
+            cmds = [c for c in (gate.get("commands") or []) if not (isinstance(c, dict) and c.get("superseded") is True)]
             if not cmds:
                 errors.append(f"{g}: PASS without any recorded command — tests that did not run cannot pass")
             for c in cmds:
@@ -436,6 +460,19 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                 and not str(f.get("resolution") or f.get("reason") or "").strip():  # `reason` is an alias
             errors.append(f"finding {fid}: status {f.get('status')} needs a 'resolution' explaining why")
 
+    tb = ledger.get("timebox_minutes")
+    created = _ts(ledger.get("created"))
+    if type(tb) is int and tb > 0 and created and outcome == "IN_PROGRESS":
+        spent = (dt.datetime.now() - created).total_seconds() / 60
+        if spent > tb * TIMEBOX_WARN:
+            warnings.append(f"run is {round(spent)} min old, past {TIMEBOX_WARN}x its {tb} min timebox: "
+                            "tell the user where it stands before going on")
+        elif spent > tb:
+            warnings.append(f"run is {round(spent)} min old, past its {tb} min timebox")
+    for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
+        if isinstance(d, dict) and d.get("changes") and d.get("status") == "autonomous":
+            errors.append(f"decision {d.get('id')} changes the {d.get('changes')} but is autonomous: "
+                          "the user decides scope and cycle limits")
     cycles, max_cycles = ledger.get("cycles", 0), ledger.get("max_cycles", 3)
     for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
         if isinstance(d, dict) and d.get("status") == "approved" and type(d.get("extends_max_cycles")) is int:
@@ -680,13 +717,15 @@ def load(p: Path) -> dict:
 
 # What a long `exec` keeps from an etk command that rewrote the ledger meanwhile. Never authorizations,
 # actions, decisions, gates or findings: a command could forge the digest log that vouches for the file.
-BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes")
+BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes", "last_seen")
 
 
 def benign_value(key: str, v) -> bool:
     """A field copied from a ledger version a command could have forged must at least be well-formed."""
     if key == "phase":
         return v in PHASES
+    if key == "last_seen":
+        return isinstance(v, str) and _ts(v) is not None
     if key == "cycles":
         return type(v) is int and 0 <= v <= 100
     if key == "phase_history":
@@ -749,6 +788,11 @@ def cmd_exec(a) -> int:
     seen = etk_writes(p)  # digests of ledger versions etk itself wrote before the command started
     run_dir = p.parent.resolve()
     last = ""
+    marker = p.parent / ".exec.running"
+    try:
+        marker.write_text(json.dumps({"gate": a.gate, "cmd": shlex.join(cmd)[:200], "started": now_iso()}))
+    except OSError:
+        pass
     try:
         proc = subprocess.Popen(with_pipefail(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 errors="replace")
@@ -760,6 +804,10 @@ def cmd_exec(a) -> int:
     except OSError as exc:
         last, rc = f"could not start: {exc}", 127
         print(last, file=sys.stderr)
+    try:
+        marker.unlink()
+    except OSError:
+        pass
     if p.parent.is_symlink() or p.parent.resolve() != run_dir:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
     with ledger_lock(p):
@@ -881,6 +929,7 @@ def update_ledger(path: str | None, change) -> int:
 
 def write_ledger(p: Path, led: dict) -> None:
     """Replace the ledger atomically; a symlink planted at gates.json is replaced, never followed."""
+    led["last_seen"] = now_iso()  # the heartbeat: every etk write says the run is alive
     text = json.dumps(led, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
     try:
@@ -1242,6 +1291,8 @@ def cmd_decide(a) -> int:
         d["at"] = now_iso()
         if a.options is not None:
             d["options"] = [o.strip() for o in a.options.split("|") if o.strip()]
+        if a.changes:
+            d["changes"] = a.changes
         for key, val in (("recommended", a.recommended), ("status", a.status), ("answer_quote", a.answer_quote)):
             if val is not None:
                 d[key] = val
@@ -1254,6 +1305,198 @@ def cmd_decide(a) -> int:
             d["extends_max_cycles"] = a.extend_cycles  # the limit is read from approved decisions, so it can be revoked
         return f"decision {a.id} [{d.get('level')}] {d.get('status')}"
     return update_ledger(a.path, change)
+
+
+def real_text(what: str, text: str | None, minimum: int = MIN_EVIDENCE) -> str:
+    t = " ".join((text or "").split())
+    if len(t) < minimum or PLACEHOLDER.fullmatch(t):
+        refuse(f"{what} says nothing ({t!r}): state what was checked or ran, at least {minimum} characters")
+    return t
+
+
+def next_finding_id(findings: list) -> str:
+    used = {f.get("id") for f in findings if isinstance(f, dict)}
+    n = len(findings) + 1
+    while f"F{n}" in used:
+        n += 1
+    return f"F{n}"
+
+
+def cmd_finding(a) -> int:
+    def change(led):
+        findings = ledger_list(led, "findings")
+        if a.op == "add":
+            need = ("severity", "location", "evidence", "expected", "actual", "remediation")
+            missing = [k for k in need if not getattr(a, k)]
+            if missing:
+                refuse("finding add needs " + ", ".join("--" + k for k in missing))
+            if a.severity not in SEVERITIES:
+                refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
+            fid = a.id or next_finding_id(findings)
+            if any(isinstance(f, dict) and f.get("id") == fid for f in findings):
+                refuse(f"finding {fid} exists; use `finding update` or `finding resolve`")
+            f = {"id": fid, "severity": a.severity, "location": a.location,
+                 "evidence": real_text("--evidence", a.evidence), "expected": a.expected, "actual": a.actual,
+                 "remediation": a.remediation, "status": a.status or "open"}
+        else:
+            if not a.id:
+                refuse(f"finding {a.op} needs --id")
+            f = next((x for x in findings if isinstance(x, dict) and x.get("id") == a.id), None)
+            if f is None:
+                refuse(f"no finding {a.id}; ids: " + ", ".join(str(x.get("id")) for x in findings if isinstance(x, dict)))
+            if a.op == "resolve":
+                a.status = a.status or "fixed"
+            if a.severity and a.severity not in SEVERITIES:
+                refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
+            for key in ("severity", "location", "expected", "actual", "remediation"):
+                if getattr(a, key):
+                    f[key] = getattr(a, key)
+            if a.evidence:
+                f["evidence"] = real_text("--evidence", a.evidence)
+        if a.status:
+            if a.status not in FINDING_STATUSES:
+                refuse(f"--status must be one of {', '.join(sorted(FINDING_STATUSES))}, got {a.status!r}")
+            f["status"] = a.status
+        resolution = a.resolution
+        if resolution:
+            f["resolution"] = resolution
+        if f.get("status") in {"disputed", "accepted_risk", "wont_fix", "invalid"} and not f.get("resolution"):
+            refuse(f"status {f['status']} needs --resolution explaining why")
+        for key, val in (("category", a.category), ("source_review", a.source_review),
+                         ("parent_finding", a.parent_finding)):
+            if val:
+                f[key] = val
+        if a.cycle is not None:
+            f["cycle"] = a.cycle
+        if a.accepted_by_user:
+            f["accepted_by_user"] = True
+        if a.hardening_layer or a.hardening_proposal:
+            if a.hardening_layer not in HARDENING_LAYERS or not (a.hardening_proposal or "").strip():
+                refuse(f"hardening needs --hardening-layer ({', '.join(sorted(HARDENING_LAYERS))}) and a proposal")
+            f["hardening"] = {"layer": a.hardening_layer, "proposal": a.hardening_proposal}
+        if a.op == "add":
+            findings.append(f)
+        return f"finding {f['id']} [{f['severity']}] {f['status']}"
+    return update_ledger(a.path, change)
+
+
+def cmd_ac(a) -> int:
+    def change(led):
+        acs = led.setdefault("acceptance_criteria", [])
+        if not isinstance(acs, list):
+            refuse("ledger field acceptance_criteria is not a list; fix the ledger first")
+        ac = next((x for x in acs if isinstance(x, dict) and x.get("id") == a.id), None)
+        if ac is None:
+            if not a.text:
+                refuse(f"{a.id} is new: it needs --text, the criterion in the user's words")
+            ac = {"id": a.id, "text": a.text, "status": "open"}
+            acs.append(ac)
+        if a.text:
+            ac["text"] = a.text
+        if a.status:
+            ac["status"] = a.status
+        if a.evidence:
+            ac["evidence"] = real_text("--evidence", a.evidence)
+        return f"{a.id}: {ac['status']}"
+    return update_ledger(a.path, change)
+
+
+def cmd_gate(a) -> int:
+    if a.gate not in GATES:
+        refuse(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}")
+    if a.status not in STATUSES:
+        refuse(f"--status must be one of {', '.join(sorted(STATUSES))}, got {a.status!r}")
+
+    def change(led):
+        gates = led.get("gates")
+        if not isinstance(gates, dict):
+            refuse("ledger field gates is not an object; fix the ledger first")
+        gate = gates.setdefault(a.gate, {"status": "NOT_RUN", "evidence": "", "commands": []})
+        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not c.get("superseded")]
+        if a.status == "PASS" and a.gate in COMMAND_BACKED and not live:
+            refuse(f"{a.gate} PASS needs a recorded command: run `etk.sh exec {a.gate} --type test -- <cmd>` first")
+        if a.status != "NOT_RUN":
+            gate["evidence"] = real_text("--evidence", a.evidence)
+        gate["status"] = a.status
+        if a.reason_code:
+            gate["reason_code"] = a.reason_code
+        if a.ref:
+            gate["ref"] = a.ref
+        return f"{a.gate}: {a.status}"
+    return update_ledger(a.path, change)
+
+
+def cmd_command(a) -> int:
+    if a.gate not in GATES:
+        refuse(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}")
+
+    def change(led):
+        cmds = (led.get("gates") or {}).get(a.gate, {}).get("commands")
+        if not isinstance(cmds, list) or not 1 <= a.index <= len(cmds) or not isinstance(cmds[a.index - 1], dict):
+            refuse(f"{a.gate} has no command #{a.index}")
+        c = cmds[a.index - 1]
+        c["superseded"] = True
+        c["superseded_reason"] = real_text("--reason", a.reason)
+        return f"{a.gate} command #{a.index} superseded: `{c.get('cmd')}`"
+    return update_ledger(a.path, change)
+
+
+def cmd_followup(a) -> int:
+    def change(led):
+        text = real_text("--text", a.text, 5)
+        ledger_list(led, "followups").append({"text": text, "at": now_iso()})
+        return f"followup recorded (for the user, not done in this run): {text[:80]}"
+    return update_ledger(a.path, change)
+
+
+def cmd_spawn(a) -> int:
+    def change(led):
+        ledger_list(led, "spawns").append({"role": a.role, "model": a.model, "at": now_iso()})
+        return f"spawn {a.role} on {a.model}"
+    return update_ledger(a.path, change)
+
+
+def minutes(since: dt.datetime | None) -> int | None:
+    return None if since is None else max(0, round((dt.datetime.now() - since).total_seconds() / 60))
+
+
+def cmd_status(a) -> int:
+    """One screen for the user: where the run is, how long it has taken, what is open."""
+    p = resolve(a.path)
+    led = load(p)
+    hist = led.get("phase_history") if isinstance(led.get("phase_history"), list) else []
+    entered = _ts(hist[-1].get("at")) if hist and isinstance(hist[-1], dict) else None
+    tb = led.get("timebox_minutes")
+    total = minutes(_ts(led.get("created")))
+    findings = [f for f in (led.get("findings") if isinstance(led.get("findings"), list) else []) if isinstance(f, dict)]
+    open_f = [f for f in findings if f.get("status") == "open"]
+    blocking = [f for f in open_f if f.get("severity") in BLOCKING]
+    decisions = [d for d in (led.get("decisions") if isinstance(led.get("decisions"), list) else [])
+                 if isinstance(d, dict) and d.get("status") == "pending"]
+    print(f"{p.parent.name}: {led.get('task')}")
+    box = f" of {tb} min timebox" if type(tb) is int else ""
+    print(f"phase {led.get('phase')} ({minutes(entered)} min in phase) · {total} min{box} · "
+          f"cycle {led.get('cycles')}/{led.get('max_cycles')} · outcome {led.get('outcome')}")
+    print(f"open findings {len(open_f)} ({len(blocking)} blocking) · pending decisions {len(decisions)} · "
+          f"followups {len(led.get('followups') or [])}")
+    running = None
+    try:
+        running = json.loads((p.parent / ".exec.running").read_text())
+    except (OSError, ValueError):
+        pass
+    if isinstance(running, dict):
+        print(f"running: {running.get('gate')} `{running.get('cmd')}` for {minutes(_ts(running.get('started')))} min")
+    else:
+        last = None
+        for g, gate in (led.get("gates") or {}).items():
+            for c in (gate.get("commands") or []) if isinstance(gate, dict) else []:
+                if isinstance(c, dict) and (last is None or c.get("exit_code") is not None):
+                    last = (g, c)
+        if last:
+            print(f"last command: {last[0]} `{last[1].get('cmd')}` exit {last[1].get('exit_code')}")
+    if type(tb) is int and total is not None and total > tb:
+        print(f"OVER TIMEBOX: {total} min used of {tb}")
+    return 0
 
 
 def cmd_check(a) -> int:
@@ -1296,7 +1539,8 @@ def cmd_render(a) -> int:
         gate = gates.get(g) if isinstance(gates.get(g), dict) else {}
         ev = " ".join(str(gate.get("evidence") or "—").split())
         cmd_list = gate.get("commands") if isinstance(gate.get("commands"), list) else []
-        cmds = "; ".join(f"`{c.get('cmd')}`→{c.get('exit_code')}" for c in cmd_list if isinstance(c, dict))
+        cmds = "; ".join(f"`{c.get('cmd')}`→{c.get('exit_code')}" + (" (superseded)" if c.get("superseded") else "")
+                         for c in cmd_list if isinstance(c, dict))
         if cmds:
             ev = f"{ev} ({cmds})"
         if gate.get("reason_code"):
@@ -1345,6 +1589,17 @@ def cmd_latest(a) -> int:
     return 0
 
 
+def phase_minutes(led: dict) -> dict:
+    """Minutes spent in each phase, from phase_history timestamps (the last, current phase has no end)."""
+    hist = [h for h in (led.get("phase_history") if isinstance(led.get("phase_history"), list) else [])
+            if isinstance(h, dict) and _ts(h.get("at"))]
+    out: dict = {}
+    for cur, nxt in zip(hist, hist[1:]):
+        if isinstance(cur.get("phase"), str):
+            out[cur["phase"]] = out.get(cur["phase"], 0) + (_ts(nxt["at"]) - _ts(cur["at"])).total_seconds() / 60
+    return out
+
+
 def clean_run(led: dict) -> dict:
     """Keep only well-typed fields so one hand-edited ledger can't break the aggregate."""
     text = lambda v: v if isinstance(v, str) else None
@@ -1352,6 +1607,9 @@ def clean_run(led: dict) -> dict:
     out = {k: text(led.get(k)) for k in ("kind", "mode", "outcome")}
     out["cycles"] = led.get("cycles") if type(led.get("cycles")) is int else None
     out["gates"] = led.get("gates") if isinstance(led.get("gates"), dict) else {}
+    out["phase_minutes"] = phase_minutes(led)
+    out["spawns"] = [str(x.get("model")) for x in (led.get("spawns") if isinstance(led.get("spawns"), list) else [])
+                     if isinstance(x, dict)]
     out["findings"] = [{"severity": text(f.get("severity")), "category": text(f.get("category")),
                         "hardening": f.get("hardening") if isinstance(f.get("hardening"), dict) else None}
                        for f in findings if isinstance(f, dict) and f.get("status") != "invalid"]
@@ -1414,6 +1672,9 @@ def cmd_stats(a) -> int:
     out = {
         "runs": n, "by_kind": cnt("kind"), "by_mode": cnt("mode"), "by_outcome": cnt("outcome"),
         "avg_cycles": avg(cycles),
+        "avg_minutes_by_phase": {ph: avg([r["phase_minutes"][ph] for r in runs if ph in r.get("phase_minutes", {})])
+                                 for ph in PHASES if any(ph in r.get("phase_minutes", {}) for r in runs)},
+        "spawns_by_model": dict(Counter(m for r in runs for m in r.get("spawns", []))),
         "findings_by_severity": {s: sev[s] for s in SEVERITIES if sev[s]},
         "top_categories": top, "ratchet_candidates": ratchet,
         "trust": {
@@ -1436,7 +1697,8 @@ def cmd_stats(a) -> int:
     if not n:
         return 0
     print(f"- kind: {fmt(out['by_kind'])}\n- mode: {fmt(out['by_mode'])}\n- outcome: {fmt(out['by_outcome'])}\n"
-          f"- avg cycles: {out['avg_cycles']}\n- findings by severity: {fmt(out['findings_by_severity'])}")
+          f"- avg cycles: {out['avg_cycles']}\n- avg minutes by phase: {fmt(out['avg_minutes_by_phase'])}\n"
+          f"- spawns by model: {fmt(out['spawns_by_model'])}\n- findings by severity: {fmt(out['findings_by_severity'])}")
     print("\n**Top categories** (findings / runs)")
     print("\n".join(f"- {c['category']}: {c['findings']} / {c['runs']}" for c in top) or "- none")
     print("\n**Ratchet candidates** (>=2 runs, severity >= medium)")
@@ -1465,6 +1727,10 @@ def main() -> int:
     i.add_argument("--mode", choices=["small", "medium", "large"], default="medium")
     i.add_argument("--kind", choices=["build", "fix", "review", "test", "improve-ui", "ship"], default="build")
     i.add_argument("--max-cycles", type=int, default=None, help="default: project config max_cycles, else 3")
+    i.add_argument("--timebox", default=None, metavar="45m|2h",
+                   help="soft time limit: status and check say so when the run goes past it")
+    i.add_argument("--scope", action="append", default=[], metavar="TEXT",
+                   help="what the user asked for, in their words (repeatable); anything else is a followup")
     i.set_defaults(fn=cmd_init)
     for name, fn in (("check", cmd_check), ("render", cmd_render), ("ready", cmd_ready)):
         s = sub.add_parser(name)
@@ -1519,11 +1785,49 @@ def main() -> int:
     de.add_argument("--recommended", default=None)
     de.add_argument("--status", default=None, choices=sorted(DECISION_STATUSES))
     de.add_argument("--answer-quote", default=None)
+    de.add_argument("--changes", choices=["scope", "cycles"], default=None,
+                    help="this decision changes the agreed scope or the cycle limit: never autonomous")
     de.add_argument("--extend-cycles", type=int, default=None, metavar="N",
                     help="raise max_cycles to N; needs --status approved and the user's --answer-quote")
     for s, fn in ((ph, cmd_phase), (au, cmd_authorize), (ac, cmd_act), (de, cmd_decide)):
         s.add_argument("path", nargs="?", metavar="RUN")
         s.set_defaults(fn=fn)
+    fi = sub.add_parser("finding", help="add, update or resolve a finding (instead of editing gates.json)")
+    fi.add_argument("op", choices=["add", "update", "resolve"])
+    for opt in ("--id", "--severity", "--location", "--evidence", "--expected", "--actual", "--remediation",
+                "--status", "--resolution", "--category", "--source-review", "--parent-finding",
+                "--hardening-layer", "--hardening-proposal"):
+        fi.add_argument(opt, default=None)
+    fi.add_argument("--cycle", type=int, default=None)
+    fi.add_argument("--accepted-by-user", action="store_true")
+    ac_ = sub.add_parser("ac", help="set an acceptance criterion's text or status")
+    ac_.add_argument("op", choices=["set"])
+    ac_.add_argument("--id", required=True)
+    for opt in ("--text", "--evidence"):
+        ac_.add_argument(opt, default=None)
+    ac_.add_argument("--status", choices=["open", "partial", "met", "unmet"], default=None)
+    ga = sub.add_parser("gate", help="settle a gate with real evidence (instead of editing gates.json)")
+    ga.add_argument("op", choices=["set"])
+    ga.add_argument("gate")
+    ga.add_argument("--status", required=True)
+    for opt in ("--evidence", "--reason-code", "--ref"):
+        ga.add_argument(opt, default=None)
+    co = sub.add_parser("command", help="mark a recorded command superseded (a failed attempt that was rerun)")
+    co.add_argument("op", choices=["supersede"])
+    co.add_argument("gate")
+    co.add_argument("--index", required=True, type=int, help="1-based position in the gate's commands")
+    co.add_argument("--reason", required=True)
+    fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")
+    fu.add_argument("op", choices=["add"])
+    fu.add_argument("--text", required=True)
+    sp = sub.add_parser("spawn", help="optional: note which role ran on which model")
+    sp.add_argument("--role", required=True)
+    sp.add_argument("--model", required=True)
+    stt = sub.add_parser("status", help="phase, time spent, open findings, the command running now")
+    for s_, fn in ((fi, cmd_finding), (ac_, cmd_ac), (ga, cmd_gate), (co, cmd_command), (fu, cmd_followup),
+                   (sp, cmd_spawn), (stt, cmd_status)):
+        s_.add_argument("path", nargs="?", metavar="RUN")
+        s_.set_defaults(fn=fn)
     argv = sys.argv[1:]
     cmd: list[str] = []
     if argv[:1] == ["exec"] and "--" in argv:  # everything after `--` is the command, untouched by argparse

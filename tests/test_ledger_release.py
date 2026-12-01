@@ -712,6 +712,78 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("names", r.stderr)
 
+    def test_finding_ac_and_gate_commands_replace_hand_edits(self):
+        run, _ = self.init("--kind", "build")
+        r = self.etk("finding", "add", "--severity", "medium", "--location", "a.py:3", "--evidence", "see review",
+                     "--expected", "x", "--actual", "y", "--remediation", "z", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("says nothing", r.stderr)
+        r = self.etk("finding", "add", "--severity", "nit", "--location", "a.py:3",
+                     "--evidence", "the loop never ends when n is 0", "--expected", "stop", "--actual", "hangs",
+                     "--remediation", "guard n", "--cycle", "1", "--source-review", "R1", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["findings"][0]["id"], "F1")
+        r = self.etk("finding", "resolve", "--id", "F1", "--status", "wont_fix", str(run))
+        self.assertEqual(r.returncode, 2)  # needs a resolution
+        r = self.etk("finding", "resolve", "--id", "F1", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["findings"][0]["status"], "fixed")
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", str(run)).returncode, 2)  # new needs text
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", "--text", "code applies 10%", "--status", "met",
+                                  str(run)).returncode, 0)
+        r = self.etk("gate", "set", "G3", "--status", "PASS", "--evidence", "all 12 tests pass", str(run))
+        self.assertEqual(r.returncode, 2)  # no command recorded
+        self.assertEqual(self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", "ok", str(run)).returncode, 2)
+        r = self.etk("gate", "set", "G2", "--status", "PASS", "--evidence", "reviewed by fresh reviewer R1, no blockers",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["gates"]["G2"]["status"], "PASS")
+
+    def test_superseded_command_stops_blocking_pass(self):
+        run, _ = self.init("--kind", "build")
+        self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "false")
+        self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "true")
+        led = self.ledger(run)
+        led["gates"]["G3"]["status"] = "PASS"
+        led["gates"]["G3"]["evidence"] = "second run passes, first was a typo"
+        self.write(run, led)
+        self.assertIn("exit_code 1", self.check(run).stdout)
+        r = self.etk("command", "supersede", "G3", "--index", "1", "--reason", "typo in the first command line",
+                     str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("exit_code 1", self.check(run).stdout)
+
+    def test_status_timebox_scope_followups_and_spawns(self):
+        run, led = self.init("--kind", "build", "--timebox", "1h", "--scope", "add discount codes")
+        self.assertEqual((led["timebox_minutes"], led["in_scope"]), (60, ["add discount codes"]))
+        out = self.etk("status", str(run)).stdout
+        self.assertIn("phase intake", out)
+        self.assertIn("60 min timebox", out)
+        led = self.ledger(run)
+        led["created"] = "2000-01-01T00:00:00"
+        self.write(run, led)
+        self.assertIn("timebox", self.check(run).stdout)
+        self.assertIn("OVER TIMEBOX", self.etk("status", str(run)).stdout)
+        self.assertEqual(self.etk("followup", "add", "--text", "also build Crisp support", str(run)).returncode, 0)
+        self.assertEqual(len(self.ledger(run)["followups"]), 1)
+        self.assertEqual(self.etk("spawn", "--role", "developer", "--model", "sonnet", str(run)).returncode, 0)
+        self.assertEqual(self.etk("init", "x", "--timebox", "soon").returncode, 2)
+        # a decision that changes the scope can't be autonomous
+        self.etk("decide", "--id", "D9", "--level", "L2", "--question", "build Crisp too?", "--changes", "scope",
+                 "--status", "autonomous", str(run))
+        self.assertIn("changes the scope but is autonomous", self.check(run).stdout)
+
+    def test_stats_report_minutes_by_phase(self):
+        run, _ = self.init("--kind", "build")
+        led = self.ledger(run)
+        led["phase_history"] = [{"phase": "intake", "at": "2026-01-01T10:00:00"},
+                                {"phase": "implement", "at": "2026-01-01T10:10:00"},
+                                {"phase": "review", "at": "2026-01-01T10:40:00"}]
+        self.write(run, led)
+        out = self.etk("stats", "--json").stdout
+        mins = json.loads(out)["avg_minutes_by_phase"]
+        self.assertEqual((mins["intake"], mins["implement"]), (10.0, 30.0))
+
     def test_push_command_parsing(self):
         spec = importlib.util.spec_from_file_location("etk_run_mod", ETK)
         mod = importlib.util.module_from_spec(spec)
