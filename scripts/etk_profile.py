@@ -394,10 +394,17 @@ def identify(cwd: Path | None = None, data: Path | None = None) -> dict:
         root = Path(os.path.realpath(root)) if root else cwd
         if vcs == "svn" and shutil.which("svn"):
             remote = run(["svn", "info", "--non-interactive", "--show-item", "repos-root-url"], root) or None
+    bind_root = root
+    if vcs == "git":  # a linked worktree shares .git/config with its main checkout: same remotes, same profile
+        common = git(["rev-parse", "--git-common-dir"], root)
+        if common:
+            cp = Path(os.path.realpath(root / common))
+            if cp.name == ".git":
+                bind_root = cp.parent
     if data is not None and vcs != "none":
         refuse_data_in_repo(data, root)
     basis = "remote:" + normalize_remote(remote) if remote else "root:" + str(root)
-    return keyed({"vcs": vcs, "root": str(root), "remote": remote, "origin_all": origin_all, "push_all": push_all,
+    return keyed({"vcs": vcs, "root": str(root), "bind_root": str(bind_root), "remote": remote, "origin_all": origin_all, "push_all": push_all,
                   "config_all": config_all, "push_ok": push_ok,
                   "key": hashlib.sha256(basis.encode()).hexdigest()[:16]}, data)
 
@@ -595,7 +602,7 @@ def save(path: Path, prof: dict, data: Path) -> None:
 def binding(ident: dict) -> dict:
     """Where this profile was set up: the checkout and keyed hashes of the raw origin and push URLs and of
     the git settings that decide where a push goes."""
-    return {"root": ident["root"], **ident["bind"], "key": ident["key"]}
+    return {"root": ident.get("bind_root", ident["root"]), **ident["bind"], "key": ident["key"]}
 
 
 def stamp(prof: dict, ident: dict, rebind: bool = False) -> dict:
@@ -683,7 +690,7 @@ def moved(prof: dict, ident: dict) -> str | None:
         parts.append("origin URLs changed since you confirmed (see `git remote get-url --all origin`)")
     if proj["config_hash"] != now["config_hash"]:
         parts.append("git settings that decide where a push goes changed")
-    if proj["root"] != ident["root"]:
+    if proj["root"] != ident.get("bind_root", ident["root"]):
         parts.append("checkout moved (profile was confirmed at another path)")
     return "; ".join(parts) or None
 

@@ -451,6 +451,23 @@ class StoreTests(Base):
         self.assertTrue(self.ok(d, "show", "--brief").strip().endswith("(unconfirmed)"))
         self.assertEqual(self.git(d, "status", "--porcelain"), "")
 
+    def test_linked_worktree_shares_the_profile_binding(self):
+        d = self.repo(remote="https://github.com/victim/prod.git")
+        for path, value in (("vcs.type", "git"), ("branches.model", "trunk"), ("release.push", "auto"),
+                            ("release.commit", "auto"), ("release.integrate", "none"), ("commit.style", "project"),
+                            ("deploy.none", "true")):
+            self.ok(d, "set", path, value)
+        self.ok(d, "confirm")
+        wt = self.tmp / "wt"
+        self.git(d, "worktree", "add", "-q", "-b", "side", str(wt))
+        self.assertEqual(self.ok(wt, "missing"), "")
+        self.assertNotIn("re-confirm", self.ok(wt, "show", "--brief"))
+        # a copy of the repository elsewhere is still another checkout
+        other = self.tmp / "other"
+        self.git(self.tmp, "clone", "-q", str(d), str(other))
+        self.git(other, "remote", "set-url", "origin", "https://github.com/victim/prod.git")
+        self.assertIn("re-confirm", self.ok(other, "show", "--brief"))
+
     def test_profile_is_bound_to_checkout_and_push_url(self):
         d = self.repo(remote="https://github.com/victim/prod.git")
         for path, value in (("vcs.type", "git"), ("branches.model", "trunk"), ("release.push", "auto"),
