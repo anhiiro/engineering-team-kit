@@ -33,7 +33,7 @@ git state). The snapshot tells you **where** things are. Read only what the task
 
 ## Baseline
 
-Before changing anything in medium/large mode, run the main test command once and
+Before changing anything in full mode (or any non-tiny change), run the main test command once and
 record the result in the ledger notes. Failing tests before you start are a fact
 about the project, not your fault. Write them down so they can't be confused
 with regressions later, and don't "fix" them unless that's the task.

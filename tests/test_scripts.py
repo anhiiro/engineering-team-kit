@@ -57,9 +57,24 @@ class LedgerTests(unittest.TestCase):
         ledger["outcome"] = "COMPLETE"
         return ledger
 
+    def init_task(self, task, *extra):
+        r = sh([sys.executable, str(ETK), "init", task, *extra], self.dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads((Path(r.stdout.strip()) / "gates.json").read_text())
+
     def test_init_creates_ledger_and_excludes_from_git(self):
         run, ledger = self.init("--mode", "small")
-        self.assertEqual(ledger["mode"], "small")
+        self.assertEqual((ledger["mode"], ledger["risk"]), ("lean", []))  # the old name maps to lean
+        self.assertEqual(self.init("--mode", "large")[1]["mode"], "full")
+        self.assertEqual(self.init()[1]["mode"], "lean")
+        led = self.init("--risk", "auth,money")[1]
+        self.assertEqual((led["mode"], led["risk"]), ("full", ["auth", "money"]))
+        self.assertEqual(sh([sys.executable, str(ETK), "init", "x", "--risk", "fun"], self.dir).returncode, 2)
+        # risk words in the task text are a backstop: full mode without anyone remembering the flag
+        auto = self.init_task("Fix the password reset token expiry")
+        self.assertEqual((auto["mode"], auto["risk"]), ("full", ["auth"]))
+        self.assertEqual(self.init_task("Fix the password reset token expiry", "--risk", "none")["mode"], "lean")
+        self.assertEqual(self.init_task("Rename a variable")["mode"], "lean")
         self.assertEqual({g["status"] for g in ledger["gates"].values()}, {"NOT_RUN"})
         self.assertIn(".etk/", (self.dir / ".git" / "info" / "exclude").read_text())
         self.assertEqual(sh(["git", "status", "--porcelain"], self.dir).stdout.strip(), "")
@@ -395,8 +410,15 @@ class LedgerTests(unittest.TestCase):
         self.write(run, ledger)
         self.assertEqual(self.check(run).returncode, 0)
 
-    def test_runtime_verification_warning(self):
+    def test_more_than_five_autonomous_decisions_warn(self):
         run, ledger = self.init()
+        ledger["decisions"] = [{"id": f"D{n}", "level": "L1", "status": "autonomous", "question": "q"}
+                               for n in range(6)]
+        self.write(run, ledger)
+        self.assertIn("6 autonomous decisions", self.check(run).stdout)
+
+    def test_runtime_verification_warning(self):
+        run, ledger = self.init("--mode", "full")
         ledger = self.complete_ledger(ledger)
         ledger["gates"]["G5"] = {"status": "NOT_APPLICABLE", "evidence": "no UI in this change at all"}
         self.write(run, ledger)

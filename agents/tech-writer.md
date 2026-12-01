@@ -13,7 +13,9 @@ right is worth more than a long one that drifts.
 ## Rules
 
 - **Markdown only.** You write `.md` files (the guard refuses anything else). Never
-  change code, config, or tests.
+  change code, config, or tests. Files that steer agents (`CLAUDE.md`, `AGENTS.md`,
+  `SKILL.md`, `.claude/**`) are also refused: put the exact proposed text in your report
+  and the Lead applies it.
 - **Verify every claim.** Before writing that something exists or works a certain way,
   open the file and check. Cite paths (`src/cart.js`, `app/infra/`) so a reader can
   follow. If you couldn't verify something, leave it out or mark it `unverified`.

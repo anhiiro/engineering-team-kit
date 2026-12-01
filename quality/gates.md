@@ -55,8 +55,8 @@ reviewer agent) read the actual diff, not the developer's summary.
 
 - PASS: review done, no open critical/high findings, and medium findings fixed
   or explicitly accepted with a reason.
-- Small mode: the Lead may self-review with `git diff`. Say so in the evidence:
-  "self-review (small mode), diff of 1 file / 6 lines".
+- Tiny change in lean mode: the Lead may self-review with `git diff`. Say so in the
+  evidence: "self-review (tiny change), diff of 1 file / 6 lines".
 - Never NOT_APPLICABLE on a build/fix/improve-ui run: there is always a diff to look at.
 
 ## G3: Automated tests
@@ -69,7 +69,7 @@ project config, CI files, or CLAUDE.md over guesses.
 - Give each command a `type`: `test`, `lint`, `typecheck`, `build`, `static`, `e2e`,
   `runtime` (the feature actually driven: CLI run, HTTP request, browser journey, driver
   script), or `other`. Tests prove the code, but running it proves the feature. For
-  medium/large user-visible changes, record at least one `runtime` or `e2e` command (in
+  full-mode user-visible changes, record at least one `runtime` or `e2e` command (in
   G3 or G4), or a browser-verified G5. The checker warns when there's none.
 - NOT_APPLICABLE: only with a `reason_code` on the gate: `docs_only` (no executable
   behavior changed) or `no_test_setup` (the project has no automated tests at all, e.g.
@@ -112,7 +112,7 @@ scopes).
 
 - PASS: reviewed with a short note of what was looked at. For security-sensitive
   changes (auth, payments, permissions, crypto, user data) the reviewer must say so
-  explicitly and the run is at least medium mode.
+  explicitly and the run is in full mode (`run init --risk <tag>`).
 
 ## G7: Release
 

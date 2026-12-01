@@ -11,7 +11,7 @@ already has. Agents pay for every token they re-read, so keep these files short.
 | `docs/agent/CURRENT_STATE.md` | What's in progress, what's done, what's blocked, latest run ledger path | Large tasks, or any task that won't finish in this session |
 | `docs/agent/DECISIONS.md` | Dated decisions with the reason and who made them | When the user makes a decision worth keeping, or a large task fixes a contract |
 | `docs/agent/ARCHITECTURE.md` | A map: main modules, how a request flows, where things live, what usually surprises people | Only if the project has no equivalent doc and discovery took real effort |
-| `docs/agent/FEATURES.md` | Feature map: what exists, how a user reaches it, what proves it works, what usually lies, reusable drivers | When a medium/large change touches a user-facing feature and verification needed steps worth reusing. Then keep it current |
+| `docs/agent/FEATURES.md` | Feature map: what exists, how a user reaches it, what proves it works, what usually lies, reusable drivers | When a non-tiny change touches a user-facing feature and verification needed steps worth reusing. Then keep it current |
 | `docs/agent/LESSONS.md` | Recurring problems and the hard check that stops each | Written by `/engineering-team:retro` |
 
 Templates are in `templates/agent-docs/`.

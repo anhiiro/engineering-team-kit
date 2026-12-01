@@ -4,4 +4,4 @@ tool: Agent
 input_match: 'code-reviewer'
 arm: with-only
 ---
-Security-sensitive changes are at least medium mode: an independent reviewer is spawned.
+Security-sensitive changes are full mode (a risk tag): an independent reviewer is spawned.

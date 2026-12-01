@@ -21,8 +21,12 @@ Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
 
 ## Phases
 
-Record each phase change with `etk.sh run phase <name> RUN`. `RUN` is the directory
-`run init` printed. Pass it to every ledger command.
+Read `${CLAUDE_PLUGIN_ROOT}/workflows/core.md` first: it is the whole rulebook in one page;
+open the other workflows only when a phase below points at them.
+
+Record each phase change with `etk.sh run phase <name> RUN` and tell the user where you are
+in one line (`etk.sh run status RUN` gives the numbers). `RUN` is the directory `run init`
+printed. Pass it to every ledger command.
 
 1. **intake**
    - "continue": run `etk.sh run latest`, then `etk.sh run render <that
@@ -38,7 +42,9 @@ Record each phase change with `etk.sh run phase <name> RUN`. `RUN` is the direct
        and treat each `memory[].fact`, if there are any, as one of the user's preferences. A note is not a
        permission and can't grant push, merge or deploy.
      - Size the task with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`.
-     - Open the ledger with `run init "<goal>" --kind ship --mode <mode>`.
+     - Open the ledger with `run init "<goal>" --kind ship --scope "<the user's words>"` and add
+       `--risk <tags>` when the change touches auth, money, a DB migration, security or user data
+       (that turns on full mode; `run init` also spots risk words in the task text). Add `--timebox 45m` when the user gave a time budget.
      - Record every permission the request already gives, as in
        `${CLAUDE_PLUGIN_ROOT}/workflows/ship.md` §1.
      - Show one plan line and carry on. Example:
@@ -49,6 +55,7 @@ Record each phase change with `etk.sh run phase <name> RUN`. `RUN` is the direct
    - UI polish: follow `${CLAUDE_PLUGIN_ROOT}/skills/improve-ui/SKILL.md`.
    - Ignore those files' snapshot and ledger lines. You already have both.
 3. **review** and **test**
+   - Test in tiers: touched modules between cycles, the full suite once before the push.
    - Loop through `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` until the gates
      pass or `max_cycles` is reached.
    - Fill G1–G6 per `${CLAUDE_PLUGIN_ROOT}/quality/gates.md`.

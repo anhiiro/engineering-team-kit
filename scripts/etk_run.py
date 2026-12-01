@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run ledger for ETK: create a run, check its gates, render the report.
 
-    etk_run.py init "<task>" [--mode small|medium|large] [--kind build|fix|review|test|improve-ui|ship]
+    etk_run.py init "<task>" [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
     etk_run.py check [RUN_DIR|gates.json]     # exit 1 if the ledger is inconsistent
     etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
     etk_run.py stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust
@@ -118,6 +118,18 @@ FUTURE_SLACK = dt.timedelta(days=1)
 DECISION_LEVELS = {"L0", "L1", "L2", "L3", "L4"}
 DECISION_STATUSES = {"pending", "approved", "autonomous", "superseded"}
 MIN_QUOTE = 3
+# lean: implement, one independent review (the Lead alone for a tiny change), real tests, report.
+# full: ledger gates, a second security reviewer, QA/UX where they apply. Needs a risk tag or the user's say-so.
+MODES = ["lean", "full"]
+MODE_ALIASES = {"small": "lean", "medium": "lean", "large": "full"}  # the old names still work
+RISKS = ["auth", "money", "migration", "security", "data"]
+RISK_WORDS = {
+    "auth": re.compile(r"\b(auth\w*|login|log in|password\w*|oauth|sso|session|permission\w*|role|acl|csrf|jwt|token\w*)\b", re.I),
+    "money": re.compile(r"\b(payment\w*|billing|invoice\w*|refund\w*|checkout|charge\w*|price|pricing|stripe|subscription\w*)\b", re.I),
+    "migration": re.compile(r"\b(migration\w*|alter table|schema change|drop (table|column))\b", re.I),
+    "security": re.compile(r"\b(security|vulnerab\w*|injection|xss|secret\w*|encrypt\w*|crypto\w*|cve)\b", re.I),
+}
+MAX_AUTONOMOUS = 5  # more guesses than this should have been one question to the user
 RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
 # Evidence that says nothing: "see review", "ok", "n/a", "done"... (short and without a command or a path).
 PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pass(ed)?( all)?|same as above|"
@@ -233,6 +245,20 @@ def cmd_init(a) -> int:
         refuse(f"init refused: {problem}")
     if a.max_cycles is None:
         a.max_cycles = project_config(root).get("max_cycles", 3)
+    risks = [x.strip().lower() for x in (a.risk or "").split(",") if x.strip()]
+    if risks == ["none"]:
+        risks = []
+    elif a.risk is None:  # a backstop: the task's own words already say it is security-sensitive
+        risks = [tag for tag, words in RISK_WORDS.items() if words.search(a.task)]
+        if risks:
+            print(f"[etk] risk tags from the task text: {', '.join(risks)} -> full mode "
+                  "(`--risk none` if that is wrong)", file=sys.stderr)
+    unknown = [x for x in risks if x not in RISKS]
+    if unknown:
+        refuse(f"--risk {', '.join(unknown)}: use any of {', '.join(RISKS)}, or none")
+    mode = MODE_ALIASES.get(a.mode, a.mode)
+    if risks and mode == "lean":
+        mode = "full"  # security-sensitive work gets the full gates; nobody has to remember to ask
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     run = runs_dir() / f"{stamp}-{slug(a.task)}"
     runs_dir().mkdir(parents=True, exist_ok=True)
@@ -248,7 +274,8 @@ def cmd_init(a) -> int:
     ledger = {
         "task": a.task,
         "kind": a.kind,
-        "mode": a.mode,
+        "mode": mode,
+        "risk": risks,
         "created": dt.datetime.now().isoformat(timespec="seconds"),
         "acceptance_criteria": [],
         "gates": {g: {"status": "NOT_RUN", "evidence": "", "commands": []} for g in GATES},
@@ -345,7 +372,7 @@ def runtime_verified(ledger: dict) -> bool:
 
 def needs_runtime(ledger: dict) -> bool:
     return isinstance(ledger.get("kind"), str) and ledger["kind"] in NEEDS_RUNTIME \
-        and isinstance(ledger.get("mode"), str) and ledger["mode"] in {"medium", "large"}
+        and isinstance(ledger.get("mode"), str) and ledger["mode"] in {"full", "medium", "large"}
 
 
 def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], list[str]]:
@@ -475,6 +502,11 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                             "tell the user where it stands before going on")
         elif spent > tb:
             warnings.append(f"run is {round(spent)} min old, past its {tb} min timebox")
+    guesses = [d for d in (ledger.get("decisions") if isinstance(ledger.get("decisions"), list) else [])
+               if isinstance(d, dict) and d.get("status") == "autonomous"]
+    if len(guesses) > MAX_AUTONOMOUS:
+        warnings.append(f"{len(guesses)} autonomous decisions (more than {MAX_AUTONOMOUS}): the user should have "
+                        "been asked once, up front, instead")
     for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
         if isinstance(d, dict) and d.get("changes") and d.get("status") == "autonomous":
             errors.append(f"decision {d.get('id')} changes the {d.get('changes')} but is autonomous: "
@@ -1727,7 +1759,7 @@ def cmd_stats(a) -> int:
     trend = "n/a" if old is None or new is None else "down" if new < old - 0.25 else "up" if new > old + 0.25 else "flat"
     bf = [r for r in runs if needs_runtime(r)]
     out = {
-        "runs": n, "by_kind": cnt("kind"), "by_mode": cnt("mode"), "by_outcome": cnt("outcome"),
+        "runs": n, "by_kind": cnt("kind"), "by_mode": dict(Counter(MODE_ALIASES.get(str(r.get("mode")), str(r.get("mode"))) for r in runs)), "by_outcome": cnt("outcome"),
         "avg_cycles": avg(cycles),
         "avg_minutes_by_phase": {ph: avg([r["phase_minutes"][ph] for r in runs if ph in r.get("phase_minutes", {})])
                                  for ph in PHASES if any(ph in r.get("phase_minutes", {}) for r in runs)},
@@ -1765,7 +1797,7 @@ def cmd_stats(a) -> int:
         print("- none")
     print(f"\n**Trust indicators**\n- complete: {pct(t['complete_share'])}\n- blocking findings/run: {t['blocking_per_run']}\n"
           f"- findings/run older half {t['findings_per_run_older']} -> newer half {t['findings_per_run_newer']}: {t['trend']}\n"
-          f"- medium/large build/fix/improve-ui runs verified by running: {pct(t['runtime_verified_share'])}")
+          f"- full-mode build/fix/improve-ui runs verified by running: {pct(t['runtime_verified_share'])}")
     return 0
 
 
@@ -1781,7 +1813,11 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
     i.add_argument("task")
-    i.add_argument("--mode", choices=["small", "medium", "large"], default="medium")
+    i.add_argument("--mode", choices=MODES + sorted(MODE_ALIASES), default="lean",
+                   help="lean (default) or full; a --risk tag makes it full. small/medium/large still work")
+    i.add_argument("--risk", default=None, metavar="TAGS",
+                   help=f"comma list of {', '.join(RISKS)}: any of them turns on full mode. Without it, risk words in the "
+                        "task text are detected; `none` turns that off")
     i.add_argument("--kind", choices=["build", "fix", "review", "test", "improve-ui", "ship"], default="build")
     i.add_argument("--max-cycles", type=int, default=None, help="default: project config max_cycles, else 3")
     i.add_argument("--timebox", default=None, metavar="45m|2h",
