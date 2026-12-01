@@ -1,7 +1,6 @@
 """Shell tokenizer, parser and path helpers for the guard."""
 from __future__ import annotations
 
-from __future__ import annotations
 import fnmatch
 import glob
 import itertools

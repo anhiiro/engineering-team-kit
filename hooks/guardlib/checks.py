@@ -1,7 +1,6 @@
 """The guard's checks: what each program may do for each role."""
 from __future__ import annotations
 
-from __future__ import annotations
 import fnmatch
 import glob
 import itertools

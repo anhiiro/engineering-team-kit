@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
 """PreToolUse guard for ETK subagents.
 
 Only acts when the tool call comes from one of this plugin's agents
@@ -35,7 +34,6 @@ This is a seatbelt, not a sandbox: it stops the accidents agents actually make.
 """
 from __future__ import annotations
 
-from __future__ import annotations
 import fnmatch
 import glob
 import itertools
