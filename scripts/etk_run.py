@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -39,6 +40,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: no lock, the atomic replace still holds
+    fcntl = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import etk_profile  # noqa: E402  (same directory)
@@ -662,6 +668,29 @@ def load(p: Path) -> dict:
         sys.exit(f"{p}: invalid JSON: {e}")
 
 
+def with_pipefail(cmd: list[str]) -> list[str]:
+    """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
+    if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
+        if Path(cmd[0]).name in ("bash", "zsh"):
+            pre = "set -o pipefail; "
+        else:
+            pre = "(set -o pipefail) 2>/dev/null && set -o pipefail; "
+        return [cmd[0], "-c", pre + cmd[2], *cmd[3:]]
+    return cmd
+
+
+def pipeline_masks_exit(cmd: list[str]) -> bool:
+    """True for `sh -c '<a | b>'` where this sh has no pipefail, so b's exit code stands for the whole line."""
+    if len(cmd) < 3 or Path(cmd[0]).name not in ("sh", "dash") or cmd[1] != "-c":
+        return False
+    if not re.search(r"(?<!\|)\|(?!\|)", cmd[2]):
+        return False
+    try:
+        return subprocess.run([cmd[0], "-c", "set -o pipefail"], capture_output=True).returncode != 0
+    except OSError:
+        return False
+
+
 def cmd_exec(a) -> int:
     """Run a command and write what really happened into the gate: exit code, last output line."""
     if a.gate not in GATES:
@@ -671,17 +700,28 @@ def cmd_exec(a) -> int:
     if not cmd:
         print("usage: etk_run.py exec <gate> --type <type> -- <command...>", file=sys.stderr)
         return 2
+    last_word = cmd[-1].replace("\\", "/")
+    if len(cmd) > 1 and re.fullmatch(r"\S*\.etk/runs/[^/\s]+/?", last_word):
+        print(f"the last word of the command, {cmd[-1]!r}, is a run directory: it would be passed to the "
+              f"command, not to etk. Did you mean `--run {cmd[-1]}` before the `--`? Nothing was run or recorded.",
+              file=sys.stderr)
+        return 2
     p = resolve(a.run)
     led = load(p)
     gate = led.get("gates", {}).get(a.gate) if isinstance(led.get("gates"), dict) else None
     if not isinstance(gate, dict) or not isinstance(gate.get("commands", []), list):
         print(f"{p}: gate {a.gate} is malformed; fix the ledger first", file=sys.stderr)
         return 2
+    if pipeline_masks_exit(cmd):
+        print("[etk] warning: this sh has no pipefail, so a failing stage before a `|` is not reflected in the "
+              "recorded exit code; use `bash -c` or drop the pipe", file=sys.stderr)
     before = json.loads(json.dumps(led))  # the ledger as the command found it
+    seen = etk_writes(p)  # digests of ledger versions etk itself wrote before the command started
     run_dir = p.parent.resolve()
     last = ""
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        proc = subprocess.Popen(with_pipefail(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                errors="replace")
         for line in proc.stdout:
             sys.stdout.write(line)
             if line.strip():
@@ -692,16 +732,34 @@ def cmd_exec(a) -> int:
         print(last, file=sys.stderr)
     if p.parent.is_symlink() or p.parent.resolve() != run_dir:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
-    led, changed = merge_exec(before, read_after(p), a.gate)
-    if changed:
-        print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
-              "were discarded (only the Lead edits the ledger)", file=sys.stderr)
-    led["gates"][a.gate].setdefault("commands", []).append({
-        "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300], "recorded_by": "exec",
-    })
-    write_ledger(p, led)
+    with ledger_lock(p):
+        raw = read_raw(p)
+        led, changed = None, False
+        if raw is not None and hashlib.sha256(raw.encode()).hexdigest() in (etk_writes(p) - seen):
+            # an etk command (phase, decide, ...) rewrote the ledger while this one ran: keep that work
+            try:
+                led = json.loads(raw)
+            except ValueError:
+                led = None
+        if led is None:
+            led, changed = merge_exec(before, read_after(p), a.gate)
+        if changed:
+            print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
+                  "were discarded (only the Lead edits the ledger)", file=sys.stderr)
+        led["gates"][a.gate].setdefault("commands", []).append({
+            "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
+            "recorded_by": "exec",
+        })
+        write_ledger(p, led)
     print(f"[etk] {a.gate}: recorded `{shlex.join(cmd)}` exit {rc} in {p}", file=sys.stderr)
     return rc
+
+
+def read_raw(p: Path) -> str | None:
+    try:
+        return p.read_text()
+    except OSError:
+        return None
 
 
 def read_after(p: Path):
@@ -738,25 +796,49 @@ def merge_exec(before: dict, after, gate_name: str) -> tuple[dict, bool]:
     return led, after != kept
 
 
+@contextlib.contextmanager
+def ledger_lock(p: Path):
+    """Serialize read-modify-write of one ledger across etk processes; held for a moment, never during `exec`."""
+    if fcntl is None:
+        yield
+        return
+    fd = os.open(p.parent / ".gates.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def etk_writes(p: Path) -> set[str]:
+    """Digests of the ledger versions etk wrote (newest 50), kept beside the ledger."""
+    try:
+        return set((p.parent / ".gates.writes").read_text().split())
+    except OSError:
+        return set()
+
+
 def update_ledger(path: str | None, change) -> int:
     """Load, let `change` edit the ledger and return a confirmation line, then write it back.
     `change` calls refuse() on bad input before touching anything, so the file stays as it was."""
     p = resolve(path)
-    led = load(p)
-    if not isinstance(led, dict):
-        refuse(f"{p}: the ledger is not a JSON object; fix it first")
-    msg = change(led)
-    write_ledger(p, led)
+    with ledger_lock(p):
+        led = load(p)
+        if not isinstance(led, dict):
+            refuse(f"{p}: the ledger is not a JSON object; fix it first")
+        msg = change(led)
+        write_ledger(p, led)
     print(f"[etk] {msg}")
     return 0
 
 
 def write_ledger(p: Path, led: dict) -> None:
     """Replace the ledger atomically; a symlink planted at gates.json is replaced, never followed."""
+    text = json.dumps(led, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(json.dumps(led, indent=2) + "\n")
+            f.write(text)
         os.replace(tmp, p)
     except BaseException:
         try:
@@ -764,6 +846,13 @@ def write_ledger(p: Path, led: dict) -> None:
         except OSError:
             pass
         raise
+    try:
+        log = p.parent / ".gates.writes"
+        digests = (log.read_text().split() if log.is_file() and not log.is_symlink() else [])[-49:]
+        digests.append(hashlib.sha256(text.encode()).hexdigest())
+        log.write_text("\n".join(digests) + "\n")
+    except OSError:
+        pass
 
 
 def ledger_list(led: dict, key: str) -> list:

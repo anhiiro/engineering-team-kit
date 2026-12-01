@@ -678,6 +678,33 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("render", str(outside)).returncode, 2)
         self.assertEqual(self.etk("check", str(run / "gates.json")).returncode, 0)
 
+    def test_exec_keeps_what_an_etk_command_wrote_while_it_ran(self):
+        run, _ = self.init("--kind", "ship")
+        slow = ("import subprocess, sys; "
+                "subprocess.run([sys.executable, %r, 'phase', 'review', %r], check=True)" % (str(ETK), str(run)))
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", slow)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("discarded", r.stderr)
+        led = self.ledger(run)
+        self.assertEqual(led["phase"], "review")
+        self.assertEqual(len(led["gates"]["G3"]["commands"]), 1)
+
+    def test_exec_pipeline_reports_the_failing_stage(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "bash", "-c", "false | tail -1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"][0]["exit_code"], 1)
+        r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "sh", "-c", "false | tail -1")
+        if r.returncode == 0:  # an sh without pipefail (dash): etk says so instead of hiding it
+            self.assertIn("no pipefail", r.stderr)
+
+    def test_exec_refuses_a_run_directory_as_the_last_word(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("exec", "G3", "--type", "test", "--", "true", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--run", r.stderr)
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"], [])
+
     def test_exec_command_cannot_rewrite_the_ledger(self):
         run, _ = self.init("--kind", "ship")
         gates = run / "gates.json"
