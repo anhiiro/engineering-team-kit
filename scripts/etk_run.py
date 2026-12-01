@@ -668,6 +668,11 @@ def load(p: Path) -> dict:
         sys.exit(f"{p}: invalid JSON: {e}")
 
 
+# What a long `exec` keeps from an etk command that rewrote the ledger meanwhile. Never authorizations,
+# actions, decisions, gates or findings: a command could forge the digest log that vouches for the file.
+BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes")
+
+
 def with_pipefail(cmd: list[str]) -> list[str]:
     """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
     if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
@@ -734,15 +739,19 @@ def cmd_exec(a) -> int:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
     with ledger_lock(p):
         raw = read_raw(p)
-        led, changed = None, False
-        if raw is not None and hashlib.sha256(raw.encode()).hexdigest() in (etk_writes(p) - seen):
-            # an etk command (phase, decide, ...) rewrote the ledger while this one ran: keep that work
+        by_etk = raw is not None and hashlib.sha256(raw.encode()).hexdigest() in (etk_writes(p) - seen)
+        led, changed = merge_exec(before, read_after(p), a.gate, BENIGN_FIELDS if by_etk else ())
+        if by_etk:
+            # an etk command (phase, ...) rewrote the ledger while this one ran. The digest log sits beside
+            # the ledger, so the command could have forged it: take only fields that grant nothing.
             try:
-                led = json.loads(raw)
+                newer = json.loads(raw)
             except ValueError:
-                led = None
-        if led is None:
-            led, changed = merge_exec(before, read_after(p), a.gate)
+                newer = None
+            if isinstance(newer, dict):
+                for key in BENIGN_FIELDS:
+                    if key in newer:
+                        led[key] = newer[key]
         if changed:
             print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
                   "were discarded (only the Lead edits the ledger)", file=sys.stderr)
@@ -769,7 +778,7 @@ def read_after(p: Path):
         return None
 
 
-def merge_exec(before: dict, after, gate_name: str) -> tuple[dict, bool]:
+def merge_exec(before: dict, after, gate_name: str, ignore: tuple = ()) -> tuple[dict, bool]:
     """The ledger to write after `exec`: the snapshot taken before the command ran, plus command
     records appended to gate `commands` lists while it ran (a nested `etk exec`).
 
@@ -793,6 +802,9 @@ def merge_exec(before: dict, after, gate_name: str) -> tuple[dict, bool]:
         kept["gates"][g]["commands"] = old + added
         added = [dict(c, recorded_by="nested-exec", nested_in=gate_name) for c in added]
         gate["commands"] = old + added
+    if ignore and isinstance(after, dict):
+        after = {k: v for k, v in after.items() if k not in ignore}
+        kept = {k: v for k, v in kept.items() if k not in ignore}
     return led, after != kept
 
 
@@ -1145,7 +1157,8 @@ def cmd_render(a) -> int:
             ev = f"{ev} ({cmds})"
         if gate.get("reason_code"):
             ev = f"[{gate['reason_code']}] {ev}"
-        print(f"| {g} {name} | {gate.get('status', '?')} | {ev.replace('|', '/')} |")
+        ev = ev.replace("|", "\\|")
+        print(f"| {g} {name} | {gate.get('status', '?')} | {ev} |")
     findings = [f for f in (led.get("findings") if isinstance(led.get("findings"), list) else []) if isinstance(f, dict)]
     if findings:
         print("\n| ID | Sev | Status | Location | Summary |\n|---|---|---|---|---|")
@@ -1154,14 +1167,14 @@ def cmd_render(a) -> int:
             summary = " ".join(str(f.get("actual", "")).split())[:90]
             if f.get("status") == "invalid":
                 summary = f"not a real finding: {' '.join(str(f.get('resolution', '')).split())[:90]}"
-            summary = summary.replace("|", "/")
+            summary = summary.replace("|", "\\|")
             print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{f.get('location')}` | {summary} |")
     hard = [f for f in findings if isinstance(f.get("hardening"), dict) and f.get("status") != "invalid"]
     if hard:
         print("\n**Hardening proposals**")
         for f in hard:
             print(f"- {f.get('id')} [{f['hardening'].get('layer')}] {f['hardening'].get('proposal')}")
-    one_line = lambda v: " ".join(str(v).split()).replace("|", "/")
+    one_line = lambda v: " ".join(str(v).split()).replace("|", "\\|")
     auths = [x for x in (led.get("authorizations") if isinstance(led.get("authorizations"), list) else [])
              if isinstance(x, dict)]
     if auths:
