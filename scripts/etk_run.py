@@ -90,7 +90,7 @@ HARDENING_LAYERS = {"architecture", "static", "runtime", "prose", "none"}
 RUNTIME_TYPES = {"runtime", "e2e"}
 NEEDS_RUNTIME = {"build", "fix", "improve-ui", "ship"}
 # Release bookkeeping (phase, authorizations, actions, decisions). Old ledgers have none of it.
-PHASES = ["intake", "implement", "review", "test", "release", "deploy", "report", "done"]
+PHASES = ["intake", "plan", "implement", "review", "test", "release", "deploy", "report", "done"]
 RELEASE_ACTIONS = ["commit", "push", "pr", "merge", "tag", "deploy", "rollback"]
 AUTH_SOURCES = {"prompt", "answer", "profile"}
 PROFILE_OK = {"commit", "push", "pr"}            # a workflow profile may pre-authorize only these
@@ -880,9 +880,12 @@ def cmd_phase(a) -> int:
 
     def change(led):
         history = ledger_list(led, "phase_history")
+        back = a.name == "implement" and led.get("phase") in ("review", "test")
+        if back and type(led.get("cycles")) is int:  # a fix batch goes back to a developer: one more cycle
+            led["cycles"] += 1
         led["phase"] = a.name
         history.append({"phase": a.name, "at": now_iso()})
-        return f"phase: {a.name}"
+        return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
     return update_ledger(a.path, change)
 
 

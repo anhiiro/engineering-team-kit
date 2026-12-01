@@ -689,6 +689,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(led["phase"], "review")
         self.assertEqual(len(led["gates"]["G3"]["commands"]), 1)
 
+    def test_phase_plan_and_cycles_count_themselves(self):
+        run, _ = self.init("--kind", "ship")
+        for name in ("plan", "implement", "review", "implement", "test", "implement", "review"):
+            self.assertEqual(self.etk("phase", name, str(run)).returncode, 0, name)
+        led = self.ledger(run)
+        self.assertEqual(led["cycles"], 2)
+        self.assertEqual([h["phase"] for h in led["phase_history"]][:3], ["intake", "plan", "implement"])
+
     def test_exec_ignores_a_forged_write_log(self):
         run, _ = self.init("--kind", "ship")
         forge = (
