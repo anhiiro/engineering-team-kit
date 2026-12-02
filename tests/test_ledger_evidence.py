@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -458,6 +459,34 @@ class ReviewBindingTests(Base):
                 "--remediation", "assign two", "--status", "fixed")
         self.assertIn("Fixed medium findings not verified: 1 (R1)", self.ok("render").stdout)
         self.ok("ready")
+
+    def submodule(self):
+        sub = self.dir / "sub"
+        sub.mkdir()
+        git(sub, "init", "-q", "-b", "main")
+        git(sub, "commit", "-q", "--allow-empty", "-m", "one")
+        git(self.dir, "add", "sub")
+        git(self.dir, "commit", "-q", "-m", "add sub")
+        return sub
+
+    def test_a_reviewed_submodule_change_can_be_committed(self):
+        sub = self.submodule()
+        git(sub, "commit", "-q", "--allow-empty", "-m", "two")
+        git(self.dir, "add", "sub")
+        self.settled()
+        self.authorize("commit")
+        self.ok("ready")
+        self.commit()
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok("ready")
+        shutil.rmtree(sub)  # removing it after review is a change; reviewed, it commits too
+        git(self.dir, "add", "-A")
+        self.assert_drift("sub")
+        self.gate("G2")
+        self.commit()
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class FullRunTests(Base):

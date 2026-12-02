@@ -296,19 +296,18 @@ def changes_since(root: Path, base: str | None):
     algorithm = "sha256" if len(sample.rpartition(":")[2]) == 64 else "sha1"
 
     def state(path: str) -> str:
-        if any(x.get(path, "").startswith("160000:") for x in (before, staged)):
-            return f"submodule {staged.get(path)} {committed.get(path)}"  # not looked into
-        return file_state(root / path, algorithm)
+        entry = staged.get(path, "")
+        if entry.startswith("160000:"):
+            return entry  # a submodule is the commit the index points it at; its checkout isn't looked into
+        now = file_state(root / path, algorithm)
+        gone = not entry and before.get(path, "").startswith("160000:") and now == "dir"  # only its checkout is left
+        return "deleted" if gone else now
 
     changed = {}
     for path in sorted(set(before) | set(staged) | set(committed) | untracked):
         if path.split("/")[0] == ".etk":
             continue
         was = before.get(path)
-        if was and was.startswith("160000:"):
-            if staged.get(path) != was or committed.get(path) != was:
-                changed[path] = state(path)
-            continue
         now = state(path)
         if now != (was or "deleted") or staged.get(path) != was or committed.get(path) != was:
             changed[path] = now
