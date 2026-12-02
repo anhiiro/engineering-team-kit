@@ -21,6 +21,10 @@ All notable changes to this plugin. Versions follow semver; the version in
   from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
   self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.
   `--mode` and small/medium/large still work.
+- Guard: the wrapper remembers the Python it found (`guard-python` in the plugin data dir), so a
+  subagent tool call no longer re-probes interpreters. Median per call 149 ms -> 65 ms on the dev
+  machine (40 runs each; the main session was already 1 ms). A missing or unusable cached
+  interpreter is dropped and the full search runs; the cache never decides a verdict.
 - Evals: five new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
 
 ## 0.7.0
