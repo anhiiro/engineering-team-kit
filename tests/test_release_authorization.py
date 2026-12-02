@@ -178,6 +178,17 @@ class QuoteRelevanceTests(Repo):
             self.assertEqual(r.returncode, 2, (action, quote, extra, source))
         self.assertEqual((run / "gates.json").read_text(), before)
 
+    def test_a_target_that_is_empty_only_once_folded_names_nothing(self):
+        run = self.init()
+        before = (run / "gates.json").read_text()
+        for target in ("Origin/", "REFS/HEADS/", "Refs/Remotes/Origin/", " ORIGIN/ "):
+            self.assertFalse(etk_run.quote_names("ok, go ahead.", "push", target), target)
+            for extra in ([], ["--quote-scope", "blanket"]):
+                r = self.authorize(run, "push", "ok, go ahead.", "--target", target, *extra)
+                self.assertEqual(r.returncode, 2, (target, extra))
+                self.assertIn("names nothing", r.stderr)
+        self.assertEqual((run / "gates.json").read_text(), before)
+
     def test_commit_and_profile_authorizations_are_not_judged_by_their_words(self):
         run = self.init()
         self.assertEqual(self.authorize(run, "commit", "Bạn tự làm toàn bộ").returncode, 0)

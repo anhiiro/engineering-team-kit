@@ -774,7 +774,7 @@ def quote_names(quote: str, action: str, target: str) -> bool:
     q, t = fold(quote), fold(target.strip())
     if ACTION_WORDS[action].search(q):
         return True
-    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")}):
+    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")} - {""}):
         return True
     return bool(PROD_WORDS.search(t) and PROD_WORDS.search(q))
 
@@ -1439,7 +1439,7 @@ def cmd_authorize(a) -> int:
         refuse("--question is what you asked the user; it goes with --source answer")
     if a.source != "profile" and len(quote) < (1 if question else MIN_QUOTE):
         refuse(f"--source {a.source} needs --quote with the user's verbatim words")
-    if a.target and not (a.target.strip() and norm_target(a.target, "push")):
+    if a.target and not (a.target.strip() and norm_target(a.target, "push") and norm_target(fold(a.target), "push")):
         refuse(f"--target {a.target!r} names nothing; give the branch or target, or leave --target out")
     if a.source == "profile" and a.quote_scope:
         refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
