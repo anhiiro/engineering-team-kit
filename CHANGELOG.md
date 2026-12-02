@@ -3,6 +3,18 @@
 All notable changes to this plugin. Versions follow semver; the version in
 `.claude-plugin/plugin.json` is what installed copies pin to.
 
+## Unreleased
+
+- Ledger: nothing could set the outcome (only hand-editing `gates.json`, which the rules forbid), so
+  runs stayed `IN_PROGRESS`. New `run close --outcome COMPLETE|INCOMPLETE|BLOCKED` sets it; COMPLETE
+  only if the ledger passes `check` with it, and it releases nothing. `run check --final` fails while
+  the outcome is still `IN_PROGRESS`; `team` runs both before the report. The prompts no longer ask
+  for the run directory on every call: shell variables and `cd` chains were denied by the skill's
+  allowed-tools and the Lead gave up on the ledger; `run status` flags an idle `IN_PROGRESS` run as `STALE` after 24 h.
+  `run check` warns when a run reached review or later with every gate still `NOT_RUN`.
+  Exit codes of existing checks are unchanged.
+- Evals: four new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
+
 ## 0.7.0
 
 - **Breaking:** the skills `build`, `fix`, `review`, `test` and `improve-ui` are folded into

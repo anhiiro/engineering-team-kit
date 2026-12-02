@@ -986,5 +986,64 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("exec", "G3", "--run", str(outside), "--", "true").returncode, 2)
 
 
+    def test_check_final_refuses_a_run_still_in_progress(self):
+        run, _ = self.init("--kind", "build")
+        self.assertEqual(self.check(run).returncode, 0)  # plain check is unchanged
+        r = self.etk("check", "--final", str(run))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("IN_PROGRESS", r.stdout)
+        led = self.ledger(run)
+        led["outcome"] = "INCOMPLETE"
+        self.write(run, led)
+        self.assertEqual(self.etk("check", "--final", str(run)).returncode, 0)
+
+    def test_close_ends_a_run_without_releasing_anything(self):
+        run, _ = self.init("--kind", "ship")
+        r = self.etk("close", "--outcome", "BLOCKED", "--reason", "user dropped the task", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        led = self.ledger(run)
+        self.assertEqual((led["outcome"], led["phase"]), ("BLOCKED", "done"))
+        self.assertIn("user dropped the task", " ".join(led["notes"]))
+        self.assertEqual(led.get("actions", []), [])
+        self.assertEqual(self.etk("check", "--final", str(run)).returncode, 0)
+        # a second close, and a close that claims success, are refused
+        self.assertEqual(self.etk("close", "--outcome", "BLOCKED", "--reason", "again", str(run)).returncode, 2)
+        run2, _ = self.init()
+        r = self.etk("close", "--outcome", "COMPLETE", str(run2))  # empty ledger: nothing supports COMPLETE
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.ledger(run2)["outcome"], "IN_PROGRESS")
+        self.assertEqual(self.etk("close", "--outcome", "BLOCKED", str(run2)).returncode, 2)  # reason needed
+        run3 = self.ship_run()
+        led = self.ledger(run3)
+        led["gates"]["G7"] = {"status": "NOT_APPLICABLE", "evidence": "user said leave it uncommitted", "commands": []}
+        self.write(run3, led)
+        r = self.etk("close", "--outcome", "COMPLETE", str(run3))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.ledger(run3)["outcome"], "COMPLETE")
+        self.assertEqual(self.etk("check", "--final", str(run3)).returncode, 0)
+
+    def test_status_reports_a_stale_run_and_a_late_empty_ledger_warns(self):
+        run, _ = self.init("--kind", "build")
+        self.assertNotIn("STALE", self.etk("status", str(run)).stdout)
+        led = self.ledger(run)
+        led["last_seen"] = "2000-01-01T00:00:00"
+        self.write(run, led)
+        out = self.etk("status", str(run)).stdout
+        self.assertIn("STALE", out)
+        self.assertIn("run close", out)
+        # review phase with every gate NOT_RUN: still exit 0, but warns that the ledger is behind
+        led = self.ledger(run)
+        led["last_seen"] = etk_run.now_iso()
+        led["phase"] = "review"
+        led["phase_history"].append({"phase": "review", "at": etk_run.now_iso()})
+        self.write(run, led)
+        r = self.check(run)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("behind the work", r.stdout)
+        # a closed or finished-in-intake ledger gets no such warning
+        run2, _ = self.init()
+        self.assertNotIn("behind the work", self.check(run2).stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

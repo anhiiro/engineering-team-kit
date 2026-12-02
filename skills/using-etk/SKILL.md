@@ -28,6 +28,6 @@ Ask once, early. Test in tiers. Only the Lead commits, pushes or deploys, and on
 Read only the topic that matches the change.
 
 **Run commands** (`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run ...`): `init`, `status`, `phase`,
-`finding`, `gate`, `check`, `exec` (records a test command with its real exit code).
+`finding`, `gate`, `check` (`--final` before the report), `close`, `exec` (records a test command with its real exit code).
 
 If the request is a question about etk, answer from this page and the files above; don't start a run.

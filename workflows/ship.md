@@ -5,9 +5,10 @@ drives the run, or a build/fix run finishes and the workflow profile says
 `release.commit: auto`. Only the Lead does any of this. Subagents never commit, push,
 merge or deploy.
 
-Below, `etk` is short for `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh"` and `RUN` is the
-run directory that `run init` printed. Pass `RUN` to every ledger command. `DATA` is the
-plugin data path from the skill's "Plugin data dir" line.
+Below, `etk` is short for `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh"`: write that out in
+full in each command (no shell variable, `cd` or `&&` chain, or the skill's pre-approval
+doesn't apply). `RUN` is the run directory; leave it out, the newest run is used. `DATA` is
+the plugin data path from the skill's "Plugin data dir" line.
 
 ## 0. Is it a pass?
 

@@ -2,7 +2,8 @@
 """Run ledger for ETK: create a run, check its gates, render the report.
 
     etk_run.py init "<task>" [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
-    etk_run.py check [RUN_DIR|gates.json]     # exit 1 if the ledger is inconsistent
+    etk_run.py check [--final] [RUN_DIR|gates.json]   # exit 1 if the ledger is inconsistent; --final also if still IN_PROGRESS
+    etk_run.py close --outcome COMPLETE|INCOMPLETE|BLOCKED [--reason "why"] [RUN]   # set the final outcome
     etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
     etk_run.py stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust
     etk_run.py latest                         # print the newest run dir
@@ -73,6 +74,7 @@ SEVERITIES = ["critical", "high", "medium", "low", "nit"]
 FINDING_STATUSES = {"open", "fixed", "verified", "disputed", "accepted_risk", "wont_fix", "invalid"}
 BLOCKING = {"critical", "high"}
 OUTCOMES = {"COMPLETE", "INCOMPLETE", "BLOCKED", "IN_PROGRESS"}
+STALE_MINUTES = 24 * 60  # an IN_PROGRESS run idle this long is reported as stale by `status`
 # Gates that can only be NOT_APPLICABLE with a real reason, never skipped silently.
 ALWAYS_APPLICABLE = {"G1"}
 # Gates whose PASS must be backed by commands that actually ran.
@@ -502,6 +504,12 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                             "tell the user where it stands before going on")
         elif spent > tb:
             warnings.append(f"run is {round(spent)} min old, past its {tb} min timebox")
+    late = ledger.get("phase") in ("review", "test", "release", "deploy", "report", "done")
+    gate_states = [g.get("status") for g in (ledger.get("gates") or {}).values() if isinstance(g, dict)] \
+        if isinstance(ledger.get("gates"), dict) else []
+    if late and gate_states and all(st == "NOT_RUN" for st in gate_states):
+        warnings.append(f"phase is {ledger.get('phase')} but every gate is NOT_RUN: the ledger is behind the work; "
+                        "record ACs, findings and gates as they happen (`run ac set`, `run finding add`, `run gate set`)")
     guesses = [d for d in (ledger.get("decisions") if isinstance(ledger.get("decisions"), list) else [])
                if isinstance(d, dict) and d.get("status") == "autonomous"]
     if len(guesses) > MAX_AUTONOMOUS:
@@ -1585,12 +1593,41 @@ def cmd_status(a) -> int:
             print(f"last command: {last[0]} `{last[1].get('cmd')}` exit {last[1].get('exit_code')}")
     if type(tb) is int and total is not None and total > tb:
         print(f"OVER TIMEBOX: {total} min used of {tb}")
+    idle = minutes(_ts(led.get("last_seen")) or entered)
+    if led.get("outcome") == "IN_PROGRESS" and idle is not None and idle >= STALE_MINUTES:
+        print(f"STALE: no activity for {idle // 60} h. Resume it, or end it with "
+              f"`run close --outcome INCOMPLETE|BLOCKED --reason \"...\"`")
     return 0
+
+
+def cmd_close(a) -> int:
+    """Set the final outcome. COMPLETE only if the ledger would pass `check` with it; releases nothing."""
+    if a.outcome != "COMPLETE" and not a.reason:
+        refuse(f"--reason is required for {a.outcome}")
+
+    def change(led):
+        if led.get("outcome") != "IN_PROGRESS":
+            refuse(f"run is already {led.get('outcome')}; nothing to close")
+        if a.outcome == "COMPLETE":
+            errors, _ = validate({**led, "outcome": "COMPLETE"})
+            if errors:
+                refuse("cannot close as COMPLETE:\n  " + "\n  ".join(errors))
+        led["outcome"] = a.outcome
+        led["phase"] = "done"
+        ledger_list(led, "phase_history").append({"phase": "done", "at": now_iso()})
+        if a.reason:
+            ledger_list(led, "notes").append(f"closed {a.outcome}: {a.reason}")
+        return f"closed: {a.outcome}"
+    return update_ledger(a.path, change)
 
 
 def cmd_check(a) -> int:
     p = resolve(a.path)
-    errors, warnings = validate(load(p))
+    led = load(p)
+    errors, warnings = validate(led)
+    if getattr(a, "final", False) and led.get("outcome") == "IN_PROGRESS":
+        errors.append("outcome is still IN_PROGRESS: set COMPLETE (every gate and AC done), INCOMPLETE or BLOCKED "
+                      "before you report, or end the run with `run close`")
     for w in warnings:
         print(f"warning: {w}")
     for e in errors:
@@ -1830,6 +1867,13 @@ def main() -> int:
         s = sub.add_parser(name)
         s.add_argument("path", nargs="?")
         s.set_defaults(fn=fn)
+    sub.choices["check"].add_argument("--final", action="store_true",
+                                      help="also fail while the outcome is IN_PROGRESS (run it before the report)")
+    cl = sub.add_parser("close", help="set the final outcome; COMPLETE only if the ledger supports it (releases nothing)")
+    cl.add_argument("--outcome", required=True, choices=["COMPLETE", "INCOMPLETE", "BLOCKED"])
+    cl.add_argument("--reason", default="", help="required unless COMPLETE")
+    cl.add_argument("path", nargs="?", metavar="RUN")
+    cl.set_defaults(fn=cmd_close)
     ex = sub.add_parser("exec", help="run a command and record its real exit code in a gate")
     ex.add_argument("gate")
     ex.add_argument("--type", choices=sorted(COMMAND_TYPES), default="test")
