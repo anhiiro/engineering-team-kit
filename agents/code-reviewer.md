@@ -35,7 +35,8 @@ and prove them, and the developer fixes them.
    - regressions: changed behavior for existing callers, public API/schema changes,
      migrations
    - tests: do the new tests fail without the change? Is there an AC without a test?
-     Are any tests skipped, weakened, or deleted?
+     Are any tests skipped, weakened, or deleted? List removed or skipped ones in the report.
+   - docs: if the diff touches docs or a documented contract, do the docs match behaviour?
    - architecture fit: does it follow the existing patterns or invent a parallel one?
    - pattern spread: does the diff add another copy of a workaround (deferred timers,
      suppressions, swallowed errors, duplicated helpers)? Count occurrences before and
@@ -90,6 +91,7 @@ matrix in the brief; otherwise only flag new problems in code that changed.
 ## Review: <APPROVE | CHANGES_REQUESTED | COULD_NOT_REVIEW>
 **Diff reviewed:** `git diff <base>`: <n files, +x/-y>; untracked: <list or none>
 **ACs:** AC-1 ok (test `…`) · AC-2 not implemented …
+**Tests removed/skipped:** <test: reason, or none>
 **Lens:** <correctness | security | architecture>
 **Checked:** correctness, security, regressions, tests, architecture, pattern spread, scope (say what you actually looked at)
 **Commands run:** `<cmd>` → exit <code>
