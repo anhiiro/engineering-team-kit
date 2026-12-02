@@ -360,6 +360,28 @@ def latest_run() -> Path | None:
     return max(runs, default=None)
 
 
+def warn_other_live_runs() -> None:
+    """Release commands pick the newest run. With a second run still active, say which one was picked."""
+    newest = latest_run()
+    if newest is None:
+        return
+    live = []
+    for g in runs_dir().glob("*/gates.json"):
+        if g.parent == newest or g.is_symlink() or g.parent.is_symlink():
+            continue
+        try:
+            led = json.loads(g.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(led, dict) and led.get("outcome") == "IN_PROGRESS":
+            seen = minutes(_ts(led.get("last_seen")))
+            if seen is not None and seen < STALE_MINUTES:
+                live.append(g.parent.name)
+    if live:
+        print(f"[etk] using the newest run {newest.name}, but {', '.join(sorted(live))} is also active: "
+              "pass the run directory if you meant that one", file=sys.stderr)
+
+
 def has_runtime_evidence(ledger: dict) -> bool:
     gates = ledger.get("gates")
     for gate in gates.values() if isinstance(gates, dict) else []:
@@ -437,7 +459,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
         if st != "NOT_RUN" and len(ev) < MIN_EVIDENCE:
             errors.append(f"{g}: status {st} needs evidence or a justification (got {ev!r})")
         if (g == "G2" and st == "PASS" and "complexity" in ledger and ledger.get("risk")
-                and ev.lower().startswith("self-review")):
+                and re.match(r"self[- ]?review", ev, re.I)):
             errors.append(f"G2: self-review is not enough for a run with risk tags ({', '.join(map(str, ledger['risk']))}): "
                           "an independent code-reviewer must read the diff, whatever its size")
         if st == "NOT_APPLICABLE" and (g in ALWAYS_APPLICABLE or (g == "G2" and kind in NEEDS_AC)):
@@ -1490,7 +1512,7 @@ def cmd_finding(a) -> int:
 def cmd_ac(a) -> int:
     ids, texts = a.id, a.text or []
     if texts and len(texts) != len(ids):
-        refuse(f"{len(ids)} --id but {len(texts)} --text: give one --text per --id, in the same order, or none")
+        refuse(f"{len(ids)} --id but {len(texts)} --text: give one --text per --id, in the same order (repeat the old text for one you keep), or none")
     if len(set(ids)) != len(ids):
         refuse("the same --id twice in one call")
 
@@ -1582,6 +1604,7 @@ def cmd_command_add(a) -> int:
 
 def cmd_command(a) -> int:
     if a.op == "add":
+        a.gate = list(dict.fromkeys(a.gate))
         return cmd_command_add(a)
     if a.index is None:
         refuse("supersede needs --index N")
@@ -1601,6 +1624,10 @@ def cmd_command(a) -> int:
             if c.get("exit_code") != 0 and not later:
                 refuse(f"command #{a.index} failed and no later {c.get('type')} command in {a.gate} passed: "
                        "rerun it with `exec` first; a failure can't be superseded by nothing")
+        if (c.get("exit_code") != 0 and c.get("recorded_by") in ("exec", "nested-exec")
+                and all(x.get("recorded_by") == "lead" for x in later)):
+            refuse(f"command #{a.index} failed under `exec`: only a later run that `exec` measured can replace it, "
+                   "not a self-reported one")
         c["superseded"] = True
         c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)
@@ -2049,6 +2076,8 @@ def main() -> int:
         argv, cmd = argv[:i], argv[i + 1:]
     a = ap.parse_args(argv)
     a.cmd = cmd
+    if a.fn in (cmd_authorize, cmd_act, cmd_preflight, cmd_ready) and not a.path:
+        warn_other_live_runs()
     return a.fn(a)
 
 

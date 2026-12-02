@@ -1055,6 +1055,9 @@ class ReleaseLedgerTests(unittest.TestCase):
         r = self.check(run)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("independent code-reviewer", r.stdout)
+        led["gates"]["G2"]["evidence"] = "Self review of the diff, 6 lines"
+        self.write(run, led)
+        self.assertIn("independent code-reviewer", self.check(run).stdout)
         led["gates"]["G2"]["evidence"] = "independent fresh code-reviewer read the diff: APPROVE, no findings"
         self.write(run, led)
         self.assertNotIn("independent code-reviewer", self.check(run).stdout)
@@ -1144,6 +1147,29 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("ac", "set", "--id", "AC-1", "--id", "AC-2", "--status", "met", str(run)).returncode, 0)
         self.assertEqual({x["status"] for x in self.ledger(run)["acceptance_criteria"]}, {"met"})
         self.assertEqual(self.etk("ac", "set", "--id", "AC-3", "--id", "AC-4", "--text", "only one", str(run)).returncode, 2)
+
+
+    def test_a_measured_failure_is_not_replaced_by_a_self_reported_pass(self):
+        run, led = self.init("--kind", "build")
+        led["gates"]["G3"]["commands"] = [{"cmd": "pytest", "exit_code": 1, "type": "test", "recorded_by": "exec"}]
+        self.write(run, led)
+        add = ["command", "add", "G3", "--type", "test", "--cmd", "pytest", "--exit", "0", "--tail", "42 passed"]
+        self.assertEqual(self.etk(*add, str(run)).returncode, 0)
+        sup = ["command", "supersede", "G3", "--index", "1", "--reason", "flaky, the rerun passed"]
+        r = self.etk(*sup, str(run))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("`exec`", r.stderr)
+        led = self.ledger(run)
+        led["gates"]["G3"]["commands"].append({"cmd": "pytest", "exit_code": 0, "type": "test", "recorded_by": "exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk(*sup, str(run)).returncode, 0)
+
+    def test_release_commands_say_when_another_run_is_also_active(self):
+        first, _ = self.init("--kind", "ship")
+        self.assertEqual(self.etk("init", "zz second task", "--kind", "ship").returncode, 0)
+        r = self.etk("ready")
+        self.assertIn(f"{first.name} is also active", r.stderr)
+        self.assertNotIn("is also active", self.etk("ready", str(first)).stderr)
 
 
 if __name__ == "__main__":

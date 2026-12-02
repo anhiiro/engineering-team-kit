@@ -104,7 +104,7 @@ etk run authorize --action deploy --target staging --source prompt \
 
 - Skip if the profile has `deploy.none` or no targets, and say so.
 - Run the target's `command` with
-  `etk exec G7 --type runtime --run -- <command>`. Then run its `verify` step the
+  `etk exec G7 --type runtime -- <command>`. Then run its `verify` step the
   same way.
 - Record it with `etk run act --action deploy --target <name> [--production]
   --data DATA --exit <code>`. With `--data`, a target the profile

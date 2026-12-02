@@ -94,6 +94,12 @@ class PluginStructure(unittest.TestCase):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertTrue((ROOT / ref).exists(), f"{doc.relative_to(ROOT)} -> missing {ref}")
 
+    def test_documented_exec_run_flag_has_a_value(self):
+        # `--run` takes a run directory; written bare before `--` the command fails to parse.
+        for doc in PROSE:
+            with self.subTest(doc=doc.name):
+                self.assertNotRegex(doc.read_text(), r"--run --(?![\w-])")
+
     def test_newest_run_is_the_same_in_discover_and_the_ledger(self):
         # discover.py:previous_run and etk_run.py:latest_run each pick "the newest real run" and must agree.
         import subprocess, sys, tempfile
