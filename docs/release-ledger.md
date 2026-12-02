@@ -3,8 +3,11 @@
 Commands, ledger fields and the rules `check`, `ready`, `preflight` and `act` enforce. The Lead's
 procedure is in `workflows/ship.md`; the gate semantics are in `quality/gates.md`.
 
-`ready` (and so `preflight` and `act`) also refuses a G3 or G4 `PASS` whose only live commands were
-added with `run command add`: a release needs at least one run recorded by `exec`.
+`ready` (and so `preflight` and `act`) also refuses a G3 or G4 `PASS` resting on commands
+added with `run command add`: a release needs each of those commands recorded by `exec` too.
+A command that failed under `exec` is superseded by a later `exec` pass of the same command; a
+different command needs `--quote` with the user's approval, unless the first never started
+(exit 126 or 127).
 
 ```sh
 etk.sh run phase release                         # intake|implement|review|test|release|deploy|report|done

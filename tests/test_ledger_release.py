@@ -748,9 +748,13 @@ class ReleaseLedgerTests(unittest.TestCase):
         led["gates"]["G3"]["evidence"] = "second run passes, first was a typo"
         self.write(run, led)
         self.assertIn("exit_code 1", self.check(run).stdout)
-        r = self.etk("command", "supersede", "G3", "--index", "1", "--reason", "typo in the first command line",
-                     str(run))
+        sup = ["command", "supersede", "G3", "--index", "1", "--reason", "typo in the first command line"]
+        r = self.etk(*sup, str(run))  # `true` passing says nothing about `false`
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("same command", r.stderr)
+        r = self.etk(*sup, "--quote", "yes, drop that first command", str(run))
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"][0]["superseded_quote"], "yes, drop that first command")
         out = self.check(run).stdout
         self.assertNotIn("exit_code 1", out)
         self.assertIn("failing command(s) were superseded", out)
@@ -1123,10 +1127,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("self-reported", r.stdout)
         self.assertEqual(self.etk("act", "--action", "commit", "--ref", "abc", "--exit", "0", str(run)).returncode, 2)
-        # one exec run per gate is enough; ledgers written by hand before `command add` are unaffected
+        # an unrelated exec run doesn't back a claim; the same command does. Hand-written records are unaffected
         for g in ("G3", "G4"):
-            led["gates"][g]["commands"].append({"cmd": "npm test", "exit_code": 0, "type": "test",
-                                                "recorded_by": "exec"})
+            led["gates"][g]["commands"].append({"cmd": "true", "exit_code": 0, "type": "test", "recorded_by": "exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk("ready", str(run)).returncode, 1)
+        for g in ("G3", "G4"):
+            led["gates"][g]["commands"] += [dict(c, recorded_by="exec", cmd=f"  {c['cmd']} ")
+                                            for c in led["gates"][g]["commands"] if c.get("recorded_by") == "lead"]
         self.write(run, led)
         self.assertEqual(self.etk("ready", str(run)).returncode, 0)
         for g in ("G3", "G4"):
