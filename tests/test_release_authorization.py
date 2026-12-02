@@ -145,7 +145,9 @@ class QuoteRelevanceTests(Repo):
         for quote in ("ok", "okay", "oke", "Yes.", "y", "yep", "sure", "go ahead", "do it", "proceed", "approved",
                       "có", unicodedata.normalize("NFD", "có"), "co", "ừ", "uh", "được", "duoc",
                       unicodedata.normalize("NFD", "Đồng ý"), "dong y", "làm đi", "lam di", "ok luôn!", "ok nhé",
-                      "ừ nha", "được ạ", "yes please", "ok, go ahead."):
+                      "ừ nha", "được ạ", "yes please", "ok, go ahead.", "dạ", "vâng", "dạ được", "ok em", "ok anh",
+                      "Có, làm luôn đi", "được, triển khai đi", "yeah", "yup", "oki", "okie", "go", "ok, go",
+                      "sounds good", "lgtm"):
             for action, question in (("push", "Push the branch to origin?"), ("deploy", "Triển khai lên staging?")):
                 r = self.authorize(run, action, quote, "--question", question, source="answer")
                 self.assertEqual(r.returncode, 0, (quote, action, r.stderr))
@@ -165,7 +167,8 @@ class QuoteRelevanceTests(Repo):
         ask = ("--question", "Push the branch to origin?")
         for quote in ("no", "No.", "không", unicodedata.normalize("NFD", "Không, để sau"), "ko", "đừng", "chưa",
                       "don't", "not yet", "nope", "wait", "thôi", "để sau", "hold on", "cancel", "?", "ok?",
-                      "ok but not main, use a branch", "no problem", "yes but wait"):
+                      "ok but not main, use a branch", "no problem", "yes but wait", "dạ không", "anh",
+                      "ok, nhưng nhớ chạy test"):
             for action, extra in (("push", []), ("push", ["--quote-scope", "blanket"]), ("commit", [])):
                 r = self.authorize(run, action, quote, *ask, *extra, source="answer")
                 self.assertEqual(r.returncode, 2, (quote, action, extra))

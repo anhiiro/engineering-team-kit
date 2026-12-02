@@ -146,8 +146,10 @@ ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE
 }.items()}
 # The only answers a question can turn into permission: a plain yes, with punctuation or a polite particle.
 YES = (r"(?:ok luôn|okay|oke|ok|yes|yep|y|sure|go ahead|do it|proceed|approved|có|co|ừ|uh|được|duoc|đồng ý|dong y|"
-       r"làm đi|lam di)")
-AFFIRMATIVE = re.compile(rf"{YES}(?:[\s.,!…]+(?:{YES}|nhé|nha|ạ|please))*[\s.,!…]*")
+       r"làm đi|lam di|làm luôn(?: đi)?|lam luon(?: di)?|triển khai đi|trien khai di|dạ|da|vâng|vang|oki|okie|"
+       r"yeah|yup|go|sounds good|lgtm)")
+# A particle or a form of address may follow the yes ("ok em", "dạ anh"), not open the answer.
+AFFIRMATIVE = re.compile(rf"{YES}(?:[\s.,!…]+(?:{YES}|nhé|nha|ạ|please|em|anh|chị|chi|bạn))*[\s.,!…]*")
 # A task that asks for a pull request. Narrow: a verb that asks for one, or "as/via a PR", not any mention.
 PR_ASK = re.compile(r"(?<![\w-])(?:(?P<verb>(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?"
                     r"(?: new| draft)?(?: github| bitbucket)?|tạo|mở|tao|lên)|(?:as|via|through) an?|qua)"

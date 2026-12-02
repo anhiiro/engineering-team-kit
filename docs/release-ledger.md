@@ -101,7 +101,9 @@ With `--source answer`, `--question` stores what was asked, `render` shows it, a
 ("ok", "có") is accepted when the question names the action or target. With a question, the quote must either name the step without
 negating it or be a plain yes (`ok`, `okay`, `oke`, `yes`, `y`, `yep`, `sure`, `go ahead`, `do it`,
 `proceed`, `approved`, `có`, `co`, `ừ`, `uh`, `được`, `duoc`, `đồng ý`, `dong y`, `làm đi`, `lam di`,
-`ok luôn`, alone or with punctuation, `nhé`, `nha`, `ạ`, `please`); anything else ("wait", "để sau",
+`ok luôn`, `dạ`, `vâng`, `oki`, `okie`, `yeah`, `yup`, `go`, `sounds good`, `lgtm`, `làm luôn (đi)`,
+`triển khai đi` and their unaccented forms, alone or followed by punctuation, `nhé`, `nha`, `ạ`,
+`please`, `em`, `anh`, `chị`, `bạn`); anything else ("wait", "để sau",
 "ok but not main") is refused.
 
 A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every source
