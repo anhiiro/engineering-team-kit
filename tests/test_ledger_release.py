@@ -1269,5 +1269,21 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn("--cycle 2 is past the ledger's 0 cycle(s)", r.stderr)
 
 
+    def test_spawns_get_ids_and_show_in_the_report(self):
+        run, led = self.init()
+        led["cycles"] = 2
+        led["spawns"] = [{"role": "scout", "model": "haiku", "at": "2026-01-01T00:00:00"}]  # an older record
+        self.write(run, led)
+        self.assertEqual(self.etk("spawn", "--role", "developer", "--model", "sonnet", str(run)).returncode, 0)
+        r = self.etk("spawn", "--role", "developer", "--model", "sonnet", "--cycle", "1", "--agent-id", "a42",
+                     "--resumed", str(run))
+        self.assertIn("spawn S3", r.stdout)
+        got = self.ledger(run)["spawns"][1:]
+        self.assertEqual([(x["id"], x["cycle"], x["resumed"], x.get("agent_id")) for x in got],
+                         [("S2", 2, False, None), ("S3", 1, True, "a42")])
+        out = self.etk("render", str(run)).stdout
+        self.assertIn("| — | scout | haiku | — | — | no |", out)
+        self.assertIn("| S3 | developer | sonnet | 1 | a42 | yes |", out)
+
 if __name__ == "__main__":
     unittest.main()

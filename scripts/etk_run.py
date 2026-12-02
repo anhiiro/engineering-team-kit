@@ -25,6 +25,7 @@
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
+    etk_run.py spawn --role R --model M [--cycle N] [--agent-id ID] [--resumed] [RUN]
     etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
     etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
 
@@ -1770,8 +1771,13 @@ def cmd_followup(a) -> int:
 
 def cmd_spawn(a) -> int:
     def change(led):
-        ledger_list(led, "spawns").append({"role": a.role, "model": a.model, "at": now_iso()})
-        return f"spawn {a.role} on {a.model}"
+        spawns = ledger_list(led, "spawns")
+        entry = {"id": next_id(spawns, "S"), "role": a.role, "model": a.model,
+                 "cycle": led.get("cycles", 0) if a.cycle is None else a.cycle, "resumed": a.resumed, "at": now_iso()}
+        if a.agent_id:
+            entry["agent_id"] = a.agent_id
+        spawns.append(entry)
+        return f"spawn {entry['id']}: {a.role} on {a.model}" + (" (resumed)" if a.resumed else "")
     return update_ledger(a.path, change)
 
 
@@ -1914,6 +1920,12 @@ def cmd_render(a) -> int:
         for f in hard:
             print(f"- {f.get('id')} [{f['hardening'].get('layer')}] {f['hardening'].get('proposal')}")
     one_line = lambda v: " ".join(str(v).split()).replace("|", "\\|")
+    spawns = [x for x in (led.get("spawns") if isinstance(led.get("spawns"), list) else []) if isinstance(x, dict)]
+    if spawns:
+        print("\n| Spawn | Role | Model | Cycle | Agent | Resumed |\n|---|---|---|---|---|---|")
+        for x in spawns:
+            cells = [one_line("—" if x.get(k) in (None, "") else x[k]) for k in ("id", "role", "model", "cycle", "agent_id")]
+            print(f"| {' | '.join(cells)} | {'yes' if x.get('resumed') is True else 'no'} |")
     auths = [x for x in (led.get("authorizations") if isinstance(led.get("authorizations"), list) else [])
              if isinstance(x, dict)]
     if auths:
@@ -2194,9 +2206,12 @@ def main() -> int:
     fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")
     fu.add_argument("op", choices=["add"])
     fu.add_argument("--text", required=True)
-    sp = sub.add_parser("spawn", help="optional: note which role ran on which model")
+    sp = sub.add_parser("spawn", help="note which role ran on which model")
     sp.add_argument("--role", required=True)
     sp.add_argument("--model", required=True)
+    sp.add_argument("--cycle", type=int, default=None, help="default: the ledger's cycles")
+    sp.add_argument("--agent-id", default=None)
+    sp.add_argument("--resumed", action="store_true", help="a follow-up to an agent that was already running")
     stt = sub.add_parser("status", help="phase, time spent, open findings, the command running now")
     for s_, fn in ((fi, cmd_finding), (ac_, cmd_ac), (ga, cmd_gate), (co, cmd_command), (fu, cmd_followup),
                    (sp, cmd_spawn), (stt, cmd_status)):

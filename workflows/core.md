@@ -17,7 +17,8 @@
 6. **Record with commands, as it happens, not by editing `gates.json`:** `run finding`, `run ac`,
    `run gate`, `run command supersede`, `run phase`, `run status`; `run close` ends a run
    that won't finish. `exec` records test
-   results with their real exit codes.
+   results with their real exit codes. Record each subagent:
+   `run spawn --role R --model M [--agent-id ID] [--resumed]`.
 7. **Tell the user where you are:** one line at each phase change (`run phase` prints the status).
    If the run passes its timebox, say so before going on.
 8. **Release only with permission** (`workflows/ship.md`): the profile or the user's own
