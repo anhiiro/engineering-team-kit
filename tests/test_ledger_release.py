@@ -141,7 +141,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         for name in ("implement", "review", "test", "release"):
             r = self.etk("phase", name, str(run))
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(len(r.stdout.strip().splitlines()), 1)
+            self.assertTrue(r.stdout.splitlines()[0].startswith(f"[etk] phase: {name}"), r.stdout)  # status follows
         led = self.ledger(run)
         self.assertEqual(led["phase"], "release")
         self.assertEqual([h["phase"] for h in led["phase_history"]],
@@ -1131,6 +1131,19 @@ class ReleaseLedgerTests(unittest.TestCase):
                 c.pop("recorded_by")
         self.write(run, led)
         self.assertEqual(self.etk("ready", str(run)).returncode, 0)
+
+    def test_phase_prints_status_and_ac_set_takes_pairs(self):
+        run, _ = self.init("--kind", "build")
+        out = self.etk("phase", "implement", str(run)).stdout
+        self.assertIn("phase: implement", out)
+        self.assertIn("open findings", out)
+        r = self.etk("ac", "set", "--id", "AC-1", "--text", "first criterion", "--id", "AC-2",
+                     "--text", "second criterion", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x["id"] for x in self.ledger(run)["acceptance_criteria"]], ["AC-1", "AC-2"])
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", "--id", "AC-2", "--status", "met", str(run)).returncode, 0)
+        self.assertEqual({x["status"] for x in self.ledger(run)["acceptance_criteria"]}, {"met"})
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-3", "--id", "AC-4", "--text", "only one", str(run)).returncode, 2)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@
     etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
-    etk_run.py ac set --id AC-1 [--text T] [--status open|partial|met|unmet] [RUN]
+    etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--status open|partial|met|unmet] [RUN]
     etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
@@ -1079,7 +1079,8 @@ def cmd_phase(a) -> int:
         led["phase"] = a.name
         history.append({"phase": a.name, "at": now_iso()})
         return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
-    return update_ledger(a.path, change)
+    rc = update_ledger(a.path, change)
+    return rc or cmd_status(a)  # one call tells the Lead where the run stands
 
 
 def load_profile(raw_data: str | None) -> tuple[dict, Path, bytes | None, bool]:
@@ -1487,23 +1488,33 @@ def cmd_finding(a) -> int:
 
 
 def cmd_ac(a) -> int:
+    ids, texts = a.id, a.text or []
+    if texts and len(texts) != len(ids):
+        refuse(f"{len(ids)} --id but {len(texts)} --text: give one --text per --id, in the same order, or none")
+    if len(set(ids)) != len(ids):
+        refuse("the same --id twice in one call")
+
     def change(led):
         acs = led.setdefault("acceptance_criteria", [])
         if not isinstance(acs, list):
             refuse("ledger field acceptance_criteria is not a list; fix the ledger first")
-        ac = next((x for x in acs if isinstance(x, dict) and x.get("id") == a.id), None)
-        if ac is None:
-            if not a.text:
-                refuse(f"{a.id} is new: it needs --text, the criterion in the user's words")
-            ac = {"id": a.id, "text": a.text, "status": "open"}
-            acs.append(ac)
-        if a.text:
-            ac["text"] = a.text
-        if a.status:
-            ac["status"] = a.status
-        if a.evidence:
-            ac["evidence"] = real_text("--evidence", a.evidence)
-        return f"{a.id}: {ac['status']}"
+        done = []
+        for n, ident in enumerate(ids):
+            text = texts[n] if texts else None
+            ac = next((x for x in acs if isinstance(x, dict) and x.get("id") == ident), None)
+            if ac is None:
+                if not text:
+                    refuse(f"{ident} is new: it needs --text, the criterion in the user's words")
+                ac = {"id": ident, "text": text, "status": "open"}
+                acs.append(ac)
+            if text:
+                ac["text"] = text
+            if a.status:
+                ac["status"] = a.status
+            if a.evidence:
+                ac["evidence"] = real_text("--evidence", a.evidence)
+            done.append(f"{ident}: {ac['status']}")
+        return ", ".join(done)
     return update_ledger(a.path, change)
 
 
@@ -2001,9 +2012,9 @@ def main() -> int:
     fi.add_argument("--accepted-by-user", action="store_true")
     ac_ = sub.add_parser("ac", help="set an acceptance criterion's text or status")
     ac_.add_argument("op", choices=["set"])
-    ac_.add_argument("--id", required=True)
-    for opt in ("--text", "--evidence"):
-        ac_.add_argument(opt, default=None)
+    ac_.add_argument("--id", required=True, action="append", help="repeat with --text to set several at once")
+    ac_.add_argument("--text", action="append", default=None)
+    ac_.add_argument("--evidence", default=None)
     ac_.add_argument("--status", choices=["open", "partial", "met", "unmet"], default=None)
     ga = sub.add_parser("gate", help="settle a gate with real evidence (instead of editing gates.json)")
     ga.add_argument("op", choices=["set"])

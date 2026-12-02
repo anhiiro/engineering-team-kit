@@ -20,7 +20,7 @@ file only when you reach the step that needs it. `team` has already opened the l
 4. Write 2–7 **acceptance criteria**. If something ambiguous changes *what* gets built,
    ask one focused question with your recommended answer. Otherwise state your
    assumption and continue.
-5. Record each AC right away with `run ac set --id AC-1 --text "…"`, and mark it `met` or
+5. Record each AC right away with `run ac set --id AC-1 --text "…" --id AC-2 --text "…"` (one call), and mark it `met` or
    `unmet` as the evidence arrives (`--status met`). For anything but a tiny change, run the
    main test command once now and note the baseline (pre-existing failures) in `notes`.
 

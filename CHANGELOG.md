@@ -23,6 +23,8 @@ All notable changes to this plugin. Versions follow semver; the version in
   non-interactive session (before: `INCOMPLETE`, nothing recorded). `exec` is still not pre-approved.
 - Release safety: `ready` (so `preflight` and `act` too) refuses a G3/G4 pass that rests only on
   self-reported `run command add` records.
+- Fewer ledger calls: `run phase` prints the status; `run ac set` takes several `--id/--text` pairs.
+  The unused internal `gates_allow_release` is removed.
 - Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
   from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
   self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.

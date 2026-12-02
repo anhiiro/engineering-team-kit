@@ -40,7 +40,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/workflows/core.md` first: it is the whole rulebook i
 open the other workflows only when a phase below points at them.
 
 Record each phase change with `etk.sh run phase <name>` and tell the user where you are
-in one line (`etk.sh run status` gives the numbers). Ledger commands use the newest run by
+in one line: it prints the status, so don't call `run status` as well. Ledger commands use the newest run by
 default: don't pass the run directory, and don't build shell variables, `cd` or `&&` chains
 around them. Those forms can't be pre-approved by this skill's `allowed-tools`, so they are
 denied or prompt the user. Pass the directory only when two runs are live.
