@@ -7,7 +7,7 @@ merge or deploy.
 
 Below, `etk` is short for `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh"`: write that out in
 full in each command (no shell variable, `cd` or `&&` chain, or the skill's pre-approval
-doesn't apply). `RUN` is the run directory; leave it out, the newest run is used. `DATA` is
+doesn't apply). `DATA` is
 the plugin data path from the skill's "Plugin data dir" line.
 
 ## 0. Is it a pass?
@@ -15,15 +15,12 @@ the plugin data path from the skill's "Plugin data dir" line.
 Release only when all of these hold. If any fails, stop before the first outward step,
 report what is missing, and ask.
 
-- Run `etk run ready RUN` before each outward step; it must exit 0. That means every
-  gate except G7 is PASS or a justified NOT_APPLICABLE, every AC is met, no open or
-  disputed finding of medium severity or above, and no high/critical one left unverified.
-  `run check` alone is not enough: an in-progress run with G3/G4 FAIL is a consistent
-  ledger. `run act` refuses commit/push/pr/merge/tag/deploy while `ready` fails (a local commit
-  is exempt only from the run-kind rule: review and test runs never push or deploy); use
-  `--force-record` only to record a step that already happened (it is stored with
-  `gates_ok: false`, and `binding_ok: false` if a profile-authorized push or PR no longer
-  matched; `check` then fails the run).
+- Run `etk run ready` before each outward step; it must exit 0 (every gate except G7 passes,
+  every AC is met, no blocking finding open). `run check` alone is not enough: an in-progress
+  run with G3/G4 FAIL is a consistent ledger. `run act` refuses a release step while `ready`
+  fails; use `--force-record` only to record a step that already happened (it is stored with
+  `gates_ok: false`, and `check` then fails the run). Details:
+  [docs/release-ledger.md](../docs/release-ledger.md).
 - G3/G4 were recorded through `etk exec`, not typed by hand.
 - A user-visible change was driven for real once (a `runtime` command or a G5 PASS).
 - `release.wait_ci` is set: CI on the pushed commit is green before merging or deploying.
@@ -33,9 +30,9 @@ report what is missing, and ask.
 Each outward action needs a reason to happen, recorded before it runs:
 
 ```bash
-etk run authorize --action push --source profile --data DATA RUN
+etk run authorize --action push --source profile --data DATA
 etk run authorize --action deploy --target staging --source prompt \
-  --quote "<the user's exact words>" --condition pass RUN
+  --quote "<the user's exact words>" --condition pass
 ```
 
 | Action | Allowed source |
@@ -71,12 +68,12 @@ etk run authorize --action deploy --target staging --source prompt \
   `branches.name_pattern` before the first commit. If the user has uncommitted work on
   that base, ask before switching.
 - Hooks must pass. Never `--no-verify`. If a hook fails, fix the cause and commit again.
-- Record each commit: `etk run act --action commit --ref <sha> --exit 0 RUN`.
+- Record each commit: `etk run act --action commit --ref <sha> --exit 0`.
 
 ## 3. Push and integrate
 
 - Immediately before `git push` and before `gh pr create` / `glab mr create`, run
-  `etk run preflight --action push|pr --data DATA RUN`. It must exit 0 (it includes `ready`,
+  `etk run preflight --action push|pr --data DATA`. It must exit 0 (it includes `ready`,
   and for a profile-authorized push or PR it re-checks the checkout, the origin and push URLs,
   the git settings that decide where a push goes, and that a plain push goes to `origin`).
   Tests run repo code between authorization and push, so the check at `act` time comes too late
@@ -99,25 +96,25 @@ etk run authorize --action deploy --target staging --source prompt \
   (`authorize --action tag`): for a `ci-on-tag` target, the deploy permission counts
   only if it also says release or tag. Otherwise ask at the planning gate.
 - Record each step with `etk run act --action push|pr|merge|tag --target … --ref …
-  --url … --exit <code> RUN`; add `--data DATA` for push and pr, which re-checks the binding
+  --url … --exit <code>`; add `--data DATA` for push and pr, which re-checks the binding
   as an audit after the fact.
 
 ## 4. Deploy
 
 - Skip if the profile has `deploy.none` or no targets, and say so.
 - Run the target's `command` with
-  `etk exec G7 --type runtime --run RUN -- <command>`. Then run its `verify` step the
+  `etk exec G7 --type runtime --run -- <command>`. Then run its `verify` step the
   same way.
 - Record it with `etk run act --action deploy --target <name> [--production]
-  --data DATA --exit <code> RUN`. With `--data`, a target the profile
+  --data DATA --exit <code>`. With `--data`, a target the profile
   marks `production` is recorded as production even without the flag.
 - On failure: stop, report, and show the rollback command. Run the rollback only if
   rollback was authorized too, and record it with `etk run act --action rollback
-  --target <name> --data DATA --exit <code> RUN`. A production rollback needs the same
+  --target <name> --data DATA --exit <code>`. A production rollback needs the same
   permission as a production deploy: for that target, naming it or production.
 
 ## 5. Close
 
-Set G7 (PASS, FAIL, or NOT_APPLICABLE with the reason) and run `etk run check RUN`.
+Set G7 (PASS, FAIL, or NOT_APPLICABLE with the reason) and run `etk run check`.
 Then report with `quality/report-template.md`. The "Left for you" section lists only
 the steps not done, and why: no permission, failed CI, skipped deploy.
