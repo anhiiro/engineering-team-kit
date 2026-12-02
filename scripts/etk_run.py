@@ -31,6 +31,7 @@
     etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
     etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
 
+Wherever a run directory is positional, `--run DIR` means the same.
 Without a path, the newest run under `.etk/runs/` is used. Runs that git tracks, symlinks
 and future-dated run names are never picked, and explicit paths must lie inside `.etk/runs/`.
 
@@ -2283,6 +2284,10 @@ def main() -> int:
                    (sp, cmd_spawn), (no, cmd_note), (stt, cmd_status)):
         s_.add_argument("path", nargs="?", metavar="RUN")
         s_.set_defaults(fn=fn)
+    for s_ in sub.choices.values():
+        if any(x.dest == "path" for x in s_._actions):
+            s_.add_argument("--run", dest="run_dir", default=None, metavar="RUN_DIR",
+                            help="the same as the positional run directory")
     argv = sys.argv[1:]
     cmd: list[str] = []
     if argv[:1] == ["exec"] and "--" in argv:  # everything after `--` is the command, untouched by argparse
@@ -2290,6 +2295,10 @@ def main() -> int:
         argv, cmd = argv[:i], argv[i + 1:]
     a = ap.parse_args(argv)
     a.cmd = cmd
+    if getattr(a, "run_dir", None) is not None:
+        if a.path:
+            ap.error("give the run directory once: positionally or with --run")
+        a.path = a.run_dir
     if a.fn in (cmd_authorize, cmd_act, cmd_preflight, cmd_ready) and not a.path:
         warn_other_live_runs()
     return a.fn(a)

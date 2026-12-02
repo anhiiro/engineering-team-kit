@@ -1356,5 +1356,20 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk(*act, "0", *url, "--base", "main", str(run)).returncode, 0)
         self.assertEqual(self.etk(*act, "0", "--force-record", str(run)).returncode, 0)
 
+    def test_run_flag_is_an_alias_for_the_run_directory(self):
+        first, _ = self.init("--kind", "build")
+        self.assertEqual(self.etk("init", "zz newer task").returncode, 0)
+        for cmd in (["status"], ["render"], ["check"], ["phase", "plan"], ["note", "add", "--text", "kept here"],
+                    ["ac", "set", "--id", "AC-1", "--text", "first criterion"],
+                    ["gate", "set", "G2", "--status", "BLOCKED", "--evidence", "no reviewer available"],
+                    ["spawn", "--role", "scout", "--model", "haiku"]):
+            r = self.etk(*cmd, "--run", str(first))
+            self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+        led = self.ledger(first)
+        self.assertEqual((led["phase"], led["notes"], len(led["spawns"])), ("plan", ["kept here"], 1))
+        r = self.etk("status", "--run", str(first), str(first))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("once", r.stderr)
+
 if __name__ == "__main__":
     unittest.main()
