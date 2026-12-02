@@ -778,19 +778,28 @@ def release_blockers(ledger: dict) -> list[str]:
 
 
 def self_reported_only(ledger: dict) -> list[str]:
-    """G3/G4 passes that rest only on `run command add`. Good enough to finish a run, not to release it:
-    nothing but the Lead's word says those tests ran."""
+    """G3/G4 passes that rest on `run command add`. Good enough to finish a run, not to release it: nothing
+    but the Lead's word says those commands ran. Each one needs the same command recorded by `exec`."""
     out = []
     gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
+    measured = {same_command(c.get("cmd")) for gate in gates.values() if isinstance(gate, dict)
+                for c in gate.get("commands") or []
+                if isinstance(c, dict) and c.get("recorded_by") == "exec" and not is_superseded(c)
+                and c.get("exit_code") == 0}
     for g in sorted(COMMAND_BACKED):
         gate = gates.get(g)
         if not isinstance(gate, dict) or gate.get("status") != "PASS":
             continue
-        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
-        if live and all(c.get("recorded_by") == "lead" for c in live):
-            out.append(f"{g}: only self-reported commands (`run command add`); a release needs one run "
-                       f"recorded by `etk.sh exec {g} --type test -- <cmd>`")
+        claimed = [str(c.get("cmd")) for c in gate.get("commands") or [] if isinstance(c, dict)
+                   and not is_superseded(c) and c.get("recorded_by") == "lead" and same_command(c.get("cmd")) not in measured]
+        if claimed:
+            out.append(f"{g}: only self-reported (`run command add`): {'; '.join(f'`{x}`' for x in claimed[:3])}. "
+                       f"A release needs each one recorded by `etk.sh exec {g} --type test -- <cmd>`")
     return out
+
+
+def same_command(cmd) -> str:
+    return " ".join(str(cmd or "").split())
 
 
 def load(p: Path) -> dict:
@@ -1624,10 +1633,19 @@ def cmd_command(a) -> int:
             if c.get("exit_code") != 0 and not later:
                 refuse(f"command #{a.index} failed and no later {c.get('type')} command in {a.gate} passed: "
                        "rerun it with `exec` first; a failure can't be superseded by nothing")
-        if (c.get("exit_code") != 0 and c.get("recorded_by") in ("exec", "nested-exec")
-                and not any(x.get("recorded_by") == "exec" for x in later)):
-            refuse(f"command #{a.index} failed under `exec`: only a later run that `exec` measured can replace it, "
-                   "not a self-reported or nested one")
+        if c.get("exit_code") != 0 and c.get("recorded_by") in ("exec", "nested-exec"):
+            # 126/127 = the command never started (typo, not executable): a corrected line may replace it
+            measured = [x for x in later if x.get("recorded_by") == "exec"]
+            if not measured:
+                refuse(f"command #{a.index} failed under `exec`: only a later pass measured by `exec` can replace it, "
+                       "not a self-reported or nested one")
+            if c.get("exit_code") not in (126, 127) and all(
+                    same_command(x.get("cmd")) != same_command(c.get("cmd")) for x in measured):
+                if not a.quote:
+                    refuse(f"command #{a.index} failed under `exec` and no later run of the same command passed: rerun "
+                           "it, or replace it with a different command only on the user's approval (--quote \"<their "
+                           "words>\"). A command that never started (exit 126/127) may simply be corrected")
+                c["superseded_quote"] = real_text("--quote", a.quote, MIN_QUOTE)
         c["superseded"] = True
         c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)
@@ -2058,6 +2076,8 @@ def main() -> int:
     co.add_argument("--exit", type=int, default=None, help="add: its exit code")
     co.add_argument("--type", default="test", help="add: test, lint, typecheck, build, runtime, e2e, static or other")
     co.add_argument("--tail", default=None, help="add: the last line of its output, as seen")
+    co.add_argument("--quote", default=None,
+                    help="supersede: the user's words approving that a different command replaces a failed one")
     fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")
     fu.add_argument("op", choices=["add"])
     fu.add_argument("--text", required=True)

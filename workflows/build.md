@@ -58,7 +58,7 @@ command and writes the real exit code into the ledger (it asks for permission, b
 `team` says what to do when it isn't approved).
 Record the rest with the CLI, not by editing `gates.json`: `run finding add|resolve`, `run ac set`,
 `run gate set G2 --status PASS --evidence "<what was checked>"`, `run command supersede` for a failed
-attempt you reran, and `run followup add` for work outside what the user asked for (don't do it).
+attempt you reran (the same command; a different one needs `--quote` with the user's approval), and `run followup add` for work outside what the user asked for (don't do it).
 `run status` shows where the run stands; `run check` then tells you if the ledger is consistent.
 
 End the run with `run close --outcome COMPLETE` (it refuses unless the ledger supports it),

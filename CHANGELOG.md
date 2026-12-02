@@ -27,6 +27,9 @@ All notable changes to this plugin. Versions follow semver; the version in
   `command`, `close`, `followup` and `spawn` are the Lead's. A cached guard interpreter must now
   answer through a handshake, so a cache naming `true` (or a Python older than 3.12) is dropped.
 - Guard: the command behind `uv run`, `poetry run`, `conda run` and similar launchers is now checked.
+- Release safety: each self-reported G3/G4 command needs the same command recorded by `exec`. A
+  command that failed under `exec` is replaced only by a later measured pass of the same command, or
+  of a different one with the user's approval (`command supersede --quote`); exit 126/127 excepted.
 - Ledger: a failure measured by `exec` can only be superseded by a later measured pass;
   release commands warn when another run is
   also active; the G2 self-review check also catches "self review"; the G7 `exec` line in

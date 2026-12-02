@@ -736,20 +736,85 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
     return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
 
 
+def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
+    """Shell text a launcher is given: the value of `-c`/`--call`, or a command word that is a whole command
+    line (`pixi run "git push"`). Only the launcher's own options and its command word count: what follows
+    the command (`jest -t "a > b"`) is that program's argument. With a shell-mode flag among those options
+    every spaced word after it is shell text."""
+    found = []
+    shell_from = None
+
+    def option(i: int) -> int:
+        """Record what option i hands to a shell; returns how many extra words it takes."""
+        nonlocal shell_from
+        w = words[i]
+        attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
+        if w not in {"-c", "--call", "--shell-mode"} and not attached:
+            return 0
+        shell_from = i if shell_from is None else shell_from
+        if attached:
+            found.append(["sh", "-c", attached[1]])
+        elif prog in {"npx", "npm"} and w != "--shell-mode" and i + 1 < len(words):
+            found.append(["sh", "-c", words[i + 1]])
+            return 1
+        return 0
+
+    for i in range(1, k - 1):  # before the keyword: `npm --call="..." exec`, `pnpm -c exec`
+        if words[i].startswith("-"):
+            option(i)
+    while k < len(words):
+        w = words[k]
+        if w == "--":
+            k += 1
+            break
+        if not w.startswith("-"):
+            break
+        taken = option(k)
+        if not taken and w in LAUNCHER_VALUE_OPTS:
+            taken = 1
+        elif not taken and "=" not in w and w not in LAUNCHER_FLAGS | {"-c", "--shell-mode"} and not w.startswith("-c"):
+            after = words[k + 2] if k + 2 < len(words) and not words[k + 1].startswith("-") else ""
+            if not after.startswith("-") and re.search(r"\s", after):  # unknown option: the next word may be its value
+                found.append(["sh", "-c", " ".join(words[k + 2:])])
+            if k + 2 < len(words) and words[k + 2].startswith(("-c", "--call", "--shell-mode")):
+                option(k + 2)  # `--unknown value -c "..."`
+        k += 1 + taken
+    if k < len(words) and re.search(r"\s", words[k]):
+        found.append(["sh", "-c", " ".join(words[k:])])
+    if shell_from is not None:
+        found += [["sh", "-c", " ".join(words[i:])] for i in range(shell_from + 1, len(words))
+                  if not words[i].startswith("-") and re.search(r"\s", words[i])]
+    return found
+
+
 def launched(words: list[str]) -> list[list[str]]:
-    """The commands `uv run`, `poetry run` and the like may start. An option can take the next word as its
-    value, so every word that follows an option is tried too, up to the first that can't be a value."""
+    """The commands `uv run`, `npx`, `bundle exec` and the like may start. An option can take the next word
+    as its value, so every word that follows an option is tried too, up to the first that can't be a value."""
     prog = os.path.basename(words[0]) if words else ""
-    if prog not in LAUNCHERS:
+    if prog not in LAUNCHERS and prog not in DIRECT_LAUNCHERS:
         return []
     found = []
-    for run in (i for i, w in enumerate(words) if i and w == "run"):  # `uv --directory run run x`: try each
-        for k in range(run + 1, len(words)):
+    if prog == "nix":
+        for i, w in enumerate(words[:-1]):
+            if w in {"-c", "--command"}:
+                found.append(words[i + 1:])
+    if prog == "nix" and "run" in words:  # `nix run nixpkgs#git -- push`: the package names the program
+        rest = words[words.index("run") + 1:]
+        target = next((x for x in rest if "#" in x), None)
+        if target is not None:
+            args = rest[rest.index("--") + 1:] if "--" in rest else rest[rest.index(target) + 1:]
+            found.append([target.rsplit("#", 1)[1].rsplit(".", 1)[-1], *args])
+    anchors = [0] if prog in DIRECT_LAUNCHERS else []
+    anchors += [i for i, w in enumerate(words) if i and w in LAUNCHERS.get(prog, ())]  # every one: it may be a value
+    for run in anchors:
+        if prog in SHELL_LAUNCHERS:
+            found += shell_strings(prog, words, run + 1)
+        for k in range(run + (2 if prog == "direnv" else 1), len(words)):  # `direnv exec DIR cmd`
             if words[k].startswith("-"):
                 continue
             first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
             found.append([first, *words[k + 1:]])
-            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]):
+            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]) and prog == "uv":
                 found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
             if not words[k - 1].startswith("-") or words[k - 1] == "--":
                 break
