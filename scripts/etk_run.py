@@ -546,7 +546,7 @@ def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], li
     try:
         return _validate(ledger, skip)
     except (TypeError, AttributeError, KeyError, ValueError) as exc:
-        return [f"ledger has a malformed field ({type(exc).__name__}: {exc}); compare it with quality/gates.md"], []
+        return [f"ledger has a malformed field ({type(exc).__name__}: {exc}); compare it with docs/release-ledger.md"], []
 
 
 def effective_max_cycles(ledger: dict):
