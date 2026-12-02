@@ -20,8 +20,9 @@ implement → one independent review → real tests → report.
 
 ## Full
 
-Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`) or when the user
-asks for it. Everything in lean, plus a second `code-reviewer` with `lens: security` in
+Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`, including user input
+going into SQL, shell or HTML) or when the user asks for it. Don't skip the tag because the
+change is small. Everything in lean, plus a second `code-reviewer` with `lens: security` in
 parallel with the first, and every gate G1–G6 with evidence. A task that crosses
 several independent modules may also split into file-disjoint workstreams
 (`workflows/parallel.md`). If it can't be split, run the rounds one after another.

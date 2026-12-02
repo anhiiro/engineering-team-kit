@@ -15,24 +15,23 @@ their findings are real before they reach the user.
 2. **Gather intent.** What was the change supposed to do? Use the user's words, the commit
    messages, PR description, or linked issue. Turn that into ACs for the reviewer. If
    nothing states the intent, review for correctness and safety only and say so.
-3. **Ledger:** `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "review: <target>" --kind review`
+3. **Ledger:** `team` opened it as kind `review`; record findings as you verify them.
 4. **Review.** A small diff (< ~50 lines) that is not security-sensitive: you may review
    it yourself, but say so. Security-sensitive changes (auth, permissions, payments, user
    data, secrets handling) always get an independent reviewer, whatever their size. Otherwise
    spawn a fresh `engineering-team:code-reviewer` (or the project's own reviewer agent)
-   with the brief from `${CLAUDE_PLUGIN_ROOT}/workflows/briefs.md`. In parallel, if they
-   apply: a second reviewer with `lens: security` (security-sensitive code),
-   `engineering-team:qa-engineer` (to run the tests), and
-   `engineering-team:ux-reviewer` (UI changed).
+   with the brief from `${CLAUDE_PLUGIN_ROOT}/workflows/briefs.md`. In parallel, the extra
+   reviewers `routing.md` calls for (security lens for security-sensitive code, `qa-engineer` to
+   run the tests, `ux-reviewer` when UI changed).
 5. **Verify findings.** Open each cited location. Drop what doesn't hold up and say why.
    Merge duplicates. Severity per `${CLAUDE_PLUGIN_ROOT}/quality/findings.md`. Record in the ledger.
 6. **Gates:** fill what the review actually covered (G2, G6, and G3/G4/G5 only if tests or a
    browser actually ran). Everything else stays `NOT_RUN`. Outcome: `COMPLETE` means the
    review is done and nothing critical/high is open; open medium and low findings are fine
    as long as they are in the report. `INCOMPLETE` means changes are requested (open
-   critical/high findings). Run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check <run dir>` (the directory `run init` printed) and
+   critical/high findings). Run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check` and
    fix the ledger until it passes before you report.
-7. **Report:** verdict, findings table sorted by severity (from `etk.sh run render <run dir>`), what
+7. **Report:** verdict, findings table sorted by severity (from `etk.sh run render`), what
    was and wasn't checked, and the hardening proposals (which check would stop each class
    of problem next time). Use the user's language.
 

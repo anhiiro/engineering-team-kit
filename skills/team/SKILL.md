@@ -72,7 +72,7 @@ denied or prompt the user. Pass the directory only when two runs are live.
    - Fix: follow `${CLAUDE_PLUGIN_ROOT}/workflows/fix.md` steps 1–5.
    - UI: follow `${CLAUDE_PLUGIN_ROOT}/workflows/improve-ui.md`.
    - Review or test: follow `workflows/review.md` or `workflows/test.md` and skip to the report.
-   - Ignore those files' ledger lines (`run init`). You already opened the run.
+   - The ledger is already open: those files don't open another.
 3. **review** and **test**
    - Test in tiers: touched modules between cycles, the full suite once before the push.
    - Loop through `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` until the gates

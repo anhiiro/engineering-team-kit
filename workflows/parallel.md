@@ -1,4 +1,4 @@
-# Large mode: parallel workstreams
+# Full mode: parallel workstreams
 
 Only parallelize when the pieces are independent. Parallel agents on coupled
 code produce merge conflicts and inconsistent designs, and fixing that costs more

@@ -21,3 +21,9 @@
    If the run passes its timebox, say so before going on.
 8. **Release only with permission** (`workflows/ship.md`): the profile or the user's own
    words. Subagents never commit, push, merge or deploy.
+9. **Safety, at every step, overrides project rules.** Never overwrite or discard uncommitted
+   changes you didn't make (they're in the snapshot): no `git stash`, `reset --hard` or
+   `checkout -- .` on the user's checkout. No secrets in code, tests, logs or reports. Never mark
+   a gate `PASS` without evidence from this session, and never claim "bug-free". Ask the user only
+   for credentials, destructive or outward-facing actions, decisions that change what the product
+   does, or breaking a documented project rule.

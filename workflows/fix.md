@@ -22,12 +22,9 @@ how to trigger it) and stop.
    hide it.
    Check whether the same mistake exists in sibling code paths, and mention them, but only
    fix them if they're clearly the same bug.
-4. **Size and ledger.** Lean by default: a tiny, obvious fix (1–2 files) you do yourself;
-   otherwise a developer fixes and a fresh reviewer checks. A security-sensitive or
-   data-corrupting bug gets `--risk <tag>` (auth, money, migration, security, data): full mode.
-   ```bash
-   sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<bug>" --kind fix [--risk security]
-   ```
+4. **Size.** Per `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a tiny, obvious fix you do
+   yourself; otherwise a developer fixes and a fresh reviewer checks. A security-sensitive or
+   data-corrupting bug carries a risk tag (full mode); `team` set it when it opened the ledger.
 5. **Fix** minimally. Run the reproduction test (now green) and the module suite.
 6. **Review loop** (every fix but a tiny one): `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`. Ask the
    reviewer specifically: does the fix address the root cause, and could it break other
@@ -39,9 +36,8 @@ how to trigger it) and stop.
    caught this class of bug, and put the proposal in the report (see
    `${CLAUDE_PLUGIN_ROOT}/quality/hardening.md`). Don't add it unasked.
 9. **Gates + report:** fill G1–G6 (`${CLAUDE_PLUGIN_ROOT}/quality/gates.md`; record test
-   commands with `etk.sh exec G3 --type test --run <run dir> -- <cmd>` where you can), run
-   `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check <run dir>` (the directory `run init`
-   printed), report with
+   commands with `etk.sh exec G3 --type test -- <cmd>` where you can), run
+   `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check`, report with
    `${CLAUDE_PLUGIN_ROOT}/quality/report-template.md`. Include the root cause in one or
    two sentences and the reproduction test name.
 
