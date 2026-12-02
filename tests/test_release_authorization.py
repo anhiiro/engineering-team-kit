@@ -142,8 +142,10 @@ class QuoteRelevanceTests(Repo):
 
     def test_a_short_answer_is_recorded_with_the_question_asked(self):
         run = self.init()
-        for quote in ("yes", "ok", "đồng ý", "có", unicodedata.normalize("NFD", "có"), "làm đi", "no problem",
-                      "không sao, làm đi"):
+        for quote in ("ok", "okay", "oke", "Yes.", "y", "yep", "sure", "go ahead", "do it", "proceed", "approved",
+                      "có", unicodedata.normalize("NFD", "có"), "co", "ừ", "uh", "được", "duoc",
+                      unicodedata.normalize("NFD", "Đồng ý"), "dong y", "làm đi", "lam di", "ok luôn!", "ok nhé",
+                      "ừ nha", "được ạ", "yes please", "ok, go ahead."):
             for action, question in (("push", "Push the branch to origin?"), ("deploy", "Triển khai lên staging?")):
                 r = self.authorize(run, action, quote, "--question", question, source="answer")
                 self.assertEqual(r.returncode, 0, (quote, action, r.stderr))
@@ -151,8 +153,8 @@ class QuoteRelevanceTests(Repo):
                            source="answer")
         self.assertEqual(r.returncode, 0, r.stderr)
         au = self.ledger(run)["authorizations"][0]
-        self.assertEqual((au["quote"], au["question"]), ("yes", "Push the branch to origin?"))
-        self.assertIn('push any target (answer): "yes" to the question "Push the branch to origin?"',
+        self.assertEqual((au["quote"], au["question"]), ("ok", "Push the branch to origin?"))
+        self.assertIn('push any target (answer): "ok" to the question "Push the branch to origin?"',
                       self.etk("render", str(run)).stdout)
         r = self.etk("check", str(run))
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -162,11 +164,15 @@ class QuoteRelevanceTests(Repo):
         before = (run / "gates.json").read_text()
         ask = ("--question", "Push the branch to origin?")
         for quote in ("no", "No.", "không", unicodedata.normalize("NFD", "Không, để sau"), "ko", "đừng", "chưa",
-                      "don't", "not yet", "nope"):
+                      "don't", "not yet", "nope", "wait", "thôi", "để sau", "hold on", "cancel", "?", "ok?",
+                      "ok but not main, use a branch", "no problem", "yes but wait"):
             for action, extra in (("push", []), ("push", ["--quote-scope", "blanket"]), ("commit", [])):
                 r = self.authorize(run, action, quote, *ask, *extra, source="answer")
                 self.assertEqual(r.returncode, 2, (quote, action, extra))
-                self.assertIn("refusal", r.stderr)
+                self.assertIn("isn't a clear yes", r.stderr)
+        for quote in ("ok but not main, use a branch", "push a branch, not main", "no, don't push to main"):
+            r = self.authorize(run, "push", quote, "--question", "Push to main?", "--target", "main", source="answer")
+            self.assertEqual(r.returncode, 2, quote)
         for action, quote, extra, source in (
                 ("push", "yes", ["--question", "Shall I carry on?"], "answer"),
                 ("merge", "yes", list(ask), "answer"),
@@ -188,6 +194,12 @@ class QuoteRelevanceTests(Repo):
                 self.assertEqual(r.returncode, 2, (target, extra))
                 self.assertIn("names nothing", r.stderr)
         self.assertEqual((run / "gates.json").read_text(), before)
+
+    def test_an_answer_that_names_the_step_needs_no_yes(self):
+        run = self.init()
+        for action, quote in (("push", "push it now"), ("commit", "commit it"), ("merge", "squash and merge, then")):
+            r = self.authorize(run, action, quote, "--question", "What next?", source="answer")
+            self.assertEqual(r.returncode, 0, (action, quote, r.stderr))
 
     def test_commit_and_profile_authorizations_are_not_judged_by_their_words(self):
         run = self.init()
@@ -313,9 +325,13 @@ class DefaultBranchStopTests(Repo):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
         run = self.ready("Add the export and open a PR")
-        r = self.authorize(run, "push", "no, don't push to main", "--question", "Push to main?", "--target", "main",
-                           source="answer")
-        self.assertEqual(r.returncode, 0, r.stderr)  # it names the action itself, as any quote may
+        for quote in ("no, don't push to main", "push a branch, not main", "wait"):
+            self.authorize(run, "push", quote, "--target", "main", source="answer")  # without --question
+            self.assertEqual(self.preflight(run).returncode, 1, quote)
+        led = self.ledger(run)  # a ledger written by hand gets no further than the write-time rules
+        led["authorizations"].append({"action": "push", "target": "main", "source": "answer", "quote": "hold on",
+                                      "question": "Push to main?", "granted_at": led["created"]})
+        (run / "gates.json").write_text(json.dumps(led))
         self.assertEqual(self.preflight(run).returncode, 1)
 
     def test_a_prompt_naming_the_default_branch_for_that_target_lets_the_push_through(self):

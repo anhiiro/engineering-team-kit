@@ -137,15 +137,17 @@ NEGATION = re.compile(r"(?<![\w-])(don['’]?t|do not|never|not|no|không|đừn
 ANY_RELEASE = r"releas(?:e|es|ed|ing)|ship(?:s|ped|ping)?|phát hành|phat hanh"
 ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE + r")(?![^\W_])") for action, words in {
     "push": r"push(?:es|ed|ing)?|đẩy|day len|đưa lên|dua len|up lên|up len",
+    "commit": r"commit(?:s|ted|ting)?",  # for an answer to a question; a commit quote needn't name it
     "pr": r"prs?|mrs?|(?:pull|merge)[ -]requests?",
     "merge": r"merg(?:e|es|ed|ing)|gộp|gop",
     "tag": r"tag(?:s|ged|ging)?|(?:gắn|đánh) thẻ",
     "deploy": r"(?:re)?deploy(?:s|ed|ing|ment)?|roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?out|triển khai|trien khai",
     "rollback": r"roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?back|revert(?:s|ed|ing)?|hoàn tác|hoan tac|khôi phục|khoi phuc|quay lui",
 }.items()}
-# An answer that opens with a no: a question that names the step can't turn it into permission.
-REFUSAL = re.compile(r"\W*(?:no|n|nope|nah|not|don['’]?t|do not|never|stop|không|khong|ko|k|đừng|chưa|chua)(?![\w'’])"
-                     r"(?! (?:problem|worries|sao|vấn đề|van de))")
+# The only answers a question can turn into permission: a plain yes, with punctuation or a polite particle.
+YES = (r"(?:ok luôn|okay|oke|ok|yes|yep|y|sure|go ahead|do it|proceed|approved|có|co|ừ|uh|được|duoc|đồng ý|dong y|"
+       r"làm đi|lam di)")
+AFFIRMATIVE = re.compile(rf"{YES}(?:[\s.,!…]+(?:{YES}|nhé|nha|ạ|please))*[\s.,!…]*")
 # A task that asks for a pull request. Narrow: a verb that asks for one, or "as/via a PR", not any mention.
 PR_ASK = re.compile(r"(?<![\w-])(?:(?P<verb>(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?"
                     r"(?: new| draft)?(?: github| bitbucket)?|tạo|mở|tao|lên)|(?:as|via|through) an?|qua)"
@@ -776,14 +778,28 @@ def fold(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
+def target_patterns(target: str) -> list:
+    """What names `target` in a quote: the target itself, or prod/live for a production one."""
+    t = fold(target.strip())
+    names = [word(x) for x in {t, norm_target(t, "push")} - {""}] if t else []
+    return names + ([PROD_WORDS] if PROD_WORDS.search(t) else [])
+
+
 def quote_names(quote: str, action: str, target: str) -> bool:
     """The user's words say which step they allow: they name the action or its target."""
-    q, t = fold(quote), fold(target.strip())
-    if ACTION_WORDS[action].search(q):
-        return True
-    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")} - {""}):
-        return True
-    return bool(PROD_WORDS.search(t) and PROD_WORDS.search(q))
+    return any(p.search(fold(quote)) for p in [ACTION_WORDS[action], *target_patterns(target)])
+
+
+def quote_affirms(quote: str, action: str, target: str) -> bool:
+    """The words name the step and don't negate it: "use a branch, not main" names `main` only to refuse it."""
+    q, targets = fold(quote), target_patterns(target)
+    if any(p.search(q) and not affirms(q, p) for p in targets):
+        return False
+    return any(affirms(q, p) for p in [ACTION_WORDS[action], *targets])
+
+
+def says_yes(quote: str) -> bool:
+    return bool(AFFIRMATIVE.fullmatch(fold(quote).strip()))
 
 
 def affirms(quote: str, pattern: re.Pattern) -> bool:
@@ -855,8 +871,8 @@ def default_branches(raw_data: str | None) -> set:
 def clears_default_push(au: dict, branch: str, branches: set) -> bool:
     """The user's words allow pushing the default branch although the run asked otherwise: recorded for
     that target, not as a blanket quote, in a quote that doesn't itself ask for a PR or no merge or push.
-    The request has to name the push and the branch; an answer names the branch or the push, or answers a
-    question that names the branch."""
+    The request has to name the push and the branch; an answer names the branch or the push, or says yes to
+    a question that names the branch."""
     if au.get("source") not in {"prompt", "answer"} or au.get("quote_scope") or not au.get("target") \
             or not same_target(str(au["target"]), branch, "push"):
         return False
@@ -865,11 +881,8 @@ def clears_default_push(au: dict, branch: str, branches: set) -> bool:
         return False
     if au["source"] == "prompt":
         return affirms(quote, name) and affirms(quote, ACTION_WORDS["push"])
-    if affirms(quote, name):
-        return True
-    if REFUSAL.match(quote):
-        return False
-    return quote_names(quote, "push", branch) or bool(name.search(fold(_text(au.get("question")))))
+    asked = bool(name.search(fold(_text(au.get("question")))))
+    return quote_affirms(quote, "push", branch) or (says_yes(quote) and asked)
 
 
 def default_push_problem(led: dict, raw_data: str | None) -> str | None:
@@ -1466,10 +1479,11 @@ def cmd_authorize(a) -> int:
         refuse(f"--target {a.target!r} names nothing; give the branch or target, or leave --target out")
     if a.source == "profile" and a.quote_scope:
         refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
-    named = a.action in ACTION_WORDS and quote_names(quote, a.action, a.target or "")
-    if question and not named and REFUSAL.match(fold(quote)):
-        refuse(f"--quote {quote!r} reads as a refusal, so it doesn't allow {a.action}")
-    if (a.source != "profile" and a.action in ACTION_WORDS and not a.quote_scope and not named
+    if question and not (says_yes(quote) or quote_affirms(quote, a.action, a.target or "")):
+        refuse(f"--quote {quote!r} isn't a clear yes to the question and doesn't itself allow {a.action}, so it "
+               "isn't recorded as that approval. Do the step only after the user says yes")
+    if (a.source != "profile" and a.action != "commit" and not a.quote_scope
+            and not quote_names(quote, a.action, a.target or "")
             and not (question and quote_names(question, a.action, a.target or ""))):
         refuse(f"the quote names neither {a.action} nor its target. Ask the user about {a.action}, naming it and "
                "the target, and record the question with --question and the answer with --quote; or, if their "

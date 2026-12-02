@@ -95,11 +95,17 @@ request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`
 `phát hành` and `ship` count for all of them; a few close forms too; `commit` names no push) or the `--target`. A general
 permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
 `render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
-passes it. With `--source answer`,
-`--question` stores what was asked, `render` shows it, and a short answer ("ok", "có") is accepted when
-the question names the action or target; an answer that opens with a no is then refused, unless it
-names the step itself. The production deploy rule reads only the quote. A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every
-source and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
+passes it.
+
+With `--source answer`, `--question` stores what was asked, `render` shows it, and a short answer
+("ok", "có") is accepted when the question names the action or target. With a question, the quote must either name the step without
+negating it or be a plain yes (`ok`, `okay`, `oke`, `yes`, `y`, `yep`, `sure`, `go ahead`, `do it`,
+`proceed`, `approved`, `có`, `co`, `ừ`, `uh`, `được`, `duoc`, `đồng ý`, `dong y`, `làm đi`, `lam di`,
+`ok luôn`, alone or with punctuation, `nhé`, `nha`, `ạ`, `please`); anything else ("wait", "để sau",
+"ok but not main") is refused.
+
+A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every source
+and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
 production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr
@@ -128,7 +134,8 @@ authorization. The default branch is what `origin/HEAD` and the profile's `branc
 To go on, push a feature branch, or record words that allow the push, with `--target <branch>` and
 without `--quote-scope`: the part of the request that names both the push and the branch without
 negating them (`--source prompt`), or the user's answer to your question (`--source answer --question "…"`), where
-the question or the answer names the branch (an answer may name the push instead). A quote that
+the answer names the branch or the push without negating it, or is a plain yes to a question naming
+the branch. A quote that
 itself asks for a PR or for no merge or push never clears the stop, so quote "push to main", not the
 whole sentence that also asks for a PR. This is a word match; only `preflight` checks it, not `act`
 or `check`.
