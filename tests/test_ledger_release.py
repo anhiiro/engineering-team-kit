@@ -609,7 +609,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.write(run, led)
         self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
         self.auth_profile(run, "commit")
-        self.etk("act", "--action", "commit", "--exit", "0", str(run))
+        self.etk("act", "--action", "commit", "--ref", "HEAD", "--exit", "0", str(run))
         self.assertIn("G7: NOT_APPLICABLE but 1 release action", self.check(run).stdout)
 
     def test_malformed_release_fields_report_instead_of_crash(self):
@@ -1324,6 +1324,37 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger(run)["notes"], ["resumed after a crash"])
         for text in ("ok", "x" * 2001):
             self.assertEqual(self.etk("note", "add", "--text", text, str(run)).returncode, 2)
+
+    def test_a_successful_commit_needs_a_ref_git_knows(self):
+        run = self.ship_run()
+        self.auth_profile(run, "commit")
+        act = ["act", "--action", "commit", "--exit"]
+        for ref in ([], ["--ref", " "], ["--ref", "deadbeef"], ["--ref", "--all"], ["--ref=--all"]):
+            r = self.etk(*act, "0", *ref, str(run))
+            self.assertEqual(r.returncode, 2, (ref, r.stdout))
+        self.assertEqual(self.ledger(run)["actions"], [])
+        self.assertEqual(self.etk(*act, "1", str(run)).returncode, 0)  # a commit a hook rejected
+        head = git(self.dir, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.etk(*act, "0", "--ref", head[:8], str(run)).returncode, 0)
+        self.assertEqual(self.ledger(run)["actions"][-1]["ref"], head)
+        r = self.etk(*act, "0", "--ref", "gone123", "--force-record", str(run))  # a past event, e.g. rebased away
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["actions"][-1]["ref"], "gone123")
+
+    def test_an_opened_pr_needs_its_url_and_base(self):
+        run = self.ship_run()
+        r = self.etk("authorize", "--action", "pr", "--source", "prompt", "--quote", "open the PR", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        act = ["act", "--action", "pr", "--target", "feat", "--exit"]
+        url = ["--url", "https://example.com/pr/1"]
+        for extra, missing in (([], "--url and --base"), (url, "--base"), (["--base", "main"], "--url"),
+                               ([*url, "--base", "  "], "--base")):
+            r = self.etk(*act, "0", *extra, str(run))
+            self.assertEqual(r.returncode, 2, (extra, r.stdout))
+            self.assertIn(f"needs {missing}", r.stderr)
+        self.assertEqual(self.etk(*act, "1", str(run)).returncode, 0)
+        self.assertEqual(self.etk(*act, "0", *url, "--base", "main", str(run)).returncode, 0)
+        self.assertEqual(self.etk(*act, "0", "--force-record", str(run)).returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()

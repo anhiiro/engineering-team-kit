@@ -1370,6 +1370,17 @@ def push_elsewhere(command: str | None) -> str | None:
     return None
 
 
+def resolve_commit(ref: str) -> str | None:
+    """The full hash of the commit `ref` names here, or None. Reads local objects only: no lazy fetch."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"],
+                             cwd=git_root(), capture_output=True, text=True, timeout=5,
+                             env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
 def cmd_act(a) -> int:
     check_data(a.data)
     production = a.production
@@ -1412,8 +1423,19 @@ def cmd_act(a) -> int:
             if not granted:
                 refuse(f"{a.action} refused: no authorization for it is recorded. Run `authorize --action "
                        f"{a.action}` first (`--retroactive` if the user already said yes), or --force-record")
+        ref = a.ref or ""
+        if a.action == "commit" and a.exit == 0:
+            sha = resolve_commit(ref.strip()) if ref.strip() else None
+            if not sha and not a.force_record:
+                refuse(f"commit refused: --ref {ref!r} is not a commit in this repository. Pass the new commit's "
+                       "hash (a commit a hook rejected is `--exit 1`)")
+            ref = sha or ref
+        if a.action == "pr" and a.exit == 0 and not a.force_record:
+            missing = [f"--{k}" for k in ("url", "base") if not getattr(a, k).strip()]
+            if missing:
+                refuse(f"pr refused: a PR that was opened needs {' and '.join(missing)}")
         actions.append({"action": a.action, "target": act_target if a.action in {"push", "pr", "commit"} else (a.target or ""),
-                        "ref": a.ref or "", "url": a.url or "",
+                        "ref": ref, "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
         if a.action == "pr" and a.base:
@@ -2186,7 +2208,8 @@ def main() -> int:
                          "is re-checked)")
     ac.add_argument("--force-record", action="store_true",
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
-                         "profile's binding moved (binding_ok false); `check` fails both")
+                         "profile's binding moved (binding_ok false); `check` fails both. Also records one whose "
+                         "commit ref or PR url/base is unknown")
     pf = sub.add_parser("preflight", help="right before a push or PR: ready, plus the profile binding re-check")
     pf.add_argument("--action", required=True, choices=["commit", "push", "pr"])
     pf.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; needed when the profile authorized it")
