@@ -159,6 +159,11 @@ TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
 ROOT_DOCS = ("readme", "changelog", "license", "contributing")
 ROOT_DOC_SUFFIXES = {"", ".md", ".markdown", ".txt", ".rst", ".adoc"}
 STEERING_FILES = re.compile(r"claude.*\.md|agents\.md|skill\.md|gemini\.md")
+# One entry of `git ls-files -s -z --debug`: mode, blob, stage, path, then the stat data the index holds.
+INDEX_ENTRY = re.compile(r"(\d{6}) ([0-9a-f]+) ([0-3])\t([^\0]*)\0  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n"
+                         r"  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (\d+)\tflags: ([0-9a-f]+)\n")
+SKIP_WORKTREE = 0x40000000
+CONVERSION_ATTRS = ("filter", "text", "eol", "crlf", "ident", "working-tree-encoding")
 # A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # A finding field that points somewhere else instead of saying it.
@@ -229,10 +234,10 @@ def is_tracked(path: Path, root: Path, tracked: set[str]) -> bool:
     return any(t == rel or t.startswith(rel + "/") for t in tracked)
 
 
-def git_bytes(root: Path, *args: str) -> bytes:
+def git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes:
     """A read-only git query that starts no configured program. Only for commands that never read file
     contents from the work tree (those would run clean filters)."""
-    out = subprocess.run([*etk_profile.GIT, *args], cwd=root, capture_output=True, timeout=60,
+    out = subprocess.run([*etk_profile.GIT, *args], cwd=root, capture_output=True, timeout=60, input=data,
                          env={**os.environ, **OFFLINE})
     if out.returncode != 0:
         raise OSError(f"git {args[0]} failed: {out.stderr.decode(errors='replace').strip()[:200]}")
@@ -240,7 +245,7 @@ def git_bytes(root: Path, *args: str) -> bytes:
 
 
 def git_entries(root: Path, *args: str) -> list[tuple[list[str], str]]:
-    """(fields before the tab, path) for each NUL-terminated entry of `ls-tree` or `ls-files -s`."""
+    """(fields before the tab, path) for each NUL-terminated entry of `ls-tree`."""
     out = []
     for entry in git_bytes(root, *args).decode("utf-8", "surrogateescape").split("\0"):
         if entry:
@@ -283,22 +288,97 @@ def head_commit(root: Path) -> str | None:
         return None  # nothing committed yet
 
 
+def index_entries(root: Path) -> tuple[dict, dict]:
+    """({path: `mode:blob` or "unmerged"}, {path: (ctime ns, mtime ns, size, flags)}) from the index."""
+    text = git_bytes(root, "ls-files", "-s", "-z", "--debug").decode("utf-8", "surrogateescape")
+    staged, stats, at = {}, {}, 0
+    while at < len(text):
+        m = INDEX_ENTRY.match(text, at)
+        if not m:
+            raise OSError("`git ls-files --debug` printed something unexpected")
+        mode, blob, stage, path, cs, cn, ms, mn, size, flags = m.groups()
+        staged[path] = f"{mode}:{blob}" if stage == "0" else "unmerged"
+        if stage == "0":
+            stats[path] = (int(cs) * 10**9 + int(cn), int(ms) * 10**9 + int(mn), int(size), int(flags, 16))
+        at = m.end()
+    return staged, stats
+
+
+def clean_state(path: Path, entry: str, recorded: tuple, index_written: int) -> str | None:
+    """The state of a file whose stat data still matches the index, so it needn't be read; else None.
+    A file written no earlier than the index itself may have changed within the same tick: read it."""
+    ctime, mtime, size, flags = recorded
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return entry if flags & SKIP_WORKTREE else None  # left out of a sparse checkout on purpose
+    except OSError:
+        return None
+    if (st.st_mtime_ns, st.st_ctime_ns, st.st_size & 0xffffffff) != (mtime, ctime, size) or mtime >= index_written:
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        mode = "120000"
+    elif stat.S_ISREG(st.st_mode):
+        mode = "100755" if st.st_mode & stat.S_IXUSR else "100644"
+    else:
+        return None
+    return f"{mode}:{entry.partition(':')[2]}"
+
+
+def conversions(root: Path, paths: list[str]) -> dict:
+    """{path: "eol" | "other"} for the paths git may rewrite between the work tree and the blob."""
+    if not paths:
+        return {}
+    try:
+        autocrlf = git_bytes(root, "config", "--get", "core.autocrlf").decode(errors="replace").strip().lower()
+    except OSError:
+        autocrlf = ""  # not set
+    found = dict.fromkeys(paths, "eol") if autocrlf not in ("", "false", "no", "off", "0") else {}
+    asked = "".join(x + "\0" for x in paths).encode("utf-8", "surrogateescape")
+    fields = git_bytes(root, "check-attr", "-z", "--stdin", *CONVERSION_ATTRS, data=asked) \
+        .decode("utf-8", "surrogateescape").split("\0")
+    for path, attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
+        if value in ("unspecified", "unset"):
+            continue
+        if attr in ("text", "eol", "crlf"):
+            found.setdefault(path, "eol")
+        else:
+            found[path] = "other"
+    return found
+
+
+def lf_state(path: Path, algorithm: str) -> str | None:
+    """The state a text file would have with its CRLF line ends stored as LF, or None for anything else."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    data = data.replace(b"\r\n", b"\n")
+    digest = hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+    return f"{'100755' if st.st_mode & stat.S_IXUSR else '100644'}:{digest}"
+
+
 def changes_since(root: Path, base: str | None):
-    """({path: state} of everything that differs from commit `base` in the work tree, the index or HEAD,
-    untracked files included, .etk excluded; a function giving the state of any other path; the paths git
-    holds, in `base`, the index or HEAD)."""
+    """Compare the work tree, the index and HEAD with commit `base`. Returns ({path: state} of the files
+    (untracked ones too, .etk excluded) whose content differs from `base`; the paths whose index or HEAD
+    entry differs from it; the paths git holds anywhere; a function reading the state of any path)."""
     before = tree_states(root, base)
     head = head_commit(root)
     committed = before if head == base else tree_states(root, head)
-    staged: dict = {}
-    for m, path in git_entries(root, "ls-files", "-s", "-z"):
-        staged[path] = f"{m[0]}:{m[1]}" if m[2] == "0" else "unmerged"
-    untracked = {path for _, path in ((None, x) for x in git_bytes(
-        root, "ls-files", "-z", "--others", "--exclude-standard").decode("utf-8", "surrogateescape").split("\0")) if path}
+    staged, stats = index_entries(root)
+    index = root / git_bytes(root, "rev-parse", "--git-path", "index").decode("utf-8", "surrogateescape").rstrip("\n")
+    written = index.stat().st_mtime_ns if index.exists() else 0
+    untracked = {x for x in git_bytes(root, "ls-files", "-z", "--others", "--exclude-standard")
+                 .decode("utf-8", "surrogateescape").split("\0") if x}
     sample = next(iter(staged.values()), next(iter(before.values()), ""))
     algorithm = "sha256" if len(sample.rpartition(":")[2]) == 64 else "sha1"
 
-    def state(path: str) -> str:
+    def read(path: str) -> str:
         entry = staged.get(path, "")
         if entry.startswith("160000:"):
             return entry  # a submodule is the commit the index points it at; its checkout isn't looked into
@@ -306,15 +386,24 @@ def changes_since(root: Path, base: str | None):
         gone = not entry and before.get(path, "").startswith("160000:") and now == "dir"  # only its checkout is left
         return "deleted" if gone else now
 
-    changed = {}
-    for path in sorted(set(before) | set(staged) | set(committed) | untracked):
+    held = set(before) | set(staged) | set(committed)
+    differs = {}
+    for path in sorted(held | untracked):
         if path.split("/")[0] == ".etk":
             continue
-        was = before.get(path)
-        now = state(path)
-        if now != (was or "deleted") or staged.get(path) != was or committed.get(path) != was:
-            changed[path] = now
-    return changed, state, set(before) | set(staged) | set(committed)
+        quick = clean_state(root / path, staged[path], stats[path], written) \
+            if path in stats and not staged[path].startswith("160000:") else None
+        if (quick or read(path)) != before.get(path, "deleted"):
+            differs[path] = quick
+    eol = conversions(root, [x for x in differs if x in before])
+    changed = {}
+    for path, quick in differs.items():
+        if eol.get(path) == "eol" and lf_state(root / path, algorithm) == before[path]:
+            continue  # only the line ends git itself converts
+        changed[path] = read(path)  # as it is on disk, which is what later comparisons read
+    moved = {x for x in held if x.split("/")[0] != ".etk"
+             and (staged.get(x) != before.get(x) or committed.get(x) != before.get(x))}
+    return changed, moved, held, read
 
 
 def review_snapshot() -> dict | None:
@@ -323,7 +412,7 @@ def review_snapshot() -> dict | None:
     if not (root / ".git").exists():
         return None
     base = head_commit(root)
-    changed, _, _ = changes_since(root, base)
+    changed = changes_since(root, base)[0]
     return {"base": base, "files": changed, "at": now_iso()}
 
 
@@ -351,11 +440,11 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
         if base is not None and not re.fullmatch(r"[0-9a-f]{40,64}", str(base)):
             raise ValueError("the recorded base is not a commit id")
         expected = {**bound["files"], **bound.get("docs_edits", {})}
-        changed, state, held = changes_since(git_root(), base)
+        changed, moved, held, read = changes_since(git_root(), base)
         drifted = {}
         # a file made since the review (a test report) can't be released while git doesn't hold it
-        for path in sorted((set(changed) & held) | set(expected)):
-            now = changed[path] if path in changed else state(path)
+        for path in sorted((set(changed) & held) | moved | set(expected)):
+            now = read(path)
             if expected.get(path) != now:
                 drifted[path] = now
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:

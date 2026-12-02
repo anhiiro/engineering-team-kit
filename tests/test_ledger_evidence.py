@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from test_ledger_release import ETK, git, sh
+from test_ledger_release import ETK, etk_run, git, sh
 
 OK = [sys.executable, "-c", "print('1 passed')"]
 RED = [sys.executable, "-c", "import sys; print('1 failed'); sys.exit(1)"]
@@ -530,6 +532,48 @@ class ReviewBindingTests(Base):
         self.assert_drift("coverage.xml")
         git(self.dir, "commit", "-q", "-m", "sneaked")
         self.assertIn("coverage.xml", self.refused("act", "--action", "commit", "--ref", self.sha(), "--exit", "0"))
+
+    def old_files(self, *names):
+        """Tracked files whose mtime is well before the index's, so they are neither dirty nor racy."""
+        for name in names:
+            (self.dir / name).write_text(name + "\n")
+            os.utime(self.dir / name, (1_700_000_000, 1_700_000_000))
+        git(self.dir, "add", *names)
+        git(self.dir, "commit", "-q", "-m", "files")
+
+    def test_only_files_whose_stat_differs_from_the_index_are_read(self):
+        self.old_files("one.py", "two.py", "three.py")
+        (self.dir / "two.py").write_text("edited\n")
+        read = []
+        real = etk_run.file_state
+        here = os.getcwd()
+        os.chdir(self.dir)
+        self.addCleanup(os.chdir, here)
+        with mock.patch.object(etk_run, "file_state", lambda p, a: (read.append(p.name), real(p, a))[1]):
+            snapshot = etk_run.review_snapshot()
+        self.assertEqual(list(snapshot["files"]), ["two.py"])
+        self.assertNotIn("one.py", read)
+        self.assertNotIn("three.py", read)
+
+    def test_a_line_ending_conversion_does_not_look_like_a_change(self):
+        (self.dir / ".gitattributes").write_text("* text eol=crlf\n")
+        git(self.dir, "add", ".gitattributes")
+        self.old_files("one.py", "two.py")
+        for name in ("app.py", "one.py", "two.py"):
+            (self.dir / name).unlink()
+        git(self.dir, "checkout", "-q", "--", ".")
+        self.assertIn(b"\r\n", (self.dir / "one.py").read_bytes())
+        os.utime(self.dir / "one.py")  # touched, not edited
+        self.init("--kind", "ship")
+        (self.dir / "two.py").write_bytes(b"edited\r\n")
+        self.gate("G2")
+        self.assertEqual(list(self.ledger()["gates"]["G2"]["reviewed"]["files"]), ["two.py"])
+        git(self.dir, "add", "two.py")
+        self.gate("G2")  # reviewed while staged: the stored content is still the file on disk
+        self.assertNotIn("G2: changed", self.etk("ready").stdout)
+        self.commit("two.py")
+        os.utime(self.dir / "one.py")
+        self.assertNotIn("G2: changed", self.etk("ready").stdout)
 
 
 class FullRunTests(Base):
