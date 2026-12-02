@@ -12,6 +12,8 @@ All notable changes to this plugin. Versions follow semver; the version in
   pull request or for no merge or push; the user's answer naming that branch lets it through.
 - Workflow profile: optional `models.<role>` picks an agent's model for your own runs; the project
   config wins. Setting it undoes the profile's confirmation, as any profile change does.
+- Docs: where there is no `gh`/`glab` (Bitbucket), a project's own PR script runs between
+  `preflight` and `act`, which records its URL and base. No adapter was added.
 - Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
   older ledgers keep their exit codes.
   - `run baseline record` and `run command baseline G4` compare a red regression run with the base

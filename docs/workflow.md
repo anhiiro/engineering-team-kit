@@ -95,7 +95,8 @@ sh <plugin>/scripts/etk.sh profile path --data ~/.claude/plugins/data/engineerin
 
 - **GitHub:** `gh`.
 - **GitLab:** `glab`.
-- **Bitbucket, or no signed-in CLI:** Claude prints the compare URL and you open the PR.
+- **Bitbucket, or no signed-in CLI:** the project's own PR script if it has one, under your normal
+  permissions; otherwise Claude prints the compare URL and you open the PR.
 - **SVN:** commit only (`svn commit`). Branches and merges stay with you.
 - **No VCS:** the release steps are skipped.
 

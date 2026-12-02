@@ -92,7 +92,9 @@ etk run authorize --action deploy --target staging --source prompt \
   - GitHub: `gh pr create --base <base> --title … --body …` (add `--draft`,
     reviewers and labels if the profile sets them).
   - GitLab: `glab mr create` with the same fields.
-  - Bitbucket, or no signed-in CLI: print the compare URL for the user to open.
+  - Bitbucket, or no signed-in CLI: the project's own PR script, if it has one, run under
+    normal permissions between `preflight --action pr` and `act` (record its `--url` and
+    `--base`); otherwise print the compare URL for the user to open.
 - `integrate: merge`: only with merge permission, using `merge.method`, after CI if
   `wait_ci` is set. Delete the branch only if `merge.delete_branch` is set.
 - Tag only when a deploy target is `ci-on-tag` or the user asked. Pick the version
