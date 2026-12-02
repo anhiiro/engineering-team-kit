@@ -1371,5 +1371,20 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("once", r.stderr)
 
+    def test_phase_history_carries_the_cycle_and_render_shows_it(self):
+        run, led = self.init()
+        self.assertEqual(led["phase_history"][0]["cycle"], 0)
+        for phase in ("implement", "review", "implement"):
+            self.assertEqual(self.etk("phase", phase, str(run)).returncode, 0)
+        self.assertEqual(self.etk("close", "--outcome", "BLOCKED", "--reason", "waiting", str(run)).returncode, 0)
+        self.assertEqual([h["cycle"] for h in self.ledger(run)["phase_history"]], [0, 0, 0, 1, 1])
+        out = self.etk("render", str(run)).stdout
+        self.assertIn("- review · cycle 0 · ", out)
+        self.assertIn("- implement · cycle 1 · ", out)
+        led = self.ledger(run)
+        led["phase_history"] = [{"phase": "intake", "at": "2026-01-01T00:00:00"}]  # an older ledger
+        self.write(run, led)
+        self.assertIn("- intake · cycle — · 2026-01-01T00:00:00", self.etk("render", str(run)).stdout)
+
 if __name__ == "__main__":
     unittest.main()

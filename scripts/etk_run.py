@@ -303,7 +303,7 @@ def cmd_init(a) -> int:
         "outcome": "IN_PROGRESS",
         "notes": [],
         "phase": "intake",
-        "phase_history": [{"phase": "intake", "at": now_iso()}],
+        "phase_history": [{"phase": "intake", "at": now_iso(), "cycle": 0}],
         "authorizations": [],
         "actions": [],
         "decisions": [],
@@ -1116,6 +1116,13 @@ def ledger_list(led: dict, key: str) -> list:
     return items
 
 
+def phase_entry(led: dict, phase: str) -> dict:
+    entry = {"phase": phase, "at": now_iso()}
+    if type(led.get("cycles")) is int:
+        entry["cycle"] = led["cycles"]
+    return entry
+
+
 def cmd_phase(a) -> int:
     if a.name not in PHASES:
         refuse(f"phase must be one of {', '.join(PHASES)}, got {a.name!r}")
@@ -1126,7 +1133,7 @@ def cmd_phase(a) -> int:
         if back and type(led.get("cycles")) is int:  # a fix batch goes back to a developer: one more cycle
             led["cycles"] += 1
         led["phase"] = a.name
-        history.append({"phase": a.name, "at": now_iso()})
+        history.append(phase_entry(led, a.name))
         return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
     rc = update_ledger(a.path, change)
     return rc or cmd_status(a)  # one call tells the Lead where the run stands
@@ -1893,7 +1900,7 @@ def cmd_close(a) -> int:
                 refuse("cannot close as COMPLETE:\n  " + "\n  ".join(errors))
         led["outcome"] = a.outcome
         led["phase"] = "done"
-        ledger_list(led, "phase_history").append({"phase": "done", "at": now_iso()})
+        ledger_list(led, "phase_history").append(phase_entry(led, "done"))
         if a.reason:
             ledger_list(led, "notes").append(f"closed {a.outcome}: {a.reason}")
         return f"closed: {a.outcome}"
@@ -1927,6 +1934,14 @@ def cmd_render(a) -> int:
           f"**Cycles:** {led.get('cycles')}/{effective_max_cycles(led)} · **Outcome:** {led.get('outcome')}\n")
     if "phase" in led:
         print(f"**Phase:** {led.get('phase')}\n")
+    hist = [h for h in (led.get("phase_history") if isinstance(led.get("phase_history"), list) else [])
+            if isinstance(h, dict)]
+    if hist:
+        print("**Phase timeline** (phase, cycle, time)")
+        for h in hist:
+            cycle = h["cycle"] if type(h.get("cycle")) is int else "—"
+            print(f"- {h.get('phase')} · cycle {cycle} · {h.get('at')}")
+        print()
     acs = led.get("acceptance_criteria")
     if isinstance(acs, list) and acs:
         print("**Acceptance criteria**")
