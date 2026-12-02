@@ -5,6 +5,17 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
+  `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or
+  none; placeholder `location`/`expected`/`actual`/`remediation` ("see review") and an unknown
+  `--parent-finding` are refused; a missing location path or a future `--cycle` only warns. A successful
+  `act --action commit` needs a `--ref` that resolves to a commit (stored as its full hash), a successful
+  `act --action pr` needs `--url` and `--base` (`--force-record` still records past events without them).
+  `run spawn` gives ids and takes `--cycle`, `--agent-id`, `--resumed`; `run decide` takes
+  `--source planner --tag security|behavior`; new `run note add`; `--run DIR` works wherever the run
+  directory is positional. `status` and `phase` warn on the last cycle and, like `render`, count approved
+  extensions. `render` shows finding sources, spawns, decisions and a phase timeline.
+- Docs: the `test` hardening layer is listed with the others.
 - Ledger: nothing could set the outcome (only hand-editing `gates.json`, which the rules forbid), so
   runs stayed `IN_PROGRESS`. New `run close --outcome COMPLETE|INCOMPLETE|BLOCKED` sets it; COMPLETE
   only if the ledger passes `check` with it, and it releases nothing. `run check --final` fails while

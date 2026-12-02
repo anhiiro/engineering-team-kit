@@ -22,7 +22,26 @@ etk.sh run decide --id D1 --level L4 --question "Drop the legacy table?" --optio
 etk.sh run decide --id D1 --status approved --answer-quote "no, keep it"   # update: level/question optional
 ```
 
-Each takes an optional trailing run path. New ledger fields: `phase`, `phase_history`,
+Records that are not release steps:
+
+```sh
+etk.sh run finding import --file F.json --source-review reviewer --cycle 1   # all or nothing
+etk.sh run spawn --role developer --model sonnet [--cycle 1] [--agent-id ID] [--resumed]
+etk.sh run decide --id D2 --level L2 --question "…" --source planner --tag security|behavior
+etk.sh run note add --text "resumed after a crash"
+```
+
+`finding add|update|import` refuses a placeholder ("see review") as `location`, `expected`,
+`actual` or `remediation`, and a `--parent-finding` that names no other finding; it only warns about
+a location path that doesn't exist or a `--cycle` past the ledger's `cycles`. `spawns` entries are
+(`id`, `role`, `model`, `cycle`, `resumed`, `agent_id`, `at`); `phase_history` entries carry `cycle`.
+`status`, `render` and `check` read the cycle limit as `max_cycles` raised by approved extensions.
+
+`act --action commit --exit 0` needs a `--ref` that `git rev-parse` resolves to a commit here (the
+full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--force-record` records
+a past event without them. These rules, like the finding rules, apply at write time only.
+
+Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
 `authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
 `gates_ok`, and for push/pr `binding_ok`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a

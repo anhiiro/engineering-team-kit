@@ -11,7 +11,8 @@ layer that enforces it automatically.
 | Layer | Examples | Strength |
 |---|---|---|
 | **architecture** | a better API that makes the mistake impossible, one folder per feature, a framework helper that owns the tricky part | removes the problem class |
-| **static** | lint rule, type, import-boundary check, compiler flag, test, CI step | fails before merge, every time |
+| **static** | lint rule, type, import-boundary check, compiler flag, CI step | fails before merge, every time |
+| **test** | a unit or integration test that pins the behaviour, run in CI | fails when that case breaks again |
 | **runtime** | verification script, smoke test, property-based test, feature-map driver | catches what static checks can't see |
 | **prose** | CLAUDE.md line, skill, rules file | soft: agents forget it under pressure |
 | **none** | genuinely one-off, not worth a check | say why |
