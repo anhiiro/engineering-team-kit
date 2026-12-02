@@ -115,7 +115,8 @@ class QuoteRelevanceTests(Repo):
                 ("tag", "use the stage setup", []),
                 ("deploy", "go ahead", ["--target", "web"]),
                 ("deploy", "check web-staging first", ["--target", "web"]),
-                ("rollback", "do whatever you need", [])):
+                ("rollback", "do whatever you need", []),
+                ("push", "ok, go ahead.", ["--target", "origin/"])):
             for source in ("prompt", "answer"):
                 r = self.authorize(run, action, quote, *extra, source=source)
                 self.assertEqual(r.returncode, 2, (action, quote))

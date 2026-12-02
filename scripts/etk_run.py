@@ -769,7 +769,7 @@ def quote_names(quote: str, action: str, target: str) -> bool:
     q, t = fold(quote), fold(target.strip())
     if ACTION_WORDS[action].search(q):
         return True
-    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")}):
+    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")} - {""}):
         return True
     return bool(PROD_WORDS.search(t) and PROD_WORDS.search(q))
 
@@ -827,7 +827,7 @@ def default_branches(raw_data: str | None) -> set:
             names.add(norm_target(head.stdout.decode("utf-8", "surrogateescape"), "push"))
     except (OSError, subprocess.SubprocessError):
         pass  # no origin/HEAD here
-    return names or {"main", "master"}
+    return names - {""} or {"main", "master"}
 
 
 def default_push_problem(led: dict, raw_data: str | None) -> str | None:
