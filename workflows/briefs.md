@@ -31,11 +31,11 @@ AC-1 …  AC-2 …
 - Don't touch: <everything else that's nearby and tempting>
 ```
 
-## Full mode: add
+## Full mode, developer, reviewer and QA briefs: add
 
-Each filled or "n/a": invariants/state matrix · entry point and maximum output · real-DB or
-performance AC · deploy run for real or shimmed · release, which must match
-`profile show --brief` (ask the user on a mismatch).
+Each filled or "n/a": invariants/state matrix · entry point and largest input or output the ACs
+must handle · real-DB or performance AC · deploy run for real or shimmed · release, which must
+match the profile's `release:` line (a mismatch is an exception-gate question).
 
 ## Developer brief: add
 
@@ -71,8 +71,8 @@ Your standard format: verdict + findings JSON.
 ```
 
 Don't send the developer's self-assessment to the reviewer, or your own conclusions
-("looks fine", "just confirm"). Send the request, the ACs, the diff location, the external
-assumptions and the doc paths. The point is an independent read. Subagents never see this conversation or the
+("looks fine", "just confirm"). Send the request, the ACs, the diff location, the developer's
+reported external assumptions and the doc paths. The point is an independent read. Subagents never see this conversation or the
 skill text: anything they must obey goes in the brief or is already in their agent file.
 
 ## QA brief: add

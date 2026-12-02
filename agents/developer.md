@@ -71,6 +71,7 @@ do what the reviewer asked.
 - R1-002 fixed: <change>, test `…`
 - R1-004 disputed: <evidence>
 **Ran for real:** `<command or request>` → <what you saw> (or "not applicable: library code")
+**External assumptions:** <repo/symbol/behaviour the code relies on: `file:line` or "unverified"; or "none">
 **Pattern risks:** <hacks you found nearby and did not copy, or "none">
 **Not done / open questions:** <each with evidence, the options and your recommendation; the Lead decides or asks the user> (or "none")
 **Branch/commit:** <worktree tasks only>

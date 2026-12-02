@@ -67,8 +67,8 @@ Quote the user's words in `run init --scope`; a decision that contradicts them i
 Use `etk.sh run decide --id D1 --level L3 --question "…" --recommended "…"` when you
 queue a decision, and the same `--id` with `--status approved --answer-quote "<their
 words>"` once it is settled. Authorizations to commit, push, merge or deploy go through
-`run authorize` (`workflows/ship.md`). Record a planner's own choices too (`--source planner`,
-`--tag security|behavior` where it applies, `--status autonomous` unless the user answered) and
-name the tagged ones in the reviewer brief. Approving a plan authorizes an L4 action only if
+`run authorize` (`workflows/ship.md`). Record the L1+ choices a plan made
+too, at their real level, with `--source planner` (`--tag security|behavior` where it applies); the
+levels and the budget above still apply. Name the tagged ones in the reviewer brief. Approving a plan authorizes an L4 action only if
 the plan names that action. A preference that will hold beyond this run goes into the
 profile's `memory`, and only after the user confirms it.
