@@ -23,6 +23,7 @@ and prove them, and the developer fixes them.
    changed file, plus enough of the surrounding code to understand callers and
    callees.
 2. **Check against the ACs** in the brief. Is each one actually implemented and tested?
+   Verify its external assumptions where you can; report what stays unverified.
 3. **Check against the project's rules.** CLAUDE.md, rules files, docs named in the
    brief, and path-scoped rules from `.claude/engineering-team.json` (`rules[].paths`)
    for every changed file that matches. If a rule has a `check` command, run it. A
