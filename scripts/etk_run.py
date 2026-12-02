@@ -285,7 +285,8 @@ def head_commit(root: Path) -> str | None:
 
 def changes_since(root: Path, base: str | None):
     """({path: state} of everything that differs from commit `base` in the work tree, the index or HEAD,
-    untracked files included, .etk excluded; a function giving the state of any other path)."""
+    untracked files included, .etk excluded; a function giving the state of any other path; the paths git
+    holds, in `base`, the index or HEAD)."""
     before = tree_states(root, base)
     head = head_commit(root)
     committed = before if head == base else tree_states(root, head)
@@ -313,7 +314,7 @@ def changes_since(root: Path, base: str | None):
         now = state(path)
         if now != (was or "deleted") or staged.get(path) != was or committed.get(path) != was:
             changed[path] = now
-    return changed, state
+    return changed, state, set(before) | set(staged) | set(committed)
 
 
 def review_snapshot() -> dict | None:
@@ -322,7 +323,7 @@ def review_snapshot() -> dict | None:
     if not (root / ".git").exists():
         return None
     base = head_commit(root)
-    changed, _ = changes_since(root, base)
+    changed, _, _ = changes_since(root, base)
     return {"base": base, "files": changed, "at": now_iso()}
 
 
@@ -350,9 +351,10 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
         if base is not None and not re.fullmatch(r"[0-9a-f]{40,64}", str(base)):
             raise ValueError("the recorded base is not a commit id")
         expected = {**bound["files"], **bound.get("docs_edits", {})}
-        changed, state = changes_since(git_root(), base)
+        changed, state, held = changes_since(git_root(), base)
         drifted = {}
-        for path in sorted(set(changed) | set(expected)):
+        # a file made since the review (a test report) can't be released while git doesn't hold it
+        for path in sorted((set(changed) & held) | set(expected)):
             now = changed[path] if path in changed else state(path)
             if expected.get(path) != now:
                 drifted[path] = now

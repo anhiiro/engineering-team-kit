@@ -368,6 +368,7 @@ class ReviewBindingTests(Base):
         self.authorize("commit", "push")
         (self.dir / "app.py").write_text("a = 3\n")
         (self.dir / "extra.py").write_text("c = 1\n")
+        git(self.dir, "add", "extra.py")
         self.assert_drift("app.py", "extra.py")
         r = self.etk("preflight", "--action", "push")
         self.assertEqual(r.returncode, 1)
@@ -516,6 +517,19 @@ class ReviewBindingTests(Base):
         self.ok("act", "--action", "push", "--exit", "1")  # a step that failed released nothing
         self.ok("act", "--action", "push", "--exit", "0", "--force-record")
         self.assertFalse(self.ledger()["actions"][-1]["gates_ok"])
+
+    def test_an_untracked_file_made_after_review_counts_only_once_it_is_added(self):
+        self.settled()
+        self.authorize("commit")
+        (self.dir / "coverage.xml").write_text("<ok/>\n")
+        self.ok("ready")
+        git(self.dir, "commit", "-q", "-m", "work", "app.py")
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        git(self.dir, "add", "coverage.xml")
+        self.assert_drift("coverage.xml")
+        git(self.dir, "commit", "-q", "-m", "sneaked")
+        self.assertIn("coverage.xml", self.refused("act", "--action", "commit", "--ref", self.sha(), "--exit", "0"))
 
 
 class FullRunTests(Base):
