@@ -1072,5 +1072,42 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn("Complexity:** tiny", self.etk("render", str(run)).stdout)
 
 
+    def test_a_tiny_run_reaches_complete_with_the_cli_alone_when_exec_is_not_approved(self):
+        run, _ = self.init("--kind", "ship", "--complexity", "tiny", "--risk", "none")
+        E = self.etk
+        self.assertEqual(E("ac", "set", "--id", "AC-1", "--text", "same SKU twice adds the quantity", "--status", "met",
+                           str(run)).returncode, 0)
+        # PASS without a recorded command is refused, and the message names the way out
+        r = E("gate", "set", "G3", "--status", "PASS", "--evidence", "ran the suite directly", str(run))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("command add", r.stderr)
+        # a test run the Lead did directly: needs the output it saw, and only G3/G4
+        self.assertEqual(E("command", "add", "G3", "G4", "--cmd", "npm test", "--exit", "0", "--tail", "", str(run)).returncode, 2)
+        self.assertEqual(E("command", "add", "G5", "--cmd", "x", "--exit", "0", "--tail", "all ok here", str(run)).returncode, 2)
+        r = E("command", "add", "G3", "G4", "--type", "test", "--cmd", "npm test", "--exit", "0",
+              "--tail", "# pass 3  # fail 0", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        led = self.ledger(run)
+        self.assertEqual([len(led["gates"][g]["commands"]) for g in ("G3", "G4")], [1, 1])
+        self.assertEqual(led["gates"]["G3"]["commands"][0]["recorded_by"], "lead")
+        r = E("gate", "set", "G1", "G2", "G3", "G4", "--status", "PASS", "--evidence",
+              "self-review of a 6-line diff; npm test exit 0, 3 passed", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(E("gate", "set", "G5", "G7", "--status", "NOT_APPLICABLE", "--evidence",
+                           "no UI touched; the user said to leave it uncommitted", str(run)).returncode, 0)
+        self.assertEqual(E("gate", "set", "G6", "--status", "PASS", "--evidence",
+                           "no secrets, input handling or dependencies touched", str(run)).returncode, 0)
+        r = E("close", "--outcome", "COMPLETE", str(run))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = E("check", "--final", str(run))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("self-reported", r.stdout)  # honest: the exit code was typed, not run by exec
+        # a failing self-reported run still blocks PASS
+        run2, _ = self.init("--kind", "ship", "--complexity", "tiny", "--risk", "none")
+        E("command", "add", "G3", "--cmd", "npm test", "--exit", "1", "--tail", "# fail 2", str(run2))
+        self.assertEqual(E("gate", "set", "G3", "--status", "PASS", "--evidence", "tests are fine, honestly",
+                           str(run2)).returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

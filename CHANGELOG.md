@@ -17,6 +17,10 @@ All notable changes to this plugin. Versions follow semver; the version in
   sizing is lean/full everywhere, `core.md` holds the safety rules, `routing.md` says who is
   spawned, and the G7 command reference moved from `quality/gates.md` to `docs/release-ledger.md`.
   Docs no longer mention the removed `build`/`fix` commands. No CLI verb or flag was removed.
+- Headless runs can finish: `run command add G3 G4 --cmd ... --exit N --tail ...` records a test run the
+  Lead did directly when `exec` can't be approved (marked self-reported; `check` warns), and
+  `run gate set G1 G2 ...` settles several gates in one call. A tiny fix now reaches `COMPLETE` in a
+  non-interactive session (before: `INCOMPLETE`, nothing recorded). `exec` is still not pre-approved.
 - Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
   from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
   self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.
