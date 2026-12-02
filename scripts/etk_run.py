@@ -11,7 +11,7 @@
                                               # --weak: dry run, fake or inner call, not the real entry point
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
-                                              # ready, preflight and `act --action commit` also refuse files changed
+                                              # ready, preflight and `act` on a gated step also refuse files changed
                                               # since G2 passed; --post-approve-edit docs-only allows plain Markdown
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
@@ -1638,10 +1638,10 @@ def resolve_commit(ref: str) -> str | None:
 
 
 def cmd_act(a) -> int:
+    if a.post_approve_edit and a.action not in GATED_ACTIONS:
+        refuse(f"--post-approve-edit does not go with {a.action}: it compares nothing with the reviewed files")
     check_data(a.data)
     production = a.production
-    if a.post_approve_edit and a.action != "commit":
-        refuse("--post-approve-edit goes with `act --action commit`: only a commit takes in edits made after G2")
     if a.action in {"deploy", "rollback"} and not a.data:
         refuse(f"act --action {a.action} needs --data DIR (the plugin data dir) so the profile can say "
                "whether the target is production")
@@ -1669,7 +1669,7 @@ def cmd_act(a) -> int:
         if a.action in OUTWARD_ACTIONS and wrong_kind and not a.force_record:
             refuse(f"{a.action} refused: {wrong_kind}. Start a ship run for the release")
         drift, docs = review_drift(led, a.post_approve_edit == "docs-only") \
-            if a.action == "commit" and a.exit == 0 else ([], {})
+            if a.action in GATED_ACTIONS and a.exit == 0 else ([], {})
         blockers = release_blockers(led) + drift
         ok = not blockers
         if a.action in GATED_ACTIONS and not ok and not a.force_record:
@@ -1698,7 +1698,7 @@ def cmd_act(a) -> int:
                         "ref": ref, "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
-        if docs:  # accepted with this commit: later steps compare against the edited Markdown
+        if docs:  # accepted with this step: later steps compare against the edited Markdown
             led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {}).update(docs)
             actions[-1]["post_approve_edit"] = list(docs)
         if a.action == "pr" and a.base:
@@ -2617,7 +2617,7 @@ def main() -> int:
                          "is recorded as production) and for a push or PR the profile authorized (its binding "
                          "is re-checked)")
     ac.add_argument("--post-approve-edit", choices=["docs-only"], default=None,
-                    help="commit: allow Markdown that steers no agent to have changed since G2 passed")
+                    help="allow Markdown that steers no agent to have changed since G2 passed")
     ac.add_argument("--force-record", action="store_true",
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
                          "profile's binding moved (binding_ok false); `check` fails both. Also records one whose "

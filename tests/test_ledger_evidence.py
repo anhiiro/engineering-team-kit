@@ -421,8 +421,10 @@ class ReviewBindingTests(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ledger()["actions"][-1]["post_approve_edit"], ["README.md", "docs/usage.md"])
         self.ok("preflight", "--action", "push")  # accepted once, with the commit
-        self.assertIn("commit", self.refused("act", "--action", "push", "--exit", "0",
-                                             "--post-approve-edit", "docs-only"))
+        (self.dir / "README.md").write_text("another typo\n")
+        self.ok("act", "--action", "push", "--exit", "0", "--post-approve-edit", "docs-only")
+        self.assertIn("rollback", self.refused("act", "--action", "rollback", "--exit", "0", "--target", "web",
+                                               "--data", str(self.dir.parent), "--post-approve-edit", "docs-only"))
 
     def test_hashing_starts_no_configured_program(self):
         marker = self.dir.parent / f"{self.dir.name}.ran"
@@ -487,6 +489,20 @@ class ReviewBindingTests(Base):
         self.commit()
         r = self.act_commit()
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_release_step_sees_a_change_after_review(self):
+        self.settled()
+        self.authorize("commit", "push", "pr", "merge", "tag")
+        self.commit()
+        self.assertEqual(self.act_commit().returncode, 0)
+        (self.dir / "app.py").write_text("a = 9\n")
+        pr = ("--url", "https://x/1", "--base", "main")
+        for action, more in (("push", ()), ("pr", pr), ("merge", ()), ("tag", ())):
+            err = self.refused("act", "--action", action, "--exit", "0", *more)
+            self.assertIn("app.py", err, action)
+        self.ok("act", "--action", "push", "--exit", "1")  # a step that failed released nothing
+        self.ok("act", "--action", "push", "--exit", "0", "--force-record")
+        self.assertFalse(self.ledger()["actions"][-1]["gates_ok"])
 
 
 class FullRunTests(Base):
