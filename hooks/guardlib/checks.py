@@ -756,6 +756,10 @@ def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
             k += 1
         elif w in LAUNCHER_VALUE_OPTS:
             k += 1
+        elif "=" not in w and w not in LAUNCHER_FLAGS:  # unknown: the next word may be its value
+            after = words[k + 2] if k + 2 < len(words) and not words[k + 1].startswith("-") else ""
+            if not after.startswith("-") and re.search(r"\s", after):
+                found.append(["sh", "-c", " ".join(words[k + 2:])])
         k += 1
     if k < len(words) and re.search(r"\s", words[k]):
         found.append(["sh", "-c", " ".join(words[k:])])

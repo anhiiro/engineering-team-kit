@@ -264,6 +264,7 @@ DIRECT_LAUNCHERS = {"npx", "bunx", "pnpx", "uvx", "dotenv"}
 
 # These may hand their command word to a shell (`npx -c`, `pnpm exec -c`, `bun exec "..."`, `pixi run "..."`).
 SHELL_LAUNCHERS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "pixi"}
+LAUNCHER_FLAGS = {"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent"}
 LAUNCHER_VALUE_OPTS = {"-p", "--package", "-w", "--workspace", "-F", "--filter", "--cwd", "--prefix", "-e",
                        "--environment", "--manifest-path"}
 
