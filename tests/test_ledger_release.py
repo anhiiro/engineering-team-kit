@@ -1240,6 +1240,34 @@ class ReleaseLedgerTests(unittest.TestCase):
             self.assertEqual(self.etk("finding", "import", *args, str(run)).returncode, 2, args)
         self.assertEqual(self.import_findings(run, [good], "--severity", "low").returncode, 2)
 
+    def test_finding_import_applies_a_re_reviews_statuses(self):
+        run, _ = self.init()
+        self.assertEqual(self.import_findings(run, [self.FINDING]).returncode, 0)
+        new = {**self.FINDING, "id": "R2-001"}
+        verified = {**self.FINDING, "status": "verified"}  # a reviewer may repeat the finding as it stands
+        r = self.import_findings(run, [verified, new])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("status updated: R1-001 verified", r.stdout)
+        got = self.ledger(run)["findings"]
+        self.assertEqual([(f["id"], f["status"]) for f in got], [("R1-001", "verified"), ("R2-001", "open")])
+        short = {"id": "R1-001", "status": "invalid", "resolution": "the cited line is never reached"}
+        self.assertEqual(self.import_findings(run, [short]).returncode, 0)
+        f = self.ledger(run)["findings"][0]
+        self.assertEqual((f["status"], f["resolution"], f["actual"]),
+                         ("invalid", short["resolution"], self.FINDING["actual"]))
+        before = (run / "gates.json").read_text()
+        open_ = {"id": "R2-001", "status": "open"}
+        for bad in ({**open_, "severity": "low"}, {**open_, "actual": "something else happens"},
+                    {**open_, "parent_finding": "R1-001"}, {**open_, "hardening": {"layer": "prose", "proposal": "y"}},
+                    {**open_, "accepted_by_user": True}, {"id": "R2-001"}, {**open_, "status": "done"},
+                    {**open_, "status": "disputed"}):
+            r = self.import_findings(run, [{**new, "id": "R3-001"}, bad])
+            self.assertEqual(r.returncode, 2, (bad, r.stdout))
+            self.assertIn("nothing was imported", r.stderr, bad)
+            self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual(self.import_findings(run, [open_, open_]).returncode, 2)  # one verdict per id
+        self.assertNotIn("accepted_by_user", before)
+
     def test_finding_rejects_placeholders_and_unknown_parents_when_written(self):
         run, _ = self.init()
         for key in ("location", "expected", "actual", "remediation"):

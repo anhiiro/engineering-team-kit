@@ -1637,11 +1637,27 @@ def read_import(a) -> list:
         wrong = [k for k, v in item.items() if k != "hardening" and v is not None and not isinstance(v, str)]
         if wrong:
             bad(f"{', '.join(wrong)} must be text")
+        if item.get("id") and any(x.item.get("id") == item["id"] for x in out):
+            bad(f"id {item['id']} is already in the file")
         out.append(argparse.Namespace(
-            op="add", source_review=a.source_review, cycle=a.cycle, accepted_by_user=False,
+            op="add", item=item, source_review=a.source_review, cycle=a.cycle, accepted_by_user=False,
             hardening_layer=h and h["layer"], hardening_proposal=h and h["proposal"],
             **{k: item.get(k) for k in IMPORT_KEYS if k != "hardening"}))
     return out
+
+
+def re_review(f: dict, entry) -> argparse.Namespace:
+    """An imported entry for a finding the ledger already has, as a `finding update` of its status."""
+    changed = [k for k, v in entry.item.items()
+               if k not in ("id", "status", "resolution") and v is not None and v != f.get(k)]
+    if changed:
+        refuse(f"finding {entry.id} exists: an import changes only its status and resolution, "
+               f"not {', '.join(changed)}")
+    if not entry.status:
+        refuse(f"finding {entry.id} exists: give its status")
+    update = argparse.Namespace(**dict.fromkeys(vars(entry)))
+    update.op, update.id, update.status, update.resolution = "update", entry.id, entry.status, entry.resolution
+    return update
 
 
 def cmd_finding(a) -> int:
@@ -1654,20 +1670,28 @@ def cmd_finding(a) -> int:
 
     def change(led):
         findings = ledger_list(led, "findings")
-        done, warnings = [], []
+        known = {x["id"]: x for x in findings if isinstance(x, dict) and isinstance(x.get("id"), str)} \
+            if a.op == "import" else {}
+        done, updated, warnings = [], [], []
         for n, entry in enumerate(entries, 1):
             try:
+                old = known.get(entry.id) if a.op == "import" else None
+                if old is not None:
+                    entry = re_review(old, entry)
                 f = write_finding(findings, entry)
             except SystemExit:
                 if a.op == "import":
                     print(f"etk_run: --file entry #{n} was rejected; nothing was imported", file=sys.stderr)
                 raise
-            done.append(f)
+            (done if old is None else updated).append(f)
             warnings += finding_warnings(led, f, entry)
         for w in warnings:
             print(f"[etk] warning: {w}", file=sys.stderr)
         if a.op == "import":
-            return f"imported {len(done)} finding(s) from {a.source_review}: " + ", ".join(str(f["id"]) for f in done)
+            msg = f"imported {len(done)} finding(s) from {a.source_review}: " + ", ".join(str(f["id"]) for f in done)
+            if updated:
+                msg += "; status updated: " + ", ".join(f"{f['id']} {f['status']}" for f in updated)
+            return msg
         return f"finding {done[0]['id']} [{done[0]['severity']}] {done[0]['status']}"
     return update_ledger(a.path, change)
 

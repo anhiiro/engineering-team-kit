@@ -7,7 +7,7 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 - Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
   `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or
-  none; placeholder `location`/`expected`/`actual`/`remediation` ("see review") and an unknown
+  none, and sets only the status and resolution of ids it already has (a re-review); placeholder `location`/`expected`/`actual`/`remediation` ("see review") and an unknown
   `--parent-finding` are refused; a missing location path or a future `--cycle` only warns. A successful
   `act --action commit` needs a `--ref` that resolves to a commit (stored as its full hash), a successful
   `act --action pr` needs `--url` and `--base` (`--force-record` still records past events without them).

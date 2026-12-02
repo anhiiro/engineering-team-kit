@@ -31,6 +31,8 @@ etk.sh run decide --id D2 --level L2 --question "…" --source planner --tag sec
 etk.sh run note add --text "resumed after a crash"
 ```
 
+An imported entry with an existing `id` changes only its `status` and `resolution`, validated as
+`finding update` is; a different value in any other field is refused.
 `finding add|update|import` refuses a placeholder ("see review") as `location`, `expected`,
 `actual` or `remediation`, and a `--parent-finding` that names no other finding; it only warns about
 a location path that doesn't exist or a `--cycle` past the ledger's `cycles`. `spawns` entries are
