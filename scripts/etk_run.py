@@ -12,6 +12,7 @@
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
+                      # stops a default-branch push when the task or scope asked for a PR or no merge/push
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
                       # a prompt/answer quote (not for commit) names the action or target, else --quote-scope blanket
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
@@ -139,6 +140,12 @@ ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE
     "deploy": r"(?:re)?deploy(?:s|ed|ing|ment)?|roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?out|triển khai|trien khai",
     "rollback": r"roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?back|revert(?:s|ed|ing)?|hoàn tác|hoan tac|khôi phục|khoi phuc|quay lui",
 }.items()}
+# A task that asks for a pull request. Narrow: a verb that asks for one, not any mention of a PR.
+PR_ASK = re.compile(r"(?<![\w-])(?:(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?(?: new| draft)?"
+                    r"(?: github| bitbucket)?|(?:as|via|through) an?|tạo|mở|tao|lên|qua)"
+                    r"(?: một| 1)? (?:pr|mr|(?:pull|merge)[ -]request)(?![\w-])"
+                    r"(?! (?:template|button|page|form|bot|comment|description|title|list|view|check|workflow|endpoint|"
+                    r"api|command|flow|feature|label|webhook|integration|script))")
 # Where a clause ends: punctuation, or a "then" ("no errors -> deploy prod", "không lỗi thì deploy prod").
 CLAUSE_END = re.compile(r"[.;,!?\n]|->|→|=>|(?<![\w-])(?:then|thì)(?![\w-])", re.I)
 # How far ahead `latest` accepts a run name (clock skew); discover.previous_run uses the same.
@@ -171,6 +178,10 @@ FINDING_TEXT = ("location", "expected", "actual", "remediation")
 # What `finding import` accepts per entry: the reviewer's format. `accepted_by_user` is never a reviewer's to say.
 IMPORT_KEYS = ("id", "severity", "category", "location", "evidence", "expected", "actual", "remediation", "status",
                "resolution", "parent_finding", "hardening")
+
+
+# A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
+OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
 def git_root() -> Path:
@@ -774,6 +785,70 @@ def affirms(quote: str, pattern: re.Pattern) -> bool:
         if not NEGATION.search(before) and not NEGATION.search(after):
             return True
     return False
+
+
+def no_direct_push(branches: set) -> re.Pattern:
+    """"don't merge" / "no push to <default branch>": the verb ends the clause or names a default branch, so
+    "don't merge the two lists" and "no merge conflicts" don't count."""
+    default = "|".join(sorted({re.escape(fold(b)) for b in branches} | {"main", "master", "default branch",
+                                                                        "nhánh chính", "nhánh mặc định"}))
+    direct, to = r"(?:directly|straight|thẳng|trực tiếp)", r"(?:in)?to|onto|on|vào|vao|lên|len"
+    return re.compile(
+        r"(?<![\w-])(?:no|don['’]?t|do not|never|without|không|khong|đừng)(?: được| duoc)? "
+        r"(?:merg(?:e|ing)|push(?:ing)?|gộp|gop|đẩy)"
+        r"(?: it| this| anything| yet| the (?:pr|mr|pull request|merge request))*"
+        rf"(?:(?:(?: {direct})? (?:{to})| {direct}(?: (?:{to}))?)(?: the)? (?:{default})(?![\w/-])"
+        rf"|(?: {direct})?(?= ?(?:$|[.;,!?/)\n]| (?:and|but|until|nhé|nha)(?!\w))))")
+
+
+def asks_off_default(texts: list, branches: set) -> str | None:
+    """The words in the task or scope that ask for a PR, or for no merge or push to the default branch."""
+    forbids = no_direct_push(branches)
+    for text in texts:
+        t = fold(text)
+        m = forbids.search(t) or next((m for m in PR_ASK.finditer(t)
+                                       if not NEGATION.search(CLAUSE_END.split(t[:m.start()])[-1])), None)
+        if m:
+            return m.group().strip()
+    return None
+
+
+def default_branches(raw_data: str | None) -> set:
+    """What origin/HEAD and the profile call the default branch; main or master when neither says."""
+    names = set()
+    if raw_data:
+        named = etk_profile.get(load_profile(raw_data)[0], "branches.default")
+        if isinstance(named, str) and named.strip():
+            names.add(norm_target(named, "push"))
+    try:
+        head = subprocess.run([*etk_profile.GIT, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+                              cwd=git_root(), capture_output=True, timeout=5, env={**os.environ, **OFFLINE})
+        if head.returncode == 0:
+            names.add(norm_target(head.stdout.decode("utf-8", "surrogateescape"), "push"))
+    except (OSError, subprocess.SubprocessError):
+        pass  # no origin/HEAD here
+    return names or {"main", "master"}
+
+
+def default_push_problem(led: dict, raw_data: str | None) -> str | None:
+    """Why a push may not go to the default branch: the run asked for a PR or for no such push, and the
+    user hasn't since answered, in words that name it, that this branch may be pushed."""
+    pushes = [x for x in ledger_list(led, "authorizations") if isinstance(x, dict) and x.get("action") == "push"]
+    # the checked-out branch is what a plain push sends; the latest authorization may name another
+    going = [norm_target("", "push")] + [norm_target(str(x["target"]), "push") for x in pushes[-1:] if x.get("target")]
+    branches = default_branches(raw_data)
+    branch = next((b for b in going if b in branches), None)
+    if branch is None:
+        return None
+    scope = led.get("in_scope") if isinstance(led.get("in_scope"), list) else []
+    asked = asks_off_default([x for x in [led.get("task"), *scope] if isinstance(x, str)], branches)
+    if not asked or any(x.get("source") == "answer" and not x.get("quote_scope") and x.get("target")
+                        and same_target(str(x["target"]), branch, "push") for x in pushes):
+        return None
+    return (f"the task or scope says \"{asked}\", but this would push the default branch `{branch}` directly. "
+            f"Push a feature branch and open the PR, or ask the user. If they say to push `{branch}`, record "
+            f"their answer: `authorize --action push --source answer --target {branch} --quote \"<their words>\"` "
+            "(without --quote-scope)")
 
 
 def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, errors: list[str]) -> None:
@@ -1463,8 +1538,9 @@ def cmd_preflight(a) -> int:
     led = load(p)
     unauthorized = [] if any(isinstance(x, dict) and x.get("action") == a.action
                              for x in ledger_list(led, "authorizations")) else [f"no {a.action} authorization is recorded"]
+    direct = default_push_problem(led, a.data) if a.action == "push" else None
     problems = (release_blockers(led) + unauthorized
-                + [b for b in [kind_blocker(led), profile_authorization_moved(led, a.action, a.data)] if b])
+                + [b for b in [kind_blocker(led), profile_authorization_moved(led, a.action, a.data), direct] if b])
     if problems:
         print(f"NOT READY TO {a.action.upper()}: {len(problems)} thing(s) in {p}")
         for b in problems:

@@ -107,6 +107,15 @@ ran. `act --action push|pr` repeats the binding check and stores `binding_ok` on
 `--data` on `act` (an authorization by the user's own words does not). `check` rejects an
 action with `binding_ok: false`.
 
+`preflight --action push` also exits 1 when the task or `--scope` text asks for a pull request
+("open a PR", "tạo PR") or for no merge or push ("don't merge", "no push to main", "không push
+thẳng lên master"), and the push would go to the default branch: the checked-out branch, or the
+target of the latest push authorization. The default branch is what `origin/HEAD` and the
+profile's `branches.default` (with `--data`) name, else `main` or `master`. To go on, push a
+feature branch, or ask the user and record the answer with `authorize --action push --source
+answer --target <branch> --quote "…"` without `--quote-scope`. The phrase match is deliberately
+narrow, so it misses other wordings; only `preflight` checks it, not `act` or `check`.
+
 `run ready [RUN]` exits 0 only when the release preconditions hold: every gate except G7 is
 PASS or a justified NOT_APPLICABLE, every AC is met, no open or disputed finding of medium
 severity or above, and no high/critical one left unverified. Otherwise it exits 1 and lists

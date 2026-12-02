@@ -169,5 +169,88 @@ class QuoteRelevanceTests(Repo):
         self.assertEqual(set(seen), {"ship.md", "release-ledger.md"})
 
 
+class DefaultBranchStopTests(Repo):
+    def ready(self, task, *scope):
+        run = self.init(task, *[x for s in scope for x in ("--scope", s)])
+        led = self.ledger(run)
+        led["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met"}]
+        for g in led["gates"]:
+            led["gates"][g] = {"status": "PASS", "evidence": "checked carefully with evidence", "commands": []}
+        for g in ("G3", "G4"):
+            led["gates"][g]["commands"] = [{"cmd": "npm test", "exit_code": 0, "type": "test", "recorded_by": "exec"}]
+        led["gates"]["G4"]["commands"].append({"cmd": "curl :3000", "exit_code": 0, "type": "runtime",
+                                               "recorded_by": "exec"})
+        led["gates"]["G7"] = {"status": "NOT_RUN", "evidence": "", "commands": []}
+        (run / "gates.json").write_text(json.dumps(led))
+        return run
+
+    def preflight(self, run, action="push", *extra):
+        return self.etk("preflight", "--action", action, *extra, str(run))
+
+    def test_texts_that_ask_for_a_pr_or_no_merge(self):
+        for text in ("Add the export and open a PR", "fix it; create a pull request to master",
+                     "deliver as a merge request", "Làm xong thì tạo PR, không merge",
+                     "sửa lỗi rồi mở pull request", "do it, but do not merge", "don't merge it yet",
+                     "No merge into main.", "never push directly to master", "không được push thẳng lên master",
+                     "đừng đẩy lên nhánh chính", "fix X, don't push", "no push to the default branch",
+                     "open a PR and don't deploy", "KHÔNG MERGE VÀO develop",
+                     unicodedata.normalize("NFD", "tạo PR cho mình")):
+            self.assertIsNotNone(etk_run.asks_off_default([text], {"main", "develop"}), text)
+        for text in ("Ship discount codes", "fix the merge conflict in the importer", "no merge conflicts allowed",
+                     "don't merge the two lists", "do not push empty strings into the queue",
+                     "add a button to create a pull request template", "show open PRs on the dashboard",
+                     "review PR 12", "don't open a PR, push to main", "no need to create a PR",
+                     "không cần tạo PR", "push it straight to main", "never merge user records into admins",
+                     "kiểm tra các PR chưa merge", "don't merge main into the release branch",
+                     "không gộp hai danh sách"):
+            self.assertIsNone(etk_run.asks_off_default([text], {"main"}), text)
+
+    def test_preflight_stops_a_push_of_the_default_branch_when_a_pr_was_asked(self):
+        for task, scope in (("Add the export and open a PR", ()), ("Add the export", ("tạo PR, không merge",))):
+            run = self.ready(task, *scope)
+            self.assertEqual(self.authorize(run, "push", "push it when green").returncode, 0)
+            r = self.preflight(run)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("default branch `main`", r.stdout)
+            self.assertIn("--source answer --target main", r.stdout)
+
+    def test_the_users_answer_about_that_branch_lets_the_push_through(self):
+        run = self.ready("Add the export and open a PR")
+        self.assertEqual(self.authorize(run, "push", "push main", "--target", "main").returncode, 0)
+        self.assertEqual(self.preflight(run).returncode, 1)  # the prompt is what asked for the PR
+        for quote, extra in (("okay", ("--quote-scope", "blanket", "--target", "main")),
+                             ("yes push it", ()), ("yes push", ("--target", "feat/x"))):
+            self.assertEqual(self.authorize(run, "push", quote, *extra, source="answer").returncode, 0)
+            self.assertEqual(self.preflight(run).returncode, 1, quote)
+        r = self.authorize(run, "push", "yes, push straight to main", "--target", "origin/main", source="answer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.preflight(run)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_preflight_leaves_other_pushes_alone(self):
+        run = self.ready("Ship discount codes")
+        self.authorize(run, "push", "push it when green")
+        self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
+        run = self.ready("Add the export and open a PR")
+        self.authorize(run, "push", "push it when green")
+        self.authorize(run, "commit", "commit it")
+        self.assertEqual(self.preflight(run, "commit").returncode, 0, self.preflight(run, "commit").stdout)
+        self.git("checkout", "-q", "-b", "feat/export")
+        self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
+        # on a feature branch, a push authorized for the default branch is still a push to it
+        self.authorize(run, "push", "push to main", "--target", "main")
+        self.assertEqual(self.preflight(run).returncode, 1)
+
+    def test_the_default_branch_comes_from_origin_head_or_the_profile(self):
+        self.git("checkout", "-q", "-b", "develop")
+        run = self.ready("Add the export and open a PR")
+        self.authorize(run, "push", "push it when green")
+        self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
+        self.profile("set", "branches.default", "develop")
+        self.assertEqual(self.preflight(run, "push", "--data", str(self.data)).returncode, 1)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        self.assertEqual(self.preflight(run).returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
