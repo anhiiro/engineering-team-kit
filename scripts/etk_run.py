@@ -12,7 +12,8 @@
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
-                      # stops a default-branch push when the task or scope asked for a PR or no merge/push
+                      # stops a default-branch push when the task or scope asked for a PR or no merge/push,
+                      # unless an authorization with --target <branch> has the user's words allowing it
     etk_run.py authorize --action A --source S --quote "Q" [--question "asked"] [--target T] [--condition C]
                    [--data DIR] [RUN]
                       # a prompt/answer quote (not for commit), or the question it answers, names the action or
@@ -145,12 +146,18 @@ ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE
 # An answer that opens with a no: a question that names the step can't turn it into permission.
 REFUSAL = re.compile(r"\W*(?:no|n|nope|nah|not|don['’]?t|do not|never|stop|không|khong|ko|k|đừng|chưa|chua)(?![\w'’])"
                      r"(?! (?:problem|worries|sao|vấn đề|van de))")
-# A task that asks for a pull request. Narrow: a verb that asks for one, not any mention of a PR.
-PR_ASK = re.compile(r"(?<![\w-])(?:(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?(?: new| draft)?"
-                    r"(?: github| bitbucket)?|(?:as|via|through) an?|tạo|mở|tao|lên|qua)"
+# A task that asks for a pull request. Narrow: a verb that asks for one, or "as/via a PR", not any mention.
+PR_ASK = re.compile(r"(?<![\w-])(?:(?P<verb>(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?"
+                    r"(?: new| draft)?(?: github| bitbucket)?|tạo|mở|tao|lên)|(?:as|via|through) an?|qua)"
                     r"(?: một| 1)? (?:pr|mr|(?:pull|merge)[ -]request)(?![\w-])"
                     r"(?! (?:template|button|page|form|bot|comment|description|title|list|view|check|workflow|endpoint|"
                     r"api|command|flow|feature|label|webhook|integration|script))")
+# What may come before such a verb when it is the agent being told: not "the bot should" or "a button to".
+TO_THE_AGENT = re.compile(r"(?:(?:^|\n)\s*(?:[-*] )?|[.;,:!?(–—>] *| - |"
+                          r"(?<!\w)(?:and|then|also|please|pls|but|just|finally|và|rồi|thì|hãy|nhớ|xong|sau đó) +)\Z")
+DESCRIBES = re.compile(r"(?<!\w)(?:when|where|if|khi|nếu)(?!\w)")  # earlier in the clause: a bug or a behaviour
+# "don't push until tests pass" orders the steps; it forbids nothing.
+UNTIL = r"(?:until|till|unless|before|khi chưa|trước khi|cho đến khi|đến khi)(?!\w)"
 # Where a clause ends: punctuation, or a "then" ("no errors -> deploy prod", "không lỗi thì deploy prod").
 CLAUSE_END = re.compile(r"[.;,!?\n]|->|→|=>|(?<![\w-])(?:then|thì)(?![\w-])", re.I)
 # How far ahead `latest` accepts a run name (clock skew); discover.previous_run uses the same.
@@ -794,7 +801,8 @@ def affirms(quote: str, pattern: re.Pattern) -> bool:
 
 def no_direct_push(branches: set) -> re.Pattern:
     """"don't merge" / "no push to <default branch>": the verb ends the clause or names a default branch, so
-    "don't merge the two lists" and "no merge conflicts" don't count."""
+    "don't merge the two lists" and "no merge conflicts" don't count, nor does a ban that only lasts until
+    a condition holds."""
     default = "|".join(sorted({re.escape(fold(b)) for b in branches} | {"main", "master", "default branch",
                                                                         "nhánh chính", "nhánh mặc định"}))
     direct, to = r"(?:directly|straight|thẳng|trực tiếp)", r"(?:in)?to|onto|on|vào|vao|lên|len"
@@ -803,7 +811,17 @@ def no_direct_push(branches: set) -> re.Pattern:
         r"(?:merg(?:e|ing)|push(?:ing)?|gộp|gop|đẩy)"
         r"(?: it| this| anything| yet| the (?:pr|mr|pull request|merge request))*"
         rf"(?:(?:(?: {direct})? (?:{to})| {direct}(?: (?:{to}))?)(?: the)? (?:{default})(?![\w/-])"
-        rf"|(?: {direct})?(?= ?(?:$|[.;,!?/)\n]| (?:and|but|until|nhé|nha)(?!\w))))")
+        rf"(?!(?: branch)?,? {UNTIL})"
+        rf"|(?: {direct})?(?!,? {UNTIL})(?= ?(?:$|[.;,!?/)\n]| (?:and|but|nhé|nha)(?!\w))))")
+
+
+def asks_for_pr(text: str, m: re.Match) -> bool:
+    """This mention of a PR tells the agent to deliver one: not negated, not part of describing a behaviour,
+    and a verb like "open" is addressed to the agent."""
+    clause = CLAUSE_END.split(text[:m.start()])[-1]
+    if NEGATION.search(clause) or DESCRIBES.search(clause):
+        return False
+    return not m.group("verb") or bool(TO_THE_AGENT.search(text[:m.start()]))
 
 
 def asks_off_default(texts: list, branches: set) -> str | None:
@@ -811,8 +829,7 @@ def asks_off_default(texts: list, branches: set) -> str | None:
     forbids = no_direct_push(branches)
     for text in texts:
         t = fold(text)
-        m = forbids.search(t) or next((m for m in PR_ASK.finditer(t)
-                                       if not NEGATION.search(CLAUSE_END.split(t[:m.start()])[-1])), None)
+        m = forbids.search(t) or next((m for m in PR_ASK.finditer(t) if asks_for_pr(t, m)), None)
         if m:
             return m.group().strip()
     return None
@@ -836,22 +853,23 @@ def default_branches(raw_data: str | None) -> set:
 
 
 def clears_default_push(au: dict, branch: str) -> bool:
-    """The user's answer allows pushing the default branch although the run asked otherwise: recorded for
-    that target, not as a blanket quote, and the answer or the question it answers names it."""
-    if au.get("source") != "answer" or au.get("quote_scope") or not au.get("target") \
+    """The user's words allow pushing the default branch although the run asked otherwise: recorded for
+    that target, not as a blanket quote, and they name the branch (the request or an answer), or the
+    answer names the push or answers a question that names the branch."""
+    if au.get("source") not in {"prompt", "answer"} or au.get("quote_scope") or not au.get("target") \
             or not same_target(str(au["target"]), branch, "push"):
         return False
     quote, name = fold(_text(au.get("quote"))), word(fold(branch))
     if affirms(quote, name):
         return True
-    if REFUSAL.match(quote):
+    if au["source"] == "prompt" or REFUSAL.match(quote):
         return False
     return quote_names(quote, "push", branch) or bool(name.search(fold(_text(au.get("question")))))
 
 
 def default_push_problem(led: dict, raw_data: str | None) -> str | None:
-    """Why a push may not go to the default branch: the run asked for a PR or for no such push, and the
-    user hasn't since answered, in words that name it, that this branch may be pushed."""
+    """Why a push may not go to the default branch: the run asked for a PR or for no such push, and no
+    authorization records the user's words allowing this branch to be pushed."""
     pushes = [x for x in ledger_list(led, "authorizations") if isinstance(x, dict) and x.get("action") == "push"]
     # the checked-out branch is what a plain push sends; the latest authorization may name another
     going = [norm_target("", "push")] + [norm_target(str(x["target"]), "push") for x in pushes[-1:] if x.get("target")]

@@ -10,7 +10,8 @@ All notable changes to this plugin. Versions follow semver; the version in
   permission needs `--quote-scope blanket`, which `render` shows. Write time only. With `--source
   answer`, `--question` records what was asked, so a short answer is enough.
 - `preflight --action push` stops a push of the default branch when the task or scope asked for a
-  pull request or for no merge or push; the user's answer naming that branch lets it through.
+  pull request or for no merge or push; an authorization for that target quoting the request or an
+  answer that names the branch lets it through.
 - Workflow profile: optional `models.<role>` picks an agent's model for your own runs; the project
   config wins. Setting it undoes the profile's confirmation, as any profile change does.
 - Docs: where there is no `gh`/`glab` (Bitbucket), a project's own PR script runs between

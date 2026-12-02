@@ -256,6 +256,8 @@ class DefaultBranchStopTests(Repo):
                      "No merge into main.", "never push directly to master", "không được push thẳng lên master",
                      "đừng đẩy lên nhánh chính", "fix X, don't push", "no push to the default branch",
                      "open a PR and don't deploy", "KHÔNG MERGE VÀO develop",
+                     "fix X, push to main, then open a PR for the docs", "Please open a PR", "fix it, then create a PR",
+                     "when done, open a PR", "if tests pass, create a pull request", "don't push to main, ever",
                      unicodedata.normalize("NFD", "tạo PR cho mình")):
             self.assertIsNotNone(etk_run.asks_off_default([text], {"main", "develop"}), text)
         for text in ("Ship discount codes", "fix the merge conflict in the importer", "no merge conflicts allowed",
@@ -264,7 +266,14 @@ class DefaultBranchStopTests(Repo):
                      "review PR 12", "don't open a PR, push to main", "no need to create a PR",
                      "không cần tạo PR", "push it straight to main", "never merge user records into admins",
                      "kiểm tra các PR chưa merge", "don't merge main into the release branch",
-                     "không gộp hai danh sách"):
+                     "không gộp hai danh sách",
+                     "don't push until tests pass", "don't merge until CI is green, then merge",
+                     "the bot should open a PR when tests fail", "fix the bug where we create a PR twice",
+                     "don't push to main until QA signs off", "do not merge into the main branch before review",
+                     "don't push, until I say so", "không push cho đến khi test xanh", "đừng merge trước khi review",
+                     "never push directly to master unless CI passes", "add a button to open a PR",
+                     "we open a PR from the cron job", "users should be able to create a pull request",
+                     "fix the crash when users click save and open a PR", "the importer fails if sent via a PR"):
             self.assertIsNone(etk_run.asks_off_default([text], {"main"}), text)
 
     def test_preflight_stops_a_push_of_the_default_branch_when_a_pr_was_asked(self):
@@ -278,8 +287,11 @@ class DefaultBranchStopTests(Repo):
 
     def test_the_users_answer_about_that_branch_lets_the_push_through(self):
         run = self.ready("Add the export and open a PR")
-        self.assertEqual(self.authorize(run, "push", "push main", "--target", "main").returncode, 0)
-        self.assertEqual(self.preflight(run).returncode, 1)  # the prompt is what asked for the PR
+        for quote, extra in (("push it when green", ("--target", "main")), ("push to main", ()),
+                             ("push, but not to main", ("--target", "main")),
+                             ("push it all, main included", ("--target", "main", "--quote-scope", "blanket"))):
+            self.assertEqual(self.authorize(run, "push", quote, *extra).returncode, 0)
+            self.assertEqual(self.preflight(run).returncode, 1, quote)
         for quote, extra in (("okay", ("--quote-scope", "blanket", "--target", "main")),
                              ("yes push it", ()), ("yes push", ("--target", "feat/x"))):
             self.assertEqual(self.authorize(run, "push", quote, *extra, source="answer").returncode, 0)
@@ -306,6 +318,14 @@ class DefaultBranchStopTests(Repo):
         self.assertEqual(r.returncode, 0, r.stderr)  # it names the action itself, as any quote may
         self.assertEqual(self.preflight(run).returncode, 1)
 
+    def test_a_prompt_naming_the_default_branch_for_that_target_lets_the_push_through(self):
+        task = "fix X, push to main, then open a PR for the docs"
+        run = self.ready(task)
+        self.authorize(run, "push", "push it when green")
+        self.assertEqual(self.preflight(run).returncode, 1)  # it does ask for a PR, so the words must settle it
+        self.assertEqual(self.authorize(run, "push", task, "--target", "main").returncode, 0)
+        self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
+
     def test_preflight_leaves_other_pushes_alone(self):
         run = self.ready("Ship discount codes")
         self.authorize(run, "push", "push it when green")
@@ -317,7 +337,7 @@ class DefaultBranchStopTests(Repo):
         self.git("checkout", "-q", "-b", "feat/export")
         self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
         # on a feature branch, a push authorized for the default branch is still a push to it
-        self.authorize(run, "push", "push to main", "--target", "main")
+        self.authorize(run, "push", "push it", "--target", "main")
         self.assertEqual(self.preflight(run).returncode, 1)
 
     def test_the_default_branch_comes_from_origin_head_or_the_profile(self):

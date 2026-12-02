@@ -112,15 +112,26 @@ ran. `act --action push|pr` repeats the binding check and stores `binding_ok` on
 `--data` on `act` (an authorization by the user's own words does not). `check` rejects an
 action with `binding_ok: false`.
 
-`preflight --action push` also exits 1 when the task or `--scope` text asks for a pull request
-("open a PR", "tạo PR") or for no merge or push ("don't merge", "no push to main", "không push
-thẳng lên master"), and the push would go to the default branch: the checked-out branch, or the
-target of the latest push authorization. The default branch is what `origin/HEAD` and the
-profile's `branches.default` (with `--data`) name, else `main` or `master`. To go on, push a
-feature branch, or ask the user and record the answer with `authorize --action push --source
-answer --target <branch> --question "…" --quote "…"` without `--quote-scope`; the question or the
-answer has to name the branch (an answer without a question may name the push instead). The phrase match is deliberately
-narrow, so it misses other wordings; only `preflight` checks it, not `act` or `check`.
+`preflight --action push` also exits 1 when the task or `--scope` text asks for a pull request or
+for no merge or push ("don't merge", "no push to main", "không push thẳng lên master"), and the push
+would go to the default branch: the checked-out branch, or the target of the latest push
+authorization. The default branch is what `origin/HEAD` and the profile's `branches.default` (with
+`--data`) name, else `main` or `master`.
+
+- A verb that asks for a PR ("open a PR", "tạo PR") counts only where it addresses the agent: at the
+  start of a clause or after a comma, "and", "then", "rồi" and the like. "As/via a PR" counts too. A
+  mention after "when", "where", "if", "khi" or "nếu" in the same clause is taken as a description.
+- A ban that lasts only until a condition ("don't push until tests pass") is not a ban.
+- "Fix X, push to main, then open a PR for the docs" does ask for a PR, so it stops until an
+  authorization says the words allow pushing `main`, as below.
+
+To go on, push a feature branch, or record words that allow the push, with `--target <branch>` and
+without `--quote-scope`: the request itself when it names the branch without negating it
+(`--source prompt`), or the user's answer to your question (`--source answer --question "…"`), where
+the question or the answer names the branch (an answer may name the push instead). This is a word
+match: a request that names the branch for another reason ("open a PR into main") also passes when
+quoted that way, so quote the request for a push only when it asks for one. Only `preflight` checks
+this, not `act` or `check`.
 
 `run ready [RUN]` exits 0 only when the release preconditions hold: every gate except G7 is
 PASS or a justified NOT_APPLICABLE, every AC is met, no open or disputed finding of medium
