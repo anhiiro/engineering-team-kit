@@ -26,7 +26,10 @@ commands refuse (exit 2). An explicit path must lie inside the repo's real `.etk
   into the gate, so the number in the ledger is not typed by hand. `check` warns about G3/G4
   `PASS` commands that were not recorded this way (a warning, so older ledgers still
   validate). `exec` is deliberately not in any skill's `allowed-tools`: it runs arbitrary
-  commands, so pre-approving it would skip the permission prompt. Expect to be asked.
+  commands, so pre-approving it would skip the permission prompt. Expect to be asked. When it
+  can't be approved (a headless session), run the command directly and record what you saw with
+  `run command add G3 G4 --type test --cmd "<cmd>" --exit N --tail "<last output line>"`; `check`
+  then warns that the exit code is self-reported.
 - "It compiles" is not G3. "The developer said it works" is not evidence: re-run it
   or have QA run it.
 - Pre-existing failures are recorded as such (test name + proof it fails on the base

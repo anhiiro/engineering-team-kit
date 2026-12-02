@@ -107,10 +107,21 @@ that says the ledger was skipped means the run did not follow this skill.
 ## When `exec` isn't approved
 
 `etk.sh exec` is deliberately not pre-approved, so a non-interactive session can't use it. Run
-the command directly, set the gate `BLOCKED` (`run gate set G3 --status BLOCKED --evidence
-"exec not approved; ran <cmd> directly, exit N"`), and say so in the report. Never mark it
-`PASS` without a recorded command, and don't skip the other ledger commands (`ac set`,
-`finding add`, `gate set`, `phase`): only `exec` needs approval.
+the test command directly with Bash (the user's own permissions apply to it), then record what you
+saw: `run command add G3 G4 --type test --cmd "<cmd>" --exit N --tail "<last output line>"`. The
+ledger marks it self-reported and `check` says so; say so in the report too. Never record a
+command you didn't run or an exit code you didn't see. If the command can't run at all, set the
+gate `BLOCKED` with the reason. Don't skip the other ledger commands (`ac set`, `finding add`,
+`gate set`, `phase`): only `exec` needs approval.
+
+## A tiny run, in about six calls
+
+`run init … --complexity tiny` · `run ac set` (one or two ACs) · implement and test ·
+`run command add G3 G4 …` (or `exec`) · `run gate set G1 G2 G3 G4 --status PASS --evidence "…"`
+(the evidence names the diff and the test result; G2 is your self-review) ·
+`run gate set G5 G7 --status NOT_APPLICABLE --evidence "<why>"` · `run gate set G6 --status PASS
+--evidence "<what you looked at>"` · `run close --outcome COMPLETE`. A risk tag means a fresh
+reviewer, not a self-review, for G2.
 
 ## Stop conditions
 
