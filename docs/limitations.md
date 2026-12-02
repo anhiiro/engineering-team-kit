@@ -74,6 +74,10 @@ Honest list. If one of these bites you, an issue is welcome.
   `guard-python` in the plugin data dir; delete that file to force a fresh search). A cached
   interpreter must answer through a handshake from `guard.py` itself, which catches a stale or
   nonsense cache. It is not proof against code that deliberately plants a program imitating it.
+- **Only some launchers are looked through.** The command behind `uv run`, `poetry run`,
+  `pipenv run`, `pdm run`, `hatch run`, `rye run`, `pipx run` and `conda`/`mamba run` is checked
+  like any other. `uvx`, `npx`, `npm exec`, `pnpm exec`, `bundle exec`, `pixi run`, `direnv exec`
+  and `nix develop -c` are not, and neither is code passed to `python -c`.
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
   or any `etk run` subcommand that writes (they may run `check`, `render`, `status`, `latest`,

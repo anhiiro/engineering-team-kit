@@ -728,7 +728,10 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
     if run is not None and run[0] == k:
         return run[1]
     w = words[k]
-    module = w[2:] if w.startswith("-m") else w if k and re.fullmatch(r"-[A-Za-z]*m", words[k - 1]) else ""
+    if w.startswith(("-m", "--module=")):
+        module = w[2:] if w[1] == "m" else w[len("--module="):]
+    else:
+        module = w if k and re.fullmatch(r"-[A-Za-z]*m|--module", words[k - 1]) else ""
     name = module.rsplit(".", 1)[-1] + ".py"
     return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
 
@@ -736,15 +739,18 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
 def launched(words: list[str]) -> list[list[str]]:
     """The commands `uv run`, `poetry run` and the like may start. An option can take the next word as its
     value, so every word that follows an option is tried too, up to the first that can't be a value."""
-    if not words or os.path.basename(words[0]) not in LAUNCHERS or "run" not in words[1:]:
+    prog = os.path.basename(words[0]) if words else ""
+    if prog not in LAUNCHERS:
         return []
     found = []
-    for k in range(words.index("run", 1) + 1, len(words)):
-        if words[k].startswith("-"):
-            continue
-        found.append(words[k:])
-        if not words[k - 1].startswith("-") or words[k - 1] == "--":
-            break
+    for run in (i for i, w in enumerate(words) if i and w == "run"):  # `uv --directory run run x`: try each
+        for k in range(run + 1, len(words)):
+            if words[k].startswith("-"):
+                continue
+            first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
+            found.append([first, *words[k + 1:]])
+            if not words[k - 1].startswith("-") or words[k - 1] == "--":
+                break
     return found
 
 
