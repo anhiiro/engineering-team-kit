@@ -5,8 +5,11 @@ checked, it isn't a finding yet. Investigate more or drop it.
 
 ## Format
 
-Reviewers return findings as a JSON array in a fenced block (the Lead copies them
-into the ledger):
+Reviewers return findings as a JSON array in a fenced block. The Lead saves it to a file and runs
+`run finding import --file F.json --source-review ROLE --cycle N`, which records all of them or none.
+In a re-review, an entry whose `id` the ledger already has only sets that finding's `status` (and
+`resolution`, where a note on a reopened finding goes too): `{"id": "R1-003", "status": "verified"}` is
+enough, and any other field it repeats must be unchanged. New problems get new ids.
 
 ```json
 [
@@ -29,6 +32,8 @@ into the ledger):
   security pass, `L` Lead. `R1-003` = reviewer, cycle 1, third finding. IDs never get
   reused, so a re-review that finds a new problem gives it a new number.
 - `location`: `path:line`, or `path` + symbol, or a URL + selector for UI.
+  `location`, `expected`, `actual` and `remediation` carry the content itself: a pointer such as
+  "see review" or "see tech-writer report" is refused.
 - `evidence`: the thing that makes it checkable: a failing command, a code quote, a
   screenshot reference, or exact reproduction steps.
 - `category`: a short stable slug (`correctness`, `security`, `regression`, `missing-test`, `convention`,

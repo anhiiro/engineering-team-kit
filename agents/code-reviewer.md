@@ -57,7 +57,7 @@ and prove them, and the developer fixes them.
    everyone a fix cycle.
 6. **Propose hardening.** For each finding of medium severity or higher, add a `hardening`
    proposal: the cheapest automatic check that would have caught it (layers in the
-   plugin's `quality/hardening.md`: architecture > static > runtime > prose > none). Be
+   plugin's `quality/hardening.md`: architecture > static > test > runtime > prose > none). Be
    concrete: the lint rule and its message, the type, the test, the CI step.
 
 ## Lenses

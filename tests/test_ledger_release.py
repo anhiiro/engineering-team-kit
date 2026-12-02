@@ -609,7 +609,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.write(run, led)
         self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
         self.auth_profile(run, "commit")
-        self.etk("act", "--action", "commit", "--exit", "0", str(run))
+        self.etk("act", "--action", "commit", "--ref", "HEAD", "--exit", "0", str(run))
         self.assertIn("G7: NOT_APPLICABLE but 1 release action", self.check(run).stdout)
 
     def test_malformed_release_fields_report_instead_of_crash(self):
@@ -1191,6 +1191,243 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn(f"{first.name} is also active", r.stderr)
         self.assertNotIn("is also active", self.etk("ready", str(first)).stderr)
 
+
+    # --- findings -------------------------------------------------------------------------
+
+    FINDING = {"id": "R1-001", "severity": "high", "category": "correctness", "location": "src/total.ts:42",
+               "evidence": "applyDiscount() runs before tax; returns 90.00", "expected": "total 99.00",
+               "actual": "total is 90.00", "remediation": "tax the pre-discount subtotal", "status": "open",
+               "hardening": {"layer": "test", "proposal": "table of discount x tax cases"}}
+
+    def add_finding(self, run, *extra, **fields):
+        base = {"severity": "low", "location": "https://example.com/cart", "evidence": "the loop never ends when n is 0",
+                "expected": "stops", "actual": "hangs", "remediation": "guard n", **fields}
+        return self.etk("finding", "add", *[x for k, v in base.items() for x in (f"--{k}", v)], *extra, str(run))
+
+    def import_findings(self, run, items, *extra):
+        f = self.dir / "findings.json"
+        f.write_text(json.dumps(items))
+        return self.etk("finding", "import", "--file", str(f), "--source-review", "reviewer", "--cycle", "0",
+                        *extra, str(run))
+
+    def test_finding_import_records_the_reviewers_list_with_its_source(self):
+        run, _ = self.init()
+        second = {k: v for k, v in self.FINDING.items() if k not in ("id", "hardening")}
+        r = self.import_findings(run, [self.FINDING, {**second, "parent_finding": "R1-001"}])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.ledger(run)["findings"]
+        self.assertEqual([f["id"] for f in got], ["R1-001", "F2"])
+        self.assertEqual({(f["source_review"], f["cycle"]) for f in got}, {("reviewer", 0)})
+        self.assertEqual((got[0]["hardening"]["layer"], got[1]["parent_finding"]), ("test", "R1-001"))
+        self.assertIn("| reviewer c0 | `src/total.ts:42` |", self.etk("render", str(run)).stdout)
+
+    def test_finding_import_is_all_or_nothing(self):
+        run, _ = self.init()
+        good = {**self.FINDING, "id": "R1-009"}
+        before = (run / "gates.json").read_text()
+        for bad in ({**self.FINDING, "severity": "huge"}, {**self.FINDING, "actual": "see review"},
+                    {**self.FINDING, "evidence": "short"}, {**self.FINDING, "parent_finding": "NOPE"},
+                    {**self.FINDING, "accepted_by_user": True}, {**self.FINDING, "location": 4},
+                    {**self.FINDING, "hardening": {"layer": ["x"], "proposal": "y"}},
+                    {**self.FINDING, "status": "wont_fix"}, good, "text", {"id": "R1-002"}):
+            r = self.import_findings(run, [good, bad])
+            self.assertEqual(r.returncode, 2, (bad, r.stdout))
+            self.assertIn("nothing was imported", r.stderr, bad)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual(self.import_findings(run, {"findings": []}).returncode, 2)
+        for args in (["--file", "missing.json", "--source-review", "r", "--cycle", "0"], ["--file", "x.json"]):
+            self.assertEqual(self.etk("finding", "import", *args, str(run)).returncode, 2, args)
+        self.assertEqual(self.import_findings(run, [good], "--severity", "low").returncode, 2)
+
+    def test_finding_import_applies_a_re_reviews_statuses(self):
+        run, _ = self.init()
+        self.assertEqual(self.import_findings(run, [self.FINDING]).returncode, 0)
+        new = {**self.FINDING, "id": "R2-001"}
+        verified = {**self.FINDING, "status": "verified"}  # a reviewer may repeat the finding as it stands
+        r = self.import_findings(run, [verified, new])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("status updated: R1-001 verified", r.stdout)
+        got = self.ledger(run)["findings"]
+        self.assertEqual([(f["id"], f["status"]) for f in got], [("R1-001", "verified"), ("R2-001", "open")])
+        short = {"id": "R1-001", "status": "invalid", "resolution": "the cited line is never reached"}
+        self.assertEqual(self.import_findings(run, [short]).returncode, 0)
+        f = self.ledger(run)["findings"][0]
+        self.assertEqual((f["status"], f["resolution"], f["actual"]),
+                         ("invalid", short["resolution"], self.FINDING["actual"]))
+        before = (run / "gates.json").read_text()
+        open_ = {"id": "R2-001", "status": "open"}
+        for bad in ({**open_, "severity": "low"}, {**open_, "actual": "something else happens"},
+                    {**open_, "parent_finding": "R1-001"}, {**open_, "hardening": {"layer": "prose", "proposal": "y"}},
+                    {**open_, "accepted_by_user": True}, {"id": "R2-001"}, {**open_, "status": "done"},
+                    {**open_, "status": "disputed"}):
+            r = self.import_findings(run, [{**new, "id": "R3-001"}, bad])
+            self.assertEqual(r.returncode, 2, (bad, r.stdout))
+            self.assertIn("nothing was imported", r.stderr, bad)
+            self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual(self.import_findings(run, [open_, open_]).returncode, 2)  # one verdict per id
+        self.assertNotIn("accepted_by_user", before)
+
+    def test_finding_rejects_placeholders_and_unknown_parents_when_written(self):
+        run, _ = self.init()
+        for key in ("location", "expected", "actual", "remediation"):
+            for text in ("see review", "See tech-writer report.", "see the tech-writer report for the details", "n/a", " "):
+                r = self.add_finding(run, **{key: text})
+                self.assertEqual(r.returncode, 2, (key, text, r.stdout))
+        self.assertEqual(self.add_finding(run, "--parent-finding", "F9").returncode, 2)
+        self.assertEqual(self.add_finding(run).returncode, 0)
+        self.assertEqual(self.etk("finding", "update", "--id", "F1", "--actual", "see review", str(run)).returncode, 2)
+        self.assertEqual(self.etk("finding", "update", "--id", "F1", "--parent-finding", "F1", str(run)).returncode, 2)
+        self.assertEqual(self.add_finding(run, "--parent-finding", "F1").returncode, 0)
+        # an old ledger that already holds a placeholder still passes check
+        led = self.ledger(run)
+        led["findings"][0]["actual"] = "see review"
+        self.write(run, led)
+        self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
+
+    def test_finding_warns_about_a_missing_path_or_a_future_cycle(self):
+        run, _ = self.init()
+        (self.dir / "here.py").write_text("x = 1\n")
+        for location in ("here.py:1", "https://example.com/a/b.html", "checkout page, total row"):
+            r = self.add_finding(run, location=location)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), location)
+        r = self.add_finding(run, "--cycle", "2", location="gone/away.py:3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("gone/away.py does not exist", r.stderr)
+        self.assertIn("--cycle 2 is past the ledger's 0 cycle(s)", r.stderr)
+
+
+    def test_spawns_get_ids_and_show_in_the_report(self):
+        run, led = self.init()
+        led["cycles"] = 2
+        led["spawns"] = [{"role": "scout", "model": "haiku", "at": "2026-01-01T00:00:00"}]  # an older record
+        self.write(run, led)
+        self.assertEqual(self.etk("spawn", "--role", "developer", "--model", "sonnet", str(run)).returncode, 0)
+        r = self.etk("spawn", "--role", "developer", "--model", "sonnet", "--cycle", "1", "--agent-id", "a42",
+                     "--resumed", str(run))
+        self.assertIn("spawn S3", r.stdout)
+        got = self.ledger(run)["spawns"][1:]
+        self.assertEqual([(x["id"], x["cycle"], x["resumed"], x.get("agent_id")) for x in got],
+                         [("S2", 2, False, None), ("S3", 1, True, "a42")])
+        out = self.etk("render", str(run)).stdout
+        self.assertIn("| — | scout | haiku | — | — | no |", out)
+        self.assertIn("| S3 | developer | sonnet | 1 | a42 | yes |", out)
+
+    def test_an_approved_extension_moves_the_cycle_limit_everywhere(self):
+        run, led = self.init("--max-cycles", "2")
+        led.update(cycles=1, phase="review")
+        self.write(run, led)
+        out = self.etk("phase", "implement", str(run)).stdout
+        self.assertIn("LAST CYCLE: 2/2", out)
+        self.assertIn("LAST CYCLE: 2/2", self.etk("status", str(run)).stdout)
+        r = self.etk("decide", "--id", "D1", "--level", "L3", "--question", "one more cycle?", "--status", "approved",
+                     "--answer-quote", "yes, one more", "--extend-cycles", "3", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = self.etk("status", str(run)).stdout
+        self.assertIn("cycle 2/3", out)
+        self.assertNotIn("LAST CYCLE", out)
+        self.assertIn("**Cycles:** 2/3", self.etk("render", str(run)).stdout)
+        self.assertNotIn("exceeds max_cycles", self.check(run).stdout)
+        led = self.ledger(run)
+        led["cycles"] = 4
+        self.write(run, led)
+        self.assertIn("OVER THE CYCLE LIMIT: 4/3", self.etk("status", str(run)).stdout)
+        self.assertIn("exceeds max_cycles=3", self.check(run).stdout)
+
+    def test_a_planner_decision_keeps_its_source_and_tag(self):
+        run, _ = self.init()
+        r = self.etk("decide", "--id", "D3", "--level", "L2", "--question", "skip auth | for self-login?",
+                     "--source", "planner", "--tag", "security", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.etk("decide", "--id", "D3", "--status", "approved", str(run)).returncode, 0)
+        d = self.ledger(run)["decisions"][0]
+        self.assertEqual((d["source"], d["tag"]), ("planner", "security"))
+        self.assertIn("| D3 | L2 | approved | planner | security | skip auth \\| for self-login? |",
+                      self.etk("render", str(run)).stdout)
+        self.assertEqual(self.etk("decide", "--id", "D3", "--tag", "style", str(run)).returncode, 2)
+
+    def test_note_add_appends_a_note(self):
+        run, _ = self.init()
+        self.assertEqual(self.etk("note", "add", "--text", "resumed after a crash", str(run)).returncode, 0)
+        self.assertEqual(self.ledger(run)["notes"], ["resumed after a crash"])
+        for text in ("ok", "x" * 2001):
+            self.assertEqual(self.etk("note", "add", "--text", text, str(run)).returncode, 2)
+
+    def test_a_successful_commit_needs_a_ref_git_knows(self):
+        run = self.ship_run()
+        self.auth_profile(run, "commit")
+        act = ["act", "--action", "commit", "--exit"]
+        for ref in ([], ["--ref", " "], ["--ref", "deadbeef"], ["--ref", "--all"], ["--ref=--all"]):
+            r = self.etk(*act, "0", *ref, str(run))
+            self.assertEqual(r.returncode, 2, (ref, r.stdout))
+        self.assertEqual(self.ledger(run)["actions"], [])
+        self.assertEqual(self.etk(*act, "1", str(run)).returncode, 0)  # a commit a hook rejected
+        head = git(self.dir, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(self.etk(*act, "0", "--ref", head[:8], str(run)).returncode, 0)
+        self.assertEqual(self.ledger(run)["actions"][-1]["ref"], head)
+        r = self.etk(*act, "0", "--ref", "gone123", "--force-record", str(run))  # a past event, e.g. rebased away
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger(run)["actions"][-1]["ref"], "gone123")
+
+    def test_checking_a_commit_ref_starts_no_configured_program(self):
+        run = self.ship_run()
+        self.auth_profile(run, "commit")
+        (self.dir / "tracked.txt").write_text("x\n")
+        git(self.dir, "add", "tracked.txt")
+        marker = self.dir / "fsmonitor-ran"
+        hook = self.dir / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        git(self.dir, "config", "core.fsmonitor", str(hook))
+        for ref, code in ((":tracked.txt", 2), ("HEAD:tracked.txt", 2), (":/init", 2), ("HEAD", 0)):
+            r = self.etk("act", "--action", "commit", "--exit", "0", "--ref", ref, str(run))
+            self.assertEqual(r.returncode, code, (ref, r.stdout + r.stderr))
+            self.assertFalse(marker.exists(), ref)
+
+    def test_an_opened_pr_needs_its_url_and_base(self):
+        run = self.ship_run()
+        r = self.etk("authorize", "--action", "pr", "--source", "prompt", "--quote", "open the PR", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        act = ["act", "--action", "pr", "--target", "feat", "--exit"]
+        url = ["--url", "https://example.com/pr/1"]
+        for extra, missing in (([], "--url and --base"), (url, "--base"), (["--base", "main"], "--url"),
+                               ([*url, "--base", "  "], "--base")):
+            r = self.etk(*act, "0", *extra, str(run))
+            self.assertEqual(r.returncode, 2, (extra, r.stdout))
+            self.assertIn(f"needs {missing}", r.stderr)
+        self.assertEqual(self.etk(*act, "1", str(run)).returncode, 0)
+        self.assertEqual(self.etk(*act, "0", *url, "--base", "main", str(run)).returncode, 0)
+        self.assertEqual(self.etk(*act, "0", "--force-record", str(run)).returncode, 0)
+
+    def test_run_flag_is_an_alias_for_the_run_directory(self):
+        first, _ = self.init("--kind", "build")
+        self.assertEqual(self.etk("init", "zz newer task").returncode, 0)
+        for cmd in (["status"], ["render"], ["check"], ["phase", "plan"], ["note", "add", "--text", "kept here"],
+                    ["ac", "set", "--id", "AC-1", "--text", "first criterion"],
+                    ["gate", "set", "G2", "--status", "BLOCKED", "--evidence", "no reviewer available"],
+                    ["spawn", "--role", "scout", "--model", "haiku"]):
+            r = self.etk(*cmd, "--run", str(first))
+            self.assertEqual(r.returncode, 0, (cmd, r.stderr))
+        led = self.ledger(first)
+        self.assertEqual((led["phase"], led["notes"], len(led["spawns"])), ("plan", ["kept here"], 1))
+        r = self.etk("status", "--run", str(first), str(first))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("once", r.stderr)
+
+    def test_phase_history_carries_the_cycle_and_render_shows_it(self):
+        run, led = self.init()
+        self.assertEqual(led["phase_history"][0]["cycle"], 0)
+        for phase in ("implement", "review", "implement"):
+            self.assertEqual(self.etk("phase", phase, str(run)).returncode, 0)
+        self.assertEqual(self.etk("close", "--outcome", "BLOCKED", "--reason", "waiting", str(run)).returncode, 0)
+        self.assertEqual([h["cycle"] for h in self.ledger(run)["phase_history"]], [0, 0, 0, 1, 1])
+        out = self.etk("render", str(run)).stdout
+        self.assertIn("- review · cycle 0 · ", out)
+        self.assertIn("- implement · cycle 1 · ", out)
+        led = self.ledger(run)
+        led["phase_history"] = [{"phase": "intake", "at": "2026-01-01T00:00:00"}]  # an older ledger
+        self.write(run, led)
+        self.assertIn("- intake · cycle — · 2026-01-01T00:00:00", self.etk("render", str(run)).stdout)
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,7 +98,8 @@ etk run authorize --action deploy --target staging --source prompt \
   only if it also says release or tag. Otherwise ask at the planning gate.
 - Record each step with `etk run act --action push|pr|merge|tag --target … --ref …
   --url … --exit <code>`; add `--data DATA` for push and pr, which re-checks the binding
-  as an audit after the fact.
+  as an audit after the fact. An opened PR needs `--url` (the compare URL if the user opens it)
+  and `--base`.
 
 ## 4. Deploy
 
