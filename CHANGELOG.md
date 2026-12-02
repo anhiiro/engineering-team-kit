@@ -17,7 +17,11 @@ All notable changes to this plugin. Versions follow semver; the version in
   sizing is lean/full everywhere, `core.md` holds the safety rules, `routing.md` says who is
   spawned, and the G7 command reference moved from `quality/gates.md` to `docs/release-ledger.md`.
   Docs no longer mention the removed `build`/`fix` commands. No CLI verb or flag was removed.
-- Evals: four new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
+- Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
+  from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
+  self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.
+  `--mode` and small/medium/large still work.
+- Evals: five new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
 
 ## 0.7.0
 

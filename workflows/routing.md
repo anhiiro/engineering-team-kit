@@ -1,17 +1,23 @@
 # Routing: how much team does this task need?
 
 Delegation has a real cost: every subagent re-reads files, and every handoff loses
-detail. Default to **lean**. Pick the mode once after discovery and write it in the
-ledger (`run init --mode lean|full --risk <tags>`). Move up if the work turns out riskier;
-never move down to skip a gate. The old names still work: small and medium mean lean,
-large means full.
+detail. Decide two things separately, once, after discovery, and write both in the ledger
+(`run init --complexity tiny|standard|large --risk <tags>`):
+
+- **Complexity** decides who does the work: `tiny` the Lead alone, `standard` a developer,
+  `large` file-disjoint workstreams.
+- **Risk** decides how hard it is checked: no tag is **lean**, a tag is **full**.
+
+Size never lowers risk: a one-line change to an auth check is tiny and full. Move up if the
+work turns out bigger or riskier; never move down to skip a gate. The old names still work:
+small and medium mean lean, large means full.
 
 ## Lean (default)
 
 implement → one independent review → real tests → report.
 
 - **Tiny change** (1–2 files, under ~50 lines, obvious, with a test): the Lead alone,
-  self-review of the diff, no subagents.
+  self-review of the diff, no subagents. Only without a risk tag.
 - **Anything else**: Lead writes the ACs and a brief, `developer` implements with tests, one
   fresh `code-reviewer` reads the diff, the review loop runs, tests run for real.
   `scout` first only if the area is unfamiliar. `qa-engineer` only when test design is
@@ -22,8 +28,9 @@ implement → one independent review → real tests → report.
 
 Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`, including user input
 going into SQL, shell or HTML) or when the user asks for it. Don't skip the tag because the
-change is small. Everything in lean, plus a second `code-reviewer` with `lens: security` in
-parallel with the first, and every gate G1–G6 with evidence. A task that crosses
+change is small. Everything in lean except the tiny-change shortcut: even a one-line diff gets
+a fresh `code-reviewer`, plus a second one with `lens: security` in parallel, and every gate
+G1–G6 with evidence. `check` rejects a self-review in G2 on a risk-tagged run. A task that crosses
 several independent modules may also split into file-disjoint workstreams
 (`workflows/parallel.md`). If it can't be split, run the rounds one after another.
 
