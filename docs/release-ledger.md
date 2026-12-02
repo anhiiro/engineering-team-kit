@@ -14,6 +14,8 @@ etk.sh run phase release                         # intake|implement|review|test|
 etk.sh run ready                                 # exit 0 only when a release step may run now
 etk.sh run authorize --action merge --source prompt --quote "merge it when green" [--target main] [--condition pass]
 etk.sh run authorize --action push --source profile --data "${CLAUDE_PLUGIN_DATA}"
+etk.sh run authorize --action push --source answer --quote "do all of it yourself" --quote-scope blanket
+etk.sh run authorize --action push --source answer --question "Push main to origin?" --quote "ok" --target main
 etk.sh run preflight --action push|pr --data "${CLAUDE_PLUGIN_DATA}"   # right before git push / gh pr create
 etk.sh run act --action merge --target main --ref abc123 --url <pr> --command "gh pr merge 12" --exit 0
 etk.sh run act --action deploy --target web-eu --production --data "${CLAUDE_PLUGIN_DATA}" --exit 0
@@ -73,7 +75,7 @@ full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--
 a past event without them. These rules, like the finding rules, apply at write time only.
 
 Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
-`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`),
+`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`, `question`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
 `gates_ok`, and for push/pr `binding_ok`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
 `--source profile` authorization was checked against). Actions:
@@ -87,6 +89,27 @@ the developer runs `profile confirm` here. A `--data` that is not a plugin data 
 repository (git or svn work tree), is refused (exit 2) by `authorize`, `preflight`, `act` and every
 `profile` command whenever it is given, also for an action authorized by the user's own words.
 
+A `prompt` or `answer` authorization for `push`, `pr`, `merge`, `tag`, `deploy` or `rollback` is
+refused unless the quote names the action (`push`/`đẩy`, `PR`/`pull request`/`merge
+request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`hoàn tác`; `release`,
+`phát hành` and `ship` count for all of them; a few close forms too; `commit` names no push) or the `--target`. A general
+permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
+`render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
+passes it.
+
+With `--source answer`, `--question` stores what was asked, `render` shows it, and a short answer
+("ok", "có") is accepted when the question names the action or target. With a question, the quote must either name the step without
+negating it or be a plain yes (`ok`, `okay`, `oke`, `yes`, `y`, `yep`, `sure`, `go ahead`, `do it`,
+`proceed`, `approved`, `có`, `co`, `ừ`, `uh`, `được`, `duoc`, `đồng ý`, `dong y`, `làm đi`, `lam di`,
+`ok luôn`, `dạ`, `vâng`, `oki`, `okie`, `yeah`, `yup`, `go`, `sounds good`, `lgtm`, `làm luôn (đi)`,
+`triển khai đi` and their unaccented forms, alone or followed by punctuation, `nhé`, `nha`, `ạ`,
+`please`, `em`, `anh`, `chị`, `bạn`); anything else ("wait", "để sau",
+"ok but not main") is refused.
+
+A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every source
+and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
+production deploy rule below is unchanged by it.
+
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr
 create`: it exits 0 only when `ready` holds, a push/pr authorization is recorded, and a
 profile-authorized one still matches the checkout, the origin and push URLs and the git settings
@@ -96,6 +119,30 @@ ran. `act --action push|pr` repeats the binding check and stores `binding_ok` on
 (also with `--force-record`); a push/pr whose authorization comes from the profile needs
 `--data` on `act` (an authorization by the user's own words does not). `check` rejects an
 action with `binding_ok: false`.
+
+`preflight --action push` also exits 1 when the task or `--scope` text asks for a pull request or
+for no merge or push ("don't merge", "no push to main", "không push thẳng lên master"), and the push
+would go to the default branch: the checked-out branch, or the target of the latest push
+authorization. The default branch is what `origin/HEAD` and the profile's `branches.default` (with
+`--data`) name, else `main` or `master`.
+
+- A verb that asks for a PR ("open a PR", "tạo PR") counts only where it addresses the agent: at the
+  start of a clause, after a comma, "and", "then", "rồi" and the like, or after a request such as "can
+  you", "I need you to", "you should", "giúp mình", "bạn". "As/via a PR" counts too. A mention after
+  "where", "when", "if", "khi" or "nếu" in the same clause is taken as a description, except "when
+  you…", "if you…" and "when done/finished".
+- A ban that lasts only until a condition ("don't push until tests pass") is not a ban.
+- "Fix X, push to main, then open a PR for the docs" does ask for a PR, so it stops until an
+  authorization says the words allow pushing `main`, as below.
+
+To go on, push a feature branch, or record words that allow the push, with `--target <branch>` and
+without `--quote-scope`: the part of the request that names both the push and the branch without
+negating them (`--source prompt`), or the user's answer to your question (`--source answer --question "…"`), where
+the answer names the branch or the push without negating it, or is a plain yes to a question naming
+the branch. A quote that
+itself asks for a PR or for no merge or push never clears the stop, so quote "push to main", not the
+whole sentence that also asks for a PR. This is a word match; only `preflight` checks it, not `act`
+or `check`.
 
 `run ready [RUN]` exits 0 only when the release preconditions hold: every gate except G7 is
 PASS or a justified NOT_APPLICABLE, every AC is met, no open or disputed finding of medium

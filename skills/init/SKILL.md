@@ -40,8 +40,8 @@ Don't copy them from memory.
 2. **Existing profile.** Run `profile show --brief --data DATA` and
    `profile missing --data DATA`.
    - If the argument is `reset`, say what will be replaced and that notes stay, ask once to
-     confirm, then run `profile unset` for `vcs`, `host`, `branches`, `commit`, `release`
-     and `deploy`, run `profile missing --data DATA` again, and go to step 3 with that list.
+     confirm, then run `profile unset` for `vcs`, `host`, `branches`, `commit`, `release`,
+     `deploy` and `models`, run `profile missing --data DATA` again, and go to step 3 with that list.
    - If a profile exists (the output is not `no workflow profile yet`), show it and ask one
      question: keep / change a field / reset. Reset: as above. Change a field: on a complete profile bound to this checkout, ask only
      about that field, then step 4, then steps 6 and 7. On a stale or incomplete profile, also

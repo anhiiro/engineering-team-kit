@@ -5,6 +5,17 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Release authorization: `authorize --source prompt|answer` for push, pr, merge, tag, deploy or
+  rollback now needs a quote that names the action (English or Vietnamese) or the target; a general
+  permission needs `--quote-scope blanket`, which `render` shows. Write time only. With `--source
+  answer`, `--question` records what was asked, so a plain yes is enough.
+- `preflight --action push` stops a push of the default branch when the task or scope asked for a
+  pull request or for no merge or push; an authorization for that target quoting the request or an
+  answer that names the branch lets it through.
+- Workflow profile: optional `models.<role>` picks an agent's model for your own runs; the project
+  config wins. Setting it undoes the profile's confirmation, as any profile change does.
+- Docs: where there is no `gh`/`glab` (Bitbucket), a project's own PR script runs between
+  `preflight` and `act`, which records its URL and base. No adapter was added.
 - Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
   older ledgers keep their exit codes.
   - `run baseline record` and `run command baseline G4` compare a red regression run with the base

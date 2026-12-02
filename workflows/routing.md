@@ -46,7 +46,8 @@ several independent modules may also split into file-disjoint workstreams
 | `code-reviewer` | opus | finding real bugs needs the strongest reasoning |
 | `tech-writer` | opus | docs must be accurate |
 
-The project config can override any of these (`"models": {"developer": "sonnet"}`), and
+The project config (`"models": {"developer": "sonnet"}`) or the workflow profile
+(`models.<role>`) can override any of these, the project config winning, and
 the Lead then passes `model` when spawning. Where verification is expensive, spend there:
 one real run of the feature beats another review round that reads the same code.
 

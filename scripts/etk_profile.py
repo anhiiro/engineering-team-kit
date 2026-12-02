@@ -71,7 +71,9 @@ BOOLS = {"host.cli_authed", "commit.sign_off", "commit.gpg", "release.pr.draft",
 STRING_LISTS = {"branches.protected", "release.pr.reviewers", "release.pr.labels"}
 STRINGS = {"branches.default", "branches.base", "branches.name_pattern", "commit.ticket_pattern", "release.pr.base",
            "commit.language"}
-OBJECTS = {"vcs", "host", "branches", "commit", "release", "release.pr", "release.merge", "deploy"}
+OBJECTS = {"vcs", "host", "branches", "commit", "release", "release.pr", "release.merge", "deploy", "models"}
+MODEL_ROLES = ("scout", "qa-engineer", "developer", "ux-reviewer", "code-reviewer", "tech-writer")
+MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/@\[\]-]{1,80}$")
 TARGET_KINDS = {"command", "ci-on-merge", "ci-on-tag", "manual"}
 READ_ONLY_KEYS = {"schema", "project", "updated_at", "confirmed_at", "confirmed_hash"}
 SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
@@ -761,6 +763,12 @@ def validate(prof: dict) -> list[str]:
                         errs.append(f"{where}.{k} must be a string or null")
                 if t.get("kind") == "command" and not t.get("command"):
                     errs.append(f"{where}.command is required when kind is command")
+    models = prof.get("models")
+    for role, model in models.items() if isinstance(models, dict) else []:
+        if role not in MODEL_ROLES:
+            errs.append(f"models.{clip(role, 40)}: the role must be one of {', '.join(MODEL_ROLES)}")
+        elif not isinstance(model, str) or not MODEL_NAME.match(model):
+            errs.append(f"models.{role} must be a model name such as sonnet")
     memory = prof.get("memory")
     if memory is not None and not (isinstance(memory, list) and all(
             isinstance(m, dict) and isinstance(m.get("fact"), str) for m in memory)):
@@ -895,6 +903,9 @@ def brief(prof: dict, path: Path, ident: dict | None = None) -> list[str]:
         lines.append("deploy: " + ", ".join(shown) + (f", … {len(targets) - 4} more" if len(targets) > 4 else ""))
     else:
         lines.append("deploy: not decided")
+    models = prof.get("models")
+    if isinstance(models, dict) and models:  # on the deploy line, which is never dropped to fit five
+        lines[-1] += " · models: " + ", ".join(f"{r} {clip(models[r], 30)}" for r in sorted(models) if r in MODEL_ROLES)
     mem = prof.get("memory")
     if isinstance(mem, list) and mem:
         lines.append(f"memory: {len(mem)} note{'s' if len(mem) != 1 else ''}")

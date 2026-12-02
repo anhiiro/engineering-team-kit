@@ -54,6 +54,9 @@ follows these steps itself. Build and fix don't onboard. When you do, add this l
 
 ## Changing it later
 
+Optional, only when the user asks: `profile set models.<role> '"<model>"'` picks an agent's
+model for their runs (`routing.md`). It is a change like any other: confirm again.
+
 When the user changes a habit, update only that field with `set` and tell them in
 one line what changed. Any change to the profile undoes its confirmation: its `auto`
 settings count again only after the user sees `profile show --brief` and you run

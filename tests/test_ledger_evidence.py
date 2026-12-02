@@ -1,4 +1,4 @@
-"""Ledger version 2: structured baseline, weak evidence, reviewer references and review binding."""
+"""Ledger version 2: structured baseline, weak evidence, reviewer references."""
 from __future__ import annotations
 
 import json

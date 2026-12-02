@@ -43,6 +43,9 @@ etk run authorize --action deploy --target staging --source prompt \
 
 - Quote the user verbatim. "once review finds nothing and tests pass, deploy to staging" is
   permission to deploy staging, on the condition that the run passes.
+- Except for commit, the quote must name the action or the target. When you ask, name both in
+  the question and record it (`--source answer --question "…"`), so "ok" is enough. If a general
+  permission really covers it, add `--quote-scope blanket`; otherwise ask.
 - A bare "deploy" means the single non-production target. Production needs the user
   to name it, and its own authorization with `--target <that target>`.
 - If `profile show --brief` says "profile from a different checkout/remote; re-confirm",
@@ -76,7 +79,8 @@ etk run authorize --action deploy --target staging --source prompt \
 - Immediately before `git push` and before `gh pr create` / `glab mr create`, run
   `etk run preflight --action push|pr --data DATA`. It must exit 0 (it includes `ready`,
   and for a profile-authorized push or PR it re-checks the checkout, the origin and push URLs,
-  the git settings that decide where a push goes, and that a plain push goes to `origin`).
+  the git settings that decide where a push goes, and that a plain push goes to `origin`; it
+  also stops a default-branch push when the task asked for a PR or no merge).
   Tests run repo code between authorization and push, so the check at `act` time comes too late
   to stop a push. If it fails, do not push: show the reason, and ask for permission in the user's
   words or have the profile confirmed again. This is a step you run: the guard does not
@@ -89,7 +93,9 @@ etk run authorize --action deploy --target staging --source prompt \
   - GitHub: `gh pr create --base <base> --title … --body …` (add `--draft`,
     reviewers and labels if the profile sets them).
   - GitLab: `glab mr create` with the same fields.
-  - Bitbucket, or no signed-in CLI: print the compare URL for the user to open.
+  - Bitbucket, or no signed-in CLI: the project's own PR script, if it has one, run under
+    normal permissions between `preflight --action pr` and `act` (record its `--url` and
+    `--base`); otherwise print the compare URL for the user to open.
 - `integrate: merge`: only with merge permission, using `merge.method`, after CI if
   `wait_ci` is set. Delete the branch only if `merge.delete_branch` is set.
 - Tag only when a deploy target is `ci-on-tag` or the user asked. Pick the version

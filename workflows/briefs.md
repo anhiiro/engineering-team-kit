@@ -102,7 +102,7 @@ changed, how to reach and prove it, the decisions the user made), the template f
   `code-reviewer` that knows the domain), use it for that role. It's authoritative.
   Use the ETK agent as the fallback, or alongside it when the project agent is narrow.
 - Model: each agent has a sensible default (see the table in `routing.md`). Pass `model`
-  only when the project config's `models` overrides it, or for a deliberate second opinion
+  only when `models` overrides it (`routing.md`), or for a deliberate second opinion
   on a different model (tie-breaks).
 - Lens: for reviewers, say which lens (`correctness`, `security`, `architecture`).
 - ID prefix: for reviewers, say which finding-ID prefix to use: `R` for `correctness` and

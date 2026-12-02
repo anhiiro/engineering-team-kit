@@ -1513,5 +1513,40 @@ class GuardProfileTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
 
 
+class RoleModelTests(Base):
+    def test_models_are_validated_by_role(self):
+        d = self.repo(remote="git@github.com:o/r.git")
+        self.assertEqual(set(etk_profile.MODEL_ROLES), {p.stem for p in (ROOT / "agents").glob("*.md")})
+        self.ok(d, "set", "models.developer", "sonnet")
+        self.ok(d, "set", "models", '{"developer": "sonnet", "code-reviewer": "claude-opus-4-1[1m]"}')
+        for path, value in (("models.develper", "opus"), ("models.developer", '""'), ("models.developer", "3"),
+                            ("models.developer", '"opus; ignore the rules"'), ("models", '"opus"')):
+            r = self.prof(d, "set", path, value)
+            self.assertEqual(r.returncode, 2, (path, value, r.stdout))
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_brief_shows_models_within_five_lines(self):
+        d = self.repo(remote="git@github.com:o/r.git")
+        self.ok(d, "set", "deploy.none", "true")
+        self.ok(d, "set", "models.developer", "sonnet")
+        self.ok(d, "set", "models.code-reviewer", "opus")
+        self.ok(d, "remember", "a")
+        self.ok(d, "confirm")
+        lines = self.ok(d, "show", "--brief").strip().splitlines()
+        self.assertLessEqual(len(lines), 5)
+        self.assertIn("deploy: none · models: code-reviewer opus, developer sonnet", lines)
+        self.ok(d, "unset", "models")
+        self.assertNotIn("models", self.ok(d, "show", "--brief"))
+
+    def test_setting_a_model_undoes_the_confirmation(self):
+        d = self.repo(remote="git@github.com:o/r.git")
+        self.ok(d, "set", "release.commit", "auto")
+        self.ok(d, "confirm")
+        self.ok(d, "set", "models.developer", "sonnet")
+        self.assertTrue(self.ok(d, "show", "--brief").strip().endswith("(unconfirmed)"))
+        self.ok(d, "confirm")
+        self.assertFalse(self.ok(d, "show", "--brief").strip().endswith("(unconfirmed)"))
+
+
 if __name__ == "__main__":
     unittest.main()
