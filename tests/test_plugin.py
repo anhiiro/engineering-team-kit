@@ -87,6 +87,36 @@ class PluginStructure(unittest.TestCase):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertTrue((ROOT / ref).exists(), f"{doc.relative_to(ROOT)} → missing {ref}")
 
+    def test_bare_workflow_and_quality_references_resolve(self):
+        # `workflows/x.md` and `quality/x.md` written without ${CLAUDE_PLUGIN_ROOT}/ must exist too.
+        for doc in PROSE:
+            for ref in re.findall(r"(?<![\w./-])((?:workflows|quality|conventions|templates)/[\w./-]+\.(?:md|json))", doc.read_text()):
+                with self.subTest(doc=doc.name, ref=ref):
+                    self.assertTrue((ROOT / ref).exists(), f"{doc.relative_to(ROOT)} -> missing {ref}")
+
+    def test_newest_run_is_the_same_in_discover_and_the_ledger(self):
+        # discover.py:previous_run and etk_run.py:latest_run each pick "the newest real run" and must agree.
+        import subprocess, sys, tempfile
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import discover, etk_run
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            for name in ("20260101-100000-old", "20260102-100000-new", "20990101-000000-future"):
+                (root / ".etk" / "runs" / name).mkdir(parents=True)
+                (root / ".etk" / "runs" / name / "gates.json").write_text("{}")
+            import os
+            cwd = os.getcwd()
+            os.chdir(root)
+            try:
+                a = discover.previous_run(root)
+                b = etk_run.latest_run()
+            finally:
+                os.chdir(cwd)
+            self.assertTrue(a and b)
+            self.assertEqual(Path(a).name, Path(b).name)
+            self.assertEqual(Path(b).name, "20260102-100000-new")
+
     def test_namespaced_names_exist(self):
         for doc in PROSE + [ROOT / "README.md"]:
             if not doc.exists():

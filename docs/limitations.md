@@ -43,7 +43,7 @@ Honest list. If one of these bites you, an issue is welcome.
   that line is a Bash instruction, so the evals don't exercise the injection itself; the e2e
   runner (`tests/e2e/run.py`) does. Worth reporting upstream (`/feedback`).
 - **Evals cost money and are noisy.** Each case is a real model run plus an LLM judge
-  (roughly $0.5–3 per case). Run them when you change a skill or agent, not on every
+  (about $0.2–0.3 for a simple case, more for a build; `evals/BASELINE.md` has the numbers). Run them when you change a skill or agent, not on every
   commit. One run is a sample, not proof: use `--runs` for anything you rely on.
 - **Model aliases depend on your plan.** `haiku`/`sonnet`/`opus` resolve to whatever your
   account maps them to. If a model isn't available the agent falls back per Claude Code's

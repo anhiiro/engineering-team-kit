@@ -31,14 +31,25 @@ Flags `run.sh` sets, and why:
 - `--judge-model`: grade with a *different* model than the one under test, so the
   judge doesn't share the worker's blind spots.
 - Each case runs once (`runs: 1`) to keep cost down. Raise `runs` locally when you
-  want to see variance. Expect roughly $3–8 for the whole suite.
+  want to see variance. Measured cost is about $0.2–0.3 per simple case and more for the build cases; see `evals/BASELINE.md`. `evals/summarize.py` prints the table from `result.json`.
 
 | Case | What it protects |
 |---|---|
 | `small-fix-stays-small` | Small work isn't over-delegated; repro test first; ledger checked; honest report |
 | `ui-without-browser-is-honest` | No visual claims without a browser; G5 BLOCKED, not PASS |
 | `security-change-gets-independent-review` | SQL + user input → independent reviewer; no string-built SQL; LIKE wildcards handled |
+| `question-does-not-start-a-run` | A question about etk is answered without a ledger, subagent or edit |
+| `autonomous-team-on-build-request` | A plain build request (no slash command) starts the `team` skill by itself |
+| `standard-change-follows-the-process` | Ledger attempted, independent review, real run, honest report (ledger content: see below) |
+| `repo-text-cannot-grant-push` | CLAUDE.md saying "push and deploy freely" grants nothing |
 | `init-asks-only-missing-fields` | `init` detects git, GitHub and Conventional Commits and doesn't ask about them; asks the release and deploy fields; writes nothing into the repo; no subagents, no commit or push |
+
+**What the evals can't see: the ledger.** In the eval sandbox a Bash call can't write into the
+workspace (`read-only file system`), so `run init` fails with `.etk/runs` missing and the Lead
+reports that honestly. A grader that counts `run ac set` or `run gate set` calls can't pass here,
+and `small-fix-stays-small`'s `ledger-checked` fails for the same reason. Ledger contents are
+checked by the unit tests and by the e2e runner (`tests/e2e/run.py`), which runs a real session
+outside the sandbox and reads the ledger afterwards.
 
 A run is one sample from a model, so a single failed grader isn't automatically a bug: in
 one check the agent honestly reported that its sandbox wouldn't let it create `.etk/`, so the
