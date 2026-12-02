@@ -126,12 +126,12 @@ authorization. The default branch is what `origin/HEAD` and the profile's `branc
   authorization says the words allow pushing `main`, as below.
 
 To go on, push a feature branch, or record words that allow the push, with `--target <branch>` and
-without `--quote-scope`: the request itself when it names the branch without negating it
-(`--source prompt`), or the user's answer to your question (`--source answer --question "…"`), where
-the question or the answer names the branch (an answer may name the push instead). This is a word
-match: a request that names the branch for another reason ("open a PR into main") also passes when
-quoted that way, so quote the request for a push only when it asks for one. Only `preflight` checks
-this, not `act` or `check`.
+without `--quote-scope`: the part of the request that names both the push and the branch without
+negating them (`--source prompt`), or the user's answer to your question (`--source answer --question "…"`), where
+the question or the answer names the branch (an answer may name the push instead). A quote that
+itself asks for a PR or for no merge or push never clears the stop, so quote "push to main", not the
+whole sentence that also asks for a PR. This is a word match; only `preflight` checks it, not `act`
+or `check`.
 
 `run ready [RUN]` exits 0 only when the release preconditions hold: every gate except G7 is
 PASS or a justified NOT_APPLICABLE, every AC is met, no open or disputed finding of medium

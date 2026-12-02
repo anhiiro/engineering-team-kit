@@ -852,17 +852,22 @@ def default_branches(raw_data: str | None) -> set:
     return names - {""} or {"main", "master"}
 
 
-def clears_default_push(au: dict, branch: str) -> bool:
+def clears_default_push(au: dict, branch: str, branches: set) -> bool:
     """The user's words allow pushing the default branch although the run asked otherwise: recorded for
-    that target, not as a blanket quote, and they name the branch (the request or an answer), or the
-    answer names the push or answers a question that names the branch."""
+    that target, not as a blanket quote, in a quote that doesn't itself ask for a PR or no merge or push.
+    The request has to name the push and the branch; an answer names the branch or the push, or answers a
+    question that names the branch."""
     if au.get("source") not in {"prompt", "answer"} or au.get("quote_scope") or not au.get("target") \
             or not same_target(str(au["target"]), branch, "push"):
         return False
     quote, name = fold(_text(au.get("quote"))), word(fold(branch))
+    if asks_off_default([quote], branches):
+        return False
+    if au["source"] == "prompt":
+        return affirms(quote, name) and affirms(quote, ACTION_WORDS["push"])
     if affirms(quote, name):
         return True
-    if au["source"] == "prompt" or REFUSAL.match(quote):
+    if REFUSAL.match(quote):
         return False
     return quote_names(quote, "push", branch) or bool(name.search(fold(_text(au.get("question")))))
 
@@ -879,7 +884,7 @@ def default_push_problem(led: dict, raw_data: str | None) -> str | None:
         return None
     scope = led.get("in_scope") if isinstance(led.get("in_scope"), list) else []
     asked = asks_off_default([x for x in [led.get("task"), *scope] if isinstance(x, str)], branches)
-    if not asked or any(clears_default_push(x, branch) for x in pushes):
+    if not asked or any(clears_default_push(x, branch, branches) for x in pushes):
         return None
     return (f"the task or scope says \"{asked}\", but this would push the default branch `{branch}` directly. "
             f"Push a feature branch and open the PR, or ask the user. If they say to push `{branch}`, record "

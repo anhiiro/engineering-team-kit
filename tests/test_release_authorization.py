@@ -323,7 +323,13 @@ class DefaultBranchStopTests(Repo):
         run = self.ready(task)
         self.authorize(run, "push", "push it when green")
         self.assertEqual(self.preflight(run).returncode, 1)  # it does ask for a PR, so the words must settle it
-        self.assertEqual(self.authorize(run, "push", task, "--target", "main").returncode, 0)
+        for quote, source in ((task, "prompt"), ("open a PR into main", "prompt"), ("main is the base", "prompt"),
+                              ("push it, but main is protected: don't merge", "prompt"),
+                              ("push to main but don't merge", "answer"), ("no, open a PR into main", "answer")):
+            r = self.authorize(run, "push", quote, "--target", "main", source=source)
+            self.assertEqual(r.returncode, 0, (quote, r.stderr))
+            self.assertEqual(self.preflight(run).returncode, 1, quote)
+        self.assertEqual(self.authorize(run, "push", "push to main", "--target", "main").returncode, 0)
         self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
 
     def test_preflight_leaves_other_pushes_alone(self):
