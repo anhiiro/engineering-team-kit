@@ -736,6 +736,32 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
     return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
 
 
+def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
+    """Shell text a launcher is given: the value of `-c`/`--call`, or a command word that is a whole command
+    line (`pixi run "git push"`). Only the launcher's own options and its command word count: what follows
+    the command (`jest -t "a > b"`) is that program's argument."""
+    found = []
+    while k < len(words):
+        w = words[k]
+        if w == "--":
+            k += 1
+            break
+        if not w.startswith("-"):
+            break
+        attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
+        if attached:
+            found.append(["sh", "-c", attached[1]])
+        elif prog in {"npx", "npm"} and w in {"-c", "--call"} and k + 1 < len(words):
+            found.append(["sh", "-c", words[k + 1]])
+            k += 1
+        elif w in LAUNCHER_VALUE_OPTS:
+            k += 1
+        k += 1
+    if k < len(words) and re.search(r"\s", words[k]):
+        found.append(["sh", "-c", " ".join(words[k:])])
+    return found
+
+
 def launched(words: list[str]) -> list[list[str]]:
     """The commands `uv run`, `npx`, `bundle exec` and the like may start. An option can take the next word
     as its value, so every word that follows an option is tried too, up to the first that can't be a value."""
@@ -743,35 +769,26 @@ def launched(words: list[str]) -> list[list[str]]:
     if prog not in LAUNCHERS and prog not in DIRECT_LAUNCHERS:
         return []
     found = []
-    for i, w in enumerate(words[:-1]):  # a shell string: `npx -c '...'`, `nix develop -c cmd args`
-        if prog == "nix" and w in {"-c", "--command"}:
-            found.append(words[i + 1:])
-        elif prog in SHELL_LAUNCHERS and w in {"-c", "--call", "--shell-mode"}:
-            found.append(["sh", "-c", words[i + 1]])
-    if prog in SHELL_LAUNCHERS:  # attached values, and any word that is itself a command line
-        for i, w in enumerate(words[1:], 1):
-            attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
-            if attached:
-                found.append(["sh", "-c", attached[1]])
-            elif re.search(r"\s", w) and (i == 1 or words[i - 1] in {"exec", "run", "x", "dlx", "--"}
-                                          or words[i - 1].startswith("-")):
-                found.append(["sh", "-c", " ".join(words[i:])])
+    if prog == "nix":
+        for i, w in enumerate(words[:-1]):
+            if w in {"-c", "--command"}:
+                found.append(words[i + 1:])
     if prog == "nix" and "run" in words:  # `nix run nixpkgs#git -- push`: the package names the program
         rest = words[words.index("run") + 1:]
         target = next((x for x in rest if "#" in x), None)
         if target is not None:
-            args = rest[rest.index("--") + 1:] if "--" in rest else []
+            args = rest[rest.index("--") + 1:] if "--" in rest else rest[rest.index(target) + 1:]
             found.append([target.rsplit("#", 1)[1].rsplit(".", 1)[-1], *args])
     anchors = [0] if prog in DIRECT_LAUNCHERS else []
     anchors += [i for i, w in enumerate(words) if i and w in LAUNCHERS.get(prog, ())]  # every one: it may be a value
     for run in anchors:
+        if prog in SHELL_LAUNCHERS:
+            found += shell_strings(prog, words, run + 1)
         for k in range(run + (2 if prog == "direnv" else 1), len(words)):  # `direnv exec DIR cmd`
             if words[k].startswith("-"):
                 continue
             first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
             found.append([first, *words[k + 1:]])
-            if prog in SHELL_LAUNCHERS and re.search(r"\s", first):  # `npx --package x "git push"`
-                found.append(["sh", "-c", " ".join([first, *words[k + 1:]])])
             if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]) and prog == "uv":
                 found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
             if not words[k - 1].startswith("-") or words[k - 1] == "--":
