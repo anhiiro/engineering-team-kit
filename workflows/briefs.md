@@ -31,6 +31,12 @@ AC-1 …  AC-2 …
 - Don't touch: <everything else that's nearby and tempting>
 ```
 
+## Full mode: add
+
+Each filled or "n/a": invariants/state matrix · entry point and maximum output · real-DB or
+performance AC · deploy run for real or shimmed · release, which must match
+`profile show --brief` (ask the user on a mismatch).
+
 ## Developer brief: add
 
 ```markdown
