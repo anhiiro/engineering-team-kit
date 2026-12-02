@@ -752,9 +752,17 @@ class ReleaseLedgerTests(unittest.TestCase):
         r = self.etk(*sup, str(run))  # `true` passing says nothing about `false`
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("same command", r.stderr)
-        r = self.etk(*sup, "--quote", "yes, drop that first command", str(run))
+        r = self.etk(*sup, "--quote", "yes", str(run))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"][0]["superseded_quote"], "yes, drop that first command")
+        self.assertEqual(self.ledger(run)["gates"]["G3"]["commands"][0]["superseded_quote"], "yes")
+        # a command that never started may be corrected without asking
+        run3, _ = self.init("--kind", "build")
+        led3 = self.ledger(run3)
+        led3["gates"]["G3"]["commands"] = [{"cmd": "pytset", "exit_code": 127, "type": "test", "recorded_by": "exec"},
+                                           {"cmd": "pytest", "exit_code": 0, "type": "test", "recorded_by": "exec"}]
+        self.write(run3, led3)
+        r = self.etk("command", "supersede", "G3", "--index", "1", "--reason", "the command name was mistyped", str(run3))
+        self.assertEqual(r.returncode, 0, r.stderr)
         out = self.check(run).stdout
         self.assertNotIn("exit_code 1", out)
         self.assertIn("failing command(s) were superseded", out)

@@ -1645,7 +1645,7 @@ def cmd_command(a) -> int:
                     refuse(f"command #{a.index} failed under `exec` and no later run of the same command passed: rerun "
                            "it, or replace it with a different command only on the user's approval (--quote \"<their "
                            "words>\"). A command that never started (exit 126/127) may simply be corrected")
-                c["superseded_quote"] = real_text("--quote", a.quote)
+                c["superseded_quote"] = real_text("--quote", a.quote, MIN_QUOTE)
         c["superseded"] = True
         c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)
