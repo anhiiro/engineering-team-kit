@@ -89,9 +89,9 @@ repository (git or svn work tree), is refused (exit 2) by `authorize`, `prefligh
 `profile` command whenever it is given, also for an action authorized by the user's own words.
 
 A `prompt` or `answer` authorization for `push`, `pr`, `merge`, `tag`, `deploy` or `rollback` is
-refused unless the quote names the action (`push`/`commit`/`đẩy`, `PR`/`pull request`/`merge
+refused unless the quote names the action (`push`/`đẩy`, `PR`/`pull request`/`merge
 request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`hoàn tác`; `release`,
-`phát hành` and `ship` count for all of them; a few close forms too) or the `--target`. A general
+`phát hành` and `ship` count for all of them; a few close forms too; `commit` names no push) or the `--target`. A general
 permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
 `render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
 passes it. It applies when the record is written; `check` doesn't judge stored quotes, and the

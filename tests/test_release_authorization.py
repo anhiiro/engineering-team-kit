@@ -71,7 +71,7 @@ class QuoteRelevanceTests(Repo):
     def test_a_quote_naming_the_action_is_enough(self):
         run = self.init()
         for action, quotes in {
-            "push": ["push it when green", "Pushed is fine", "đẩy lên đi", "day len di", "commit luôn nhé",
+            "push": ["push it when green", "Pushed is fine", "đẩy lên đi", "day len di", "commit and push",
                      "release it", "phát hành đi", "ship it", "auto-push is ok"],
             "pr": ["open a PR", "tạo pull request giúp mình", "a merge request please", "lên MR đi", "PRs are fine"],
             "merge": ["merge it when green", "gộp vào đi", "gop vao di", "okay to merge."],
@@ -110,6 +110,8 @@ class QuoteRelevanceTests(Repo):
                 ("push", "Bạn tự làm toàn bộ", []),
                 ("push", "chốt mcp 1.30", ["--target", "master"]),
                 ("push", "one day at a time", []),
+                ("push", "commit luôn nhé", []),
+                ("push", "just commit it", ["--target", "main"]),
                 ("pr", "improve the prompt", []),
                 ("merge", "the emergency fix is approved", []),
                 ("tag", "use the stage setup", []),

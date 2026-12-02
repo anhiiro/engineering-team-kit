@@ -133,7 +133,7 @@ NEGATION = re.compile(r"(?<![\w-])(don['’]?t|do not|never|not|no|không|đừn
 # costs the user another question. `-`/`_` separate words here, so "auto-merge" names a merge.
 ANY_RELEASE = r"releas(?:e|es|ed|ing)|ship(?:s|ped|ping)?|phát hành|phat hanh"
 ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE + r")(?![^\W_])") for action, words in {
-    "push": r"push(?:es|ed|ing)?|commit(?:s|ted|ting)?|đẩy|day len|đưa lên|dua len|up lên|up len",
+    "push": r"push(?:es|ed|ing)?|đẩy|day len|đưa lên|dua len|up lên|up len",
     "pr": r"prs?|mrs?|(?:pull|merge)[ -]requests?",
     "merge": r"merg(?:e|es|ed|ing)|gộp|gop",
     "tag": r"tag(?:s|ged|ging)?|(?:gắn|đánh) thẻ",
