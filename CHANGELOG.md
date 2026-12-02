@@ -14,9 +14,10 @@ All notable changes to this plugin. Versions follow semver; the version in
     not weak, and weak runs are not runtime verification.
   - Full mode: G2/G6 `PASS` need `gate set --ref S<n>` naming a recorded reviewer spawn (proof of the
     record only); risk `auth` also needs a runtime/e2e command for G6.
-  - A G2 `PASS` is bound to the content of the changed files: `ready`, `preflight` and
-    `act --action commit` refuse later changes; `--post-approve-edit docs-only` allows Markdown that
-    steers no agent.
+  - A G2 `PASS` is bound to the content of the changed files, on disk, staged and committed: `ready`,
+    `preflight` and every gated `act` refuse later changes. `--post-approve-edit docs-only` allows a
+    fixed list: root README/CHANGELOG/LICENSE/CONTRIBUTING and Markdown under `docs/` outside
+    agent-steering directories.
   - `render` counts fixed medium findings not verified.
 - Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
   `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or

@@ -23,8 +23,8 @@ report what is missing, and ask.
   `gates_ok: false`, and `check` then fails the run). Details:
   [docs/release-ledger.md](../docs/release-ledger.md).
 - G3/G4 were recorded through `etk exec`, not typed by hand.
-- Nothing changed since G2 passed (`ready`, `preflight`, `act --action commit` check): otherwise review
-  and set G2 again. Plain Markdown edits: `--post-approve-edit docs-only` on `ready` and that `act`.
+- Nothing changed since G2 passed (`ready`, `preflight`, `act` check): otherwise review and set G2
+  again. README/CHANGELOG/docs edits only: add `--post-approve-edit docs-only`.
 - A user-visible change was driven for real once (a `runtime` command or a G5 PASS).
 - `release.wait_ci` is set: CI on the pushed commit is green before merging or deploying.
 

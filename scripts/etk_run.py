@@ -11,7 +11,7 @@
                                               # --weak: dry run, fake or inner call, not the real entry point
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
-                                              # ready, preflight and `act` on a gated step also refuse files changed
+                                              # ready, preflight and a gated `act` also refuse files changed
                                               # since G2 passed; --post-approve-edit docs-only allows README-like files and docs/*.md
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]

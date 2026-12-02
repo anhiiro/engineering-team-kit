@@ -33,7 +33,7 @@ etk.sh run command baseline G4 --index N --failed ID... [--flaky ID --reason "wh
 etk.sh run ac set --id AC-1 --entry-point "POST /orders"
 etk.sh exec G3 --type runtime --weak -- ./deploy.sh --dry-run                  # also on `run command add`
 etk.sh run gate set G2 G6 --status PASS --ref S1 --evidence "…"
-etk.sh run ready --post-approve-edit docs-only                                 # also preflight, act --action commit
+etk.sh run ready --post-approve-edit docs-only                                 # also preflight, act on a gated step
 ```
 
 - Baseline (`baseline`: `ref`, `cmd`, `failed`, `at`). With one recorded, a G4 `PASS` with a non-zero
@@ -50,17 +50,26 @@ etk.sh run ready --post-approve-edit docs-only                                 #
   nested. A ref only proves that a spawn record exists: not that the reviewer ran, read this diff or
   approved it. A `spawn` recorded while an `exec` was running is discarded like other edits (the
   command could have forged it); record it again.
-- `gate set G2 --status PASS` stores `reviewed`: HEAD and the content (git blob id and mode) of every
-  file that differs from it in the work tree, index or HEAD, untracked included, `.etk` and ignored
-  files excluded. `ready`, `preflight` and `act --action commit --exit 0` refuse when one of them
-  differs from that or another file differs from that base commit, so committing the reviewed content
-  is not a change, while a rebase or merge that brings in other files is. Files are read by etk itself,
-  without filters, hooks or fsmonitor. Not seen: a staged or committed version of a reviewed file that
-  differs from its work tree copy, ignored files, changes inside a submodule's checkout.
-- `--post-approve-edit docs-only` accepts drift only when every such path is a regular `.md` file (or a
-  deletion) outside `skills/`, `agents/`, `workflows/`, `.claude/` and not `CLAUDE.md`,
-  `CLAUDE.local.md`, `AGENTS.md` or `SKILL.md`. On `act --action commit` it is stored
-  (`post_approve_edit`, `reviewed.docs_edits`), so later steps accept the same content.
+- `gate set G2 --status PASS` stores `reviewed`: HEAD and the work tree state (git blob id and mode) of
+  every file whose content differs from it, untracked included, `.etk` and ignored files excluded.
+  `ready`, `preflight` and every `act` of a gated step with `--exit 0` (commit, push, pr, merge, tag,
+  deploy) compare again and refuse when a reviewed file differs on disk, or when another tracked,
+  staged or committed file differs from that base commit. So committing the reviewed content is not a
+  change; a rebase or merge that brings in other files is. An untracked file made after the pass counts
+  only once it is staged or committed. Staged and committed versions of reviewed files must be the
+  reviewed bytes too, except where git converts them (`core.autocrlf`, or a `filter`, `text`, `eol`,
+  `crlf`, `ident` or `working-tree-encoding` attribute): there only the file on disk is compared.
+- etk reads files itself, without filters, hooks or fsmonitor, and only those whose size, mtime or
+  ctime differ from the index, are not in it, or are as new as the index. A file that can't be read is
+  recorded as unreadable; once git holds that path it blocks the release. A submodule is the commit
+  the index points it at. Not seen: ignored files, a submodule's checkout, intermediate commits.
+- `--post-approve-edit docs-only` accepts drift only when every such path is a regular file (or a
+  deletion) that is a root `README*`, `CHANGELOG*`, `LICENSE*` or `CONTRIBUTING*` (no suffix, `.md`,
+  `.markdown`, `.txt`, `.rst`, `.adoc`), or Markdown under `docs/` with no `skills`, `agents`, `agent`,
+  `workflows`, `commands`, `prompts`, `quality`, `conventions`, `templates`, `.claude`, `.github`,
+  `.cursor` or `.windsurf` directory in its path; never `CLAUDE*.md`, `AGENTS.md`, `SKILL.md` or
+  `GEMINI.md`. The list can't be configured. On `act` it is stored (`post_approve_edit`,
+  `reviewed.docs_edits`), so later steps accept the same content.
 - `render` counts fixed medium findings that nothing has verified; they don't block.
 
 ## Records that are not release steps
