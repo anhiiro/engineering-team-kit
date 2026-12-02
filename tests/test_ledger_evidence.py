@@ -677,6 +677,26 @@ class ReviewBindingTests(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    def stage(self, text, mode="100644", path="app.py"):
+        """Put a blob in the index without touching the work tree."""
+        blob = sh(["git", "hash-object", "-w", "--stdin"], self.dir, stdin=text).stdout.strip()
+        git(self.dir, "update-index", "--cacheinfo", f"{mode},{blob},{path}")
+
+    def test_without_filemode_only_the_disk_mode_is_forgiven(self):
+        git(self.dir, "config", "core.filemode", "false")
+        self.settled()
+        (self.dir / "app.py").chmod(0o755)  # what such a file system may show
+        self.ok("ready")
+        self.gate("G2")
+        self.assertEqual(self.ledger()["gates"]["G2"]["reviewed"]["files"]["app.py"][:7], "100644:")
+        self.stage("a = 2\n")
+        self.ok("ready")
+        for mode in ("100755", "120000"):
+            self.stage("a = 2\n", mode)
+            self.assert_drift("app.py")
+        self.stage("a = 2\n")
+        self.ok("ready")
+
 class FullRunTests(Base):
     def finish(self, run_extra=()):
         self.ok("ready")

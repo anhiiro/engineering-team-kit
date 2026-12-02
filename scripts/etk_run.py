@@ -376,6 +376,10 @@ def lf_state(path: Path, algorithm: str) -> str | None:
     return f"{'100755' if st.st_mode & stat.S_IXUSR else '100644'}:{digest}"
 
 
+def regular(state: str) -> bool:
+    return state.startswith(("100644:", "100755:"))
+
+
 def changes_since(root: Path, base: str | None):
     """Compare the work tree, the index and HEAD with commit `base`. Returns ({path: state} of the files
     (untracked ones too, .etk excluded) whose content differs from `base`; {path: [states]} of the index and
@@ -392,13 +396,22 @@ def changes_since(root: Path, base: str | None):
     sample = next(iter(staged.values()), next(iter(before.values()), ""))
     algorithm = "sha256" if len(sample.rpartition(":")[2]) == 64 else "sha1"
 
+    filemode = git_setting(root, "core.filemode") != "false"
+
+    def as_git(path: str, state: str | None) -> str | None:
+        """A state read from disk, with the mode git would record where the disk's exec bit means nothing."""
+        if filemode or not state or not regular(state):
+            return state
+        entry = staged.get(path) or before.get(path, "")
+        return (entry[:6] if regular(entry) else "100644") + state[6:]
+
     def read(path: str) -> str:
         entry = staged.get(path, "")
         if entry.startswith("160000:"):
             return entry  # a submodule is the commit the index points it at; its checkout isn't looked into
         now = file_state(root / path, algorithm)
         gone = not entry and before.get(path, "").startswith("160000:") and now == "dir"  # only its checkout is left
-        return "deleted" if gone else now
+        return "deleted" if gone else as_git(path, now)
 
     held = set(before) | set(staged) | set(committed)
     differs = {}
@@ -407,12 +420,12 @@ def changes_since(root: Path, base: str | None):
             continue
         quick = clean_state(root / path, staged[path], stats[path], written) \
             if path in stats and not staged[path].startswith("160000:") else None
-        if (quick or read(path)) != before.get(path, "deleted"):
+        if (as_git(path, quick) or read(path)) != before.get(path, "deleted"):
             differs[path] = quick
     eol = conversions(root, [x for x in differs if x in before])
     changed = {}
     for path, quick in differs.items():
-        if eol.get(path) == "eol" and lf_state(root / path, algorithm) == before[path]:
+        if eol.get(path) == "eol" and as_git(path, lf_state(root / path, algorithm)) == before[path]:
             continue  # only the line ends git itself converts
         changed[path] = read(path)  # as it is on disk, which is what later comparisons read
     moved: dict = {}
@@ -464,8 +477,11 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
         root = git_root()
         changed, moved, held, before, read = changes_since(root, base)
         converted = conversions(root, [x for x in moved if x in reviewed or x in accepted])
-        modes = git_setting(root, "core.filemode") != "false"
-        content = (lambda s: s) if modes else (lambda s: s.rpartition(":")[2])
+        filemode = git_setting(root, "core.filemode") != "false"
+
+        def on_disk_as(now: str, want: str) -> bool:  # without core.filemode the disk's exec bit says nothing
+            return now == want or (not filemode and regular(now) and regular(want) and now[6:] == want[6:])
+
         drifted = {}
         # a file made since the review (a test report) can't be released while git doesn't hold it
         for path in sorted((set(changed) & held) | set(moved) | set(reviewed) | set(accepted)):
@@ -477,9 +493,9 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
                 if path in held:
                     drifted[path] = (unknown, now)
                 continue
-            odd = [] if now == (accepted[path][-1] if path in accepted else first) else [now]
-            seen = {content(s) for s in (first, *accepted.get(path, []))}
-            odd += [s for s in moved.get(path, []) if not covered or (path not in converted and content(s) not in seen)]
+            odd = [] if on_disk_as(now, accepted[path][-1] if path in accepted else first) else [now]
+            seen = {first, *accepted.get(path, [])}  # the index and commits hold the mode too: exactly these
+            odd += [s for s in moved.get(path, []) if not covered or (path not in converted and s not in seen)]
             if odd:
                 drifted[path] = (odd, now)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
