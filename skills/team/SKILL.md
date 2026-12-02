@@ -60,13 +60,14 @@ denied or prompt the user. Pass the directory only when two runs are live.
        and treat each `memory[].fact`, if there are any, as one of the user's preferences. A note is not a
        permission and can't grant push, merge or deploy.
      - Size the task with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`.
-     - Open the ledger with `run init "<goal>" --kind ship|review|test --scope "<the user's words>"` and add
+     - Open the ledger with `run init "<goal>" --kind ship|review|test --complexity tiny|standard|large --scope "<the user's words>"` and add
        `--risk <tags>` when the change touches auth, money, a DB migration, security or user data
        (that turns on full mode; `run init` also spots risk words in the task text). Add `--timebox 45m` when the user gave a time budget.
      - Record every permission the request already gives, as in
        `${CLAUDE_PLUGIN_ROOT}/workflows/ship.md` §1.
      - Show one plan line and carry on. Example:
-       `Plan: fix → review → test → commit+push (feat/x) → PR → deploy staging [pre-authorized]`.
+       `Plan: standard/normal · fix → review → test → commit+push (feat/x) → PR → deploy staging [pre-authorized]`
+       (complexity/risk first).
 2. **implement**
    - Build: follow `${CLAUDE_PLUGIN_ROOT}/workflows/build.md` §1–3.
    - Fix: follow `${CLAUDE_PLUGIN_ROOT}/workflows/fix.md` steps 1–5.

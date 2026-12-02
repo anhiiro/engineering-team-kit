@@ -1045,5 +1045,32 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertNotIn("behind the work", self.check(run2).stdout)
 
 
+    def test_complexity_is_independent_of_risk_and_self_review_needs_no_risk(self):
+        run, led = self.init("--kind", "fix", "--complexity", "tiny", "--risk", "auth")
+        self.assertEqual((led["complexity"], led["mode"], led["risk"]), ("tiny", "full", ["auth"]))
+        self.assertEqual(self.etk("init", "x", "--complexity", "huge").returncode, 2)
+        led["gates"]["G2"] = {"status": "PASS", "evidence": "self-review (tiny change), diff of 1 file / 6 lines",
+                              "commands": []}
+        self.write(run, led)
+        r = self.check(run)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("independent code-reviewer", r.stdout)
+        led["gates"]["G2"]["evidence"] = "independent fresh code-reviewer read the diff: APPROVE, no findings"
+        self.write(run, led)
+        self.assertNotIn("independent code-reviewer", self.check(run).stdout)
+        # tiny without risk may self-review; so may a ledger written before `complexity` existed
+        run2, led2 = self.init("--kind", "fix", "--complexity", "tiny", "--risk", "none")
+        led2["gates"]["G2"] = {"status": "PASS", "evidence": "self-review (tiny change), diff of 1 file / 6 lines",
+                               "commands": []}
+        self.write(run2, led2)
+        self.assertNotIn("independent code-reviewer", self.check(run2).stdout)
+        run3, led3 = self.init("--kind", "fix", "--risk", "auth")
+        self.assertNotIn("complexity", led3)
+        led3["gates"]["G2"] = {"status": "PASS", "evidence": "self-review of a small diff", "commands": []}
+        self.write(run3, led3)
+        self.assertNotIn("independent code-reviewer", self.check(run3).stdout)
+        self.assertIn("Complexity:** tiny", self.etk("render", str(run)).stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
