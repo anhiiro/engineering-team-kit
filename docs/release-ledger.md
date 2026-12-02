@@ -125,8 +125,10 @@ authorization. The default branch is what `origin/HEAD` and the profile's `branc
 `--data`) name, else `main` or `master`.
 
 - A verb that asks for a PR ("open a PR", "tạo PR") counts only where it addresses the agent: at the
-  start of a clause or after a comma, "and", "then", "rồi" and the like. "As/via a PR" counts too. A
-  mention after "when", "where", "if", "khi" or "nếu" in the same clause is taken as a description.
+  start of a clause, after a comma, "and", "then", "rồi" and the like, or after a request such as "can
+  you", "I need you to", "you should", "giúp mình", "bạn". "As/via a PR" counts too. A mention after
+  "where", "when", "if", "khi" or "nếu" in the same clause is taken as a description, except "when
+  you…", "if you…" and "when done/finished".
 - A ban that lasts only until a condition ("don't push until tests pass") is not a ban.
 - "Fix X, push to main, then open a PR for the docs" does ask for a PR, so it stops until an
   authorization says the words allow pushing `main`, as below.

@@ -8,7 +8,7 @@ All notable changes to this plugin. Versions follow semver; the version in
 - Release authorization: `authorize --source prompt|answer` for push, pr, merge, tag, deploy or
   rollback now needs a quote that names the action (English or Vietnamese) or the target; a general
   permission needs `--quote-scope blanket`, which `render` shows. Write time only. With `--source
-  answer`, `--question` records what was asked, so a short answer is enough.
+  answer`, `--question` records what was asked, so a plain yes is enough.
 - `preflight --action push` stops a push of the default branch when the task or scope asked for a
   pull request or for no merge or push; an authorization for that target quoting the request or an
   answer that names the branch lets it through.

@@ -288,6 +288,21 @@ class DefaultBranchStopTests(Repo):
                      "fix the crash when users click save and open a PR", "the importer fails if sent via a PR"):
             self.assertIsNone(etk_run.asks_off_default([text], {"main"}), text)
 
+    def test_a_pr_requested_of_the_agent_in_other_words(self):
+        for text in ("Can you open a PR for the export", "could you please create a pull request",
+                     "Would you open a merge request", "I need you to open a PR", "I want you to create a PR",
+                     "you should open a PR", "you can open a PR afterwards", "you must raise a pull request",
+                     "giúp mình tạo PR", "xong việc cho mình mở PR", "bạn tạo PR", "bạn hãy mở pull request",
+                     "when you are done, can you open a PR", "when you're done open a PR",
+                     "when done open a PR", "once finished open a PR", "if you can open a PR",
+                     "when you finish the export and open a PR", "when done with it and open a PR",
+                     "khi xong tạo PR"):
+            self.assertIsNotNone(etk_run.asks_off_default([text], {"main"}), text)
+        for text in ("you should not open a PR", "you can't open a PR from here", "can you not open a PR",
+                     "fix the bug where you create a PR twice", "bạn không cần tạo PR",
+                     "when users click save and open a PR it crashes", "so users can open a PR from the page"):
+            self.assertIsNone(etk_run.asks_off_default([text], {"main"}), text)
+
     def test_preflight_stops_a_push_of_the_default_branch_when_a_pr_was_asked(self):
         for task, scope in (("Add the export and open a PR", ()), ("Add the export", ("tạo PR, không merge",))):
             run = self.ready(task, *scope)

@@ -156,8 +156,11 @@ PR_ASK = re.compile(r"(?<![\w-])(?:(?P<verb>(?:open|create|raise|make|submit|sen
                     r"api|command|flow|feature|label|webhook|integration|script))")
 # What may come before such a verb when it is the agent being told: not "the bot should" or "a button to".
 TO_THE_AGENT = re.compile(r"(?:(?:^|\n)\s*(?:[-*] )?|[.;,:!?(–—>] *| - |"
-                          r"(?<!\w)(?:and|then|also|please|pls|but|just|finally|và|rồi|thì|hãy|nhớ|xong|sau đó) +)\Z")
-DESCRIBES = re.compile(r"(?<!\w)(?:when|where|if|khi|nếu)(?!\w)")  # earlier in the clause: a bug or a behaviour
+                          r"(?<!\w)(?:and|then|also|please|pls|but|just|finally|và|rồi|thì|hãy|nhớ|xong|sau đó) +|"
+                          r"(?<!\w)(?:(?:can|could|would) you|you (?:to|should|can|must)|giúp mình|cho mình|bạn|"
+                          r"(?:when|once|after) (?:you(?: are|['’]re) )?(?:done|finished)) +)\Z")
+# Earlier in the clause, these make it a description of a bug or a behaviour; "when you…" and "when done" don't.
+DESCRIBES = re.compile(r"(?<!\w)(?:where|(?:when|if|khi|nếu)(?! (?:you|bạn|done|finished|xong)(?!\w)))(?!\w)")
 # "don't push until tests pass" orders the steps; it forbids nothing.
 UNTIL = r"(?:until|till|unless|before|khi chưa|trước khi|cho đến khi|đến khi)(?!\w)"
 # Where a clause ends: punctuation, or a "then" ("no errors -> deploy prod", "không lỗi thì deploy prod").
