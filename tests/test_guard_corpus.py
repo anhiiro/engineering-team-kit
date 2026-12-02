@@ -1411,6 +1411,16 @@ class GuardCorpus(unittest.TestCase):
                         "python3 -metk_run exec G3 --type test -- git push"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "block")
+            for cmd in ("uv run python -metk_run gate set G2", "uv run git push", "uv run sh -c 'git push'",
+                        "uv run --with requests git push origin HEAD", "poetry run -- git push",
+                        "uv run python -m scripts.etk_run exec G3 --type test -- git push origin HEAD",
+                        "coverage run -m scripts.etk_run gate set G2", f"conda run -n x python {plain} gate set G2"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "block")
+            for cmd in ("uv run pytest -q", "poetry run python -m pytest tests", "uv run --no-sync ruff check .",
+                        f"uv run python {plain} status"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "allow")
             for cmd in ("grep -n warn scripts/etk_run.py tests/test_ledger_release.py",
                         "git diff HEAD -- scripts/etk_run.py tests/test_ledger_release.py",
                         "git log --oneline -- scripts/etk_run.py scripts/discover.py",

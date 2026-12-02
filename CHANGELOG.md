@@ -26,6 +26,7 @@ All notable changes to this plugin. Versions follow semver; the version in
 - Guard: subagents can run only the reading `etk run` subcommands; `gate`, `ac`, `finding`,
   `command`, `close`, `followup` and `spawn` are the Lead's. A cached guard interpreter must now
   answer through a handshake, so a cache naming `true` (or a Python older than 3.12) is dropped.
+- Guard: the command behind `uv run`, `poetry run`, `conda run` and similar launchers is now checked.
 - Ledger: a failure measured by `exec` can only be superseded by a later measured pass;
   release commands warn when another run is
   also active; the G2 self-review check also catches "self review"; the G7 `exec` line in

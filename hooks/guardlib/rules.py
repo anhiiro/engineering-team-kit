@@ -250,6 +250,10 @@ PROFILE_WRITES = {"set", "unset", "confirm", "remember"}
 LEDGER_READS = {"check", "render", "status", "latest", "ready", "preflight", "stats", "exec"}
 
 
+# `<launcher> run <command>`: the command is checked as if it were typed directly.
+LAUNCHERS = {"uv", "poetry", "pipenv", "pdm", "hatch", "rye", "pipx", "conda", "mamba"}
+
+
 # Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).
 LEDGER_WRITES = {"init", "phase", "authorize", "act", "decide", "gate", "ac", "finding", "command", "close",
                  "followup", "spawn"}

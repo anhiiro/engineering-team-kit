@@ -722,6 +722,32 @@ def etk_program(words: list[str]) -> tuple[int, str] | None:
     return (k, base) if base in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
 
 
+def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
+    """The ETK file word k stands for: what runs, a plain mention, or a module spelling (`-metk_run`,
+    `-m scripts.etk_run`) behind a program the guard doesn't parse."""
+    if run is not None and run[0] == k:
+        return run[1]
+    w = words[k]
+    module = w[2:] if w.startswith("-m") else w if k and re.fullmatch(r"-[A-Za-z]*m", words[k - 1]) else ""
+    name = module.rsplit(".", 1)[-1] + ".py"
+    return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
+
+
+def launched(words: list[str]) -> list[list[str]]:
+    """The commands `uv run`, `poetry run` and the like may start. An option can take the next word as its
+    value, so every word that follows an option is tried too, up to the first that can't be a value."""
+    if not words or os.path.basename(words[0]) not in LAUNCHERS or "run" not in words[1:]:
+        return []
+    found = []
+    for k in range(words.index("run", 1) + 1, len(words)):
+        if words[k].startswith("-"):
+            continue
+        found.append(words[k:])
+        if not words[k - 1].startswith("-") or words[k - 1] == "--":
+            break
+    return found
+
+
 def check_etk_state(words: list[str]) -> None:
     """Only the Lead changes the workflow profile or writes the run ledger.
 
@@ -730,9 +756,7 @@ def check_etk_state(words: list[str]) -> None:
     run = etk_program(words)
     for k, w in enumerate(words):
         ran = run is not None and run[0] == k
-        base = run[1] if ran else os.path.basename(w)
-        if not ran and k and words[k - 1] == "-m":  # python -m etk_profile
-            base += ".py"
+        base = etk_name(words, k, run)
         rest = words[k + 1:]
         if base == "etk.sh" and rest[:1] in (["profile"], ["run"]):
             base, rest = ("etk_profile.py" if rest[0] == "profile" else "etk_run.py"), rest[1:]
@@ -758,7 +782,7 @@ def etk_exec_command(words: list[str]) -> list[str] | None:
     that isn't right after it can't be told apart from the real thing, so that is blocked too."""
     run = etk_program(words)
     for k, w in enumerate(words):
-        if (run[1] if run and run[0] == k else os.path.basename(w)) not in ETK_ENTRYPOINTS:
+        if etk_name(words, k, run) not in ETK_ENTRYPOINTS:
             continue
         rest = words[k + 1:]
         if rest[:1] == ["exec"]:
@@ -789,6 +813,9 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
     if prog == "eval":
         check_bash(" ".join(words[1:]), root, role, depth + 1, cur)
         return
+    for command in launched(words):
+        inner_words, _, inner_assigns = program_ex(command)
+        check_words(inner_words, root, role, depth + 1, cur, assigns=inner_assigns)
     check_etk_state(words)
     inner = etk_exec_command(words)
     if inner is not None:
