@@ -28,7 +28,8 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
    Use a **fresh** developer with the original brief + the findings, because a long-lived
    agent carries its own blind spots forward. Small fixes: the Lead may fix directly.
    The developer returns, per finding: `fixed` (what changed + test) or `disputed`
-   (evidence).
+   (evidence). A new finding in the same family as a fixed one: write a state matrix (states ×
+   paths → expected) into this brief and the next reviewer's, who checks every cell.
 4. **Re-test, in tiers.** Between cycles run only the tests of the code the fix touched,
    yourself or via QA. Run the full suite once, before the push. Don't take "tests
    pass" from a report: the command and exit code go in the ledger. If the feature can

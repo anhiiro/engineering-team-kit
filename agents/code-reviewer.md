@@ -73,8 +73,8 @@ Finding IDs: `R<cycle>-<n>` for `correctness` and `architecture`, `S<cycle>-<n>`
 
 When verifying fixes (re-review): for each finding marked `fixed`, read the new code and
 the test, then mark it `verified` or set it back to `open` with what's still wrong. For
-`disputed`, judge the evidence and say whether you accept it. Only flag new problems
-in code that changed.
+`disputed`, judge the evidence and say whether you accept it. Check every cell of a state
+matrix in the brief; otherwise only flag new problems in code that changed.
 
 ## Calibration
 
