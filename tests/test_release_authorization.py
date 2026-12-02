@@ -117,8 +117,7 @@ class QuoteRelevanceTests(Repo):
                 ("tag", "use the stage setup", []),
                 ("deploy", "go ahead", ["--target", "web"]),
                 ("deploy", "check web-staging first", ["--target", "web"]),
-                ("rollback", "do whatever you need", []),
-                ("push", "ok, go ahead.", ["--target", "origin/"])):
+                ("rollback", "do whatever you need", [])):
             for source in ("prompt", "answer"):
                 r = self.authorize(run, action, quote, *extra, source=source)
                 self.assertEqual(r.returncode, 2, (action, quote))
@@ -129,6 +128,17 @@ class QuoteRelevanceTests(Repo):
         self.assertEqual(self.ledger(run)["authorizations"][0]["quote_scope"], "blanket")
         self.assertIn('push any target (prompt, blanket quote): "Bạn tự làm toàn bộ"',
                       self.etk("render", str(run)).stdout)
+
+    def test_a_target_that_normalises_to_nothing_is_refused(self):
+        run = self.init()
+        before = (run / "gates.json").read_text()
+        for action, target in (("push", "origin/"), ("push", "refs/heads/"), ("push", "refs/remotes/origin/"),
+                               ("commit", "origin/"), ("merge", "refs/heads/"), ("deploy", "  ")):
+            for extra in ([], ["--quote-scope", "blanket"]):
+                r = self.authorize(run, action, "ok, push, merge, deploy.", "--target", target, *extra)
+                self.assertEqual(r.returncode, 2, (action, target, extra))
+                self.assertIn("names nothing", r.stderr)
+        self.assertEqual((run / "gates.json").read_text(), before)
 
     def test_commit_and_profile_authorizations_are_not_judged_by_their_words(self):
         run = self.init()

@@ -94,7 +94,8 @@ request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`
 `phát hành` and `ship` count for all of them; a few close forms too; `commit` names no push) or the `--target`. A general
 permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
 `render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
-passes it. It applies when the record is written; `check` doesn't judge stored quotes, and the
+passes it. A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every
+source and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
 production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr
