@@ -176,6 +176,59 @@ class BaselineTests(Base):
         self.assertNotIn("AC-1", self.baseline("npm test", "t.a").stderr)
         self.assertIn("AC-1", self.baseline("npm test", "t.a", "t.b").stderr)
 
+class WeakEvidenceTests(Base):
+    def test_an_ac_names_its_entry_point(self):
+        self.init()
+        self.ok("ac", "set", "--id", "AC-1", "--text", "deploys", "--entry-point", "./deploy.sh staging")
+        self.assertEqual(self.ledger()["acceptance_criteria"][0]["entry_point"], "./deploy.sh staging")
+        self.assertIn("entry point: ./deploy.sh staging", self.ok("render").stdout)
+        self.assertIn("--entry-point", self.refused("ac", "set", "--id", "AC-1", "--id", "AC-1b", "--text", "a",
+                                                    "--text", "b", "--entry-point", "x"))
+
+    def test_weak_records_are_marked_and_a_dry_run_is_pointed_out(self):
+        self.init()
+        r = self.run_exec("G3", [*OK, "--dry-run"])
+        self.assertIn("--weak", r.stderr)
+        r = self.run_exec("G3", [*OK, "--dry-run"], "--weak")
+        self.assertNotIn("--weak", r.stderr)
+        add = ("command", "add", "G3", "--type", "test", "--exit", "0", "--tail", "3 passed", "--cmd")
+        self.assertIn("--weak", self.ok(*add, "deploy --dry-run").stderr)
+        self.ok(*add, "npm test", "--weak")
+        self.assertEqual([c.get("weak", False) for c in self.ledger()["gates"]["G3"]["commands"]],
+                         [False, True, False, True])
+        self.assertIn("(weak)", self.ok("render").stdout)
+
+    def test_g3_needs_a_command_that_is_not_weak(self):
+        self.init()
+        self.run_exec("G3", OK, "--weak")
+        err = self.refused("gate", "set", "G3", "--status", "PASS", "--evidence", "dry run printed the plan")
+        self.assertIn("weak", err)
+
+        def claim(led):
+            led["gates"]["G3"].update(status="PASS", evidence="dry run printed the plan")
+        self.edit(claim)
+        r = self.etk("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("weak", r.stdout)
+        # a record a command appended itself while `exec` ran it does not count either
+        self.edit(lambda led: led["gates"]["G3"]["commands"].append(
+            {"cmd": "npm test", "exit_code": 0, "type": "test", "recorded_by": "nested-exec"}))
+        self.assertEqual(self.etk("check").returncode, 1)
+        self.edit(lambda led: led.pop("ledger_version"))
+        self.assertEqual(self.etk("check").returncode, 0)
+        self.edit(lambda led: led.update(ledger_version=2))
+        self.run_exec("G3")
+        self.gate("G3")
+        self.ok("check")
+
+    def test_a_weak_run_is_not_runtime_verification(self):
+        self.init("--kind", "ship", "--mode", "full")
+        self.run_exec("G3", OK, "--type", "runtime", "--weak")
+        self.edit(lambda led: led.update(outcome="COMPLETE"))
+        self.assertIn("no runtime verification", self.etk("check").stdout)
+        self.run_exec("G3", OK, "--type", "runtime")
+        self.assertNotIn("no runtime verification", self.etk("check").stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

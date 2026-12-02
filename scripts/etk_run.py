@@ -7,7 +7,8 @@
     etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
     etk_run.py stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust
     etk_run.py latest                         # print the newest run dir
-    etk_run.py exec G3 --type test [--run RUN_DIR] -- <cmd>   # run <cmd>, record its real exit code
+    etk_run.py exec G3 --type test [--weak] [--run RUN_DIR] -- <cmd>   # run <cmd>, record its real exit code
+                                              # --weak: dry run, fake or inner call, not the real entry point
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
@@ -21,9 +22,9 @@
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
     etk_run.py finding import --file F.json --source-review ROLE --cycle N [RUN]   # all or nothing
-    etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--status open|partial|met|unmet] [RUN]
+    etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--entry-point E] [--status open|partial|met|unmet] [RUN]
     etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
-    etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
+    etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [--weak] [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
     etk_run.py baseline record --ref SHA --cmd "npm test" [--failed ID...] [RUN]   # runs nothing
@@ -435,12 +436,28 @@ def baseline_problem(base, c: dict) -> str | None:
     return None
 
 
+def is_solid(c) -> bool:
+    """A live record that can carry a version 2 gate: not weak, and not appended by a command `exec` was running."""
+    return isinstance(c, dict) and not is_superseded(c) and not c.get("weak") and c.get("recorded_by") != "nested-exec"
+
+
+NO_SOLID_TEST = ("G3: PASS needs at least one command that is not weak (or appended during another `exec`): "
+                 "run the real entry point and record it without --weak")
+
+
+def warn_dry_run(cmd: str, weak: bool) -> None:
+    if not weak and "--dry-run" in cmd:
+        print("[etk] warning: a --dry-run command does not exercise the real thing; record it with --weak",
+              file=sys.stderr)
+
+
 def has_runtime_evidence(ledger: dict) -> bool:
     gates = ledger.get("gates")
     for gate in gates.values() if isinstance(gates, dict) else []:
         cmds = gate.get("commands") if isinstance(gate, dict) else None
         for c in cmds if isinstance(cmds, list) else []:
-            if isinstance(c, dict) and isinstance(c.get("type"), str) and c["type"] in RUNTIME_TYPES:
+            if isinstance(c, dict) and isinstance(c.get("type"), str) and c["type"] in RUNTIME_TYPES \
+                    and not c.get("weak"):
                 return True
     return False
 
@@ -539,6 +556,8 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                                 + "; ".join(str(c.get("superseded_reason", ""))[:60] for c in hidden))
             if not cmds:
                 errors.append(f"{g}: PASS without any recorded command — tests that did not run cannot pass")
+            elif g == "G3" and is_v2(ledger) and not any(map(is_solid, cmds)):
+                errors.append(NO_SOLID_TEST)
             for c in cmds:
                 if isinstance(c, dict) and c.get("cmd") and c.get("recorded_by") != "exec":
                     warnings.append(f"{g}: `{c.get('cmd')}` was not recorded by `etk_run.py exec`; "
@@ -982,6 +1001,7 @@ def cmd_exec(a) -> int:
               f"command, not to etk. Did you mean `--run {cmd[-1]}` before the `--`? Nothing was run or recorded.",
               file=sys.stderr)
         return 2
+    warn_dry_run(shlex.join(cmd), a.weak)
     p = resolve(a.run)
     led = load(p)
     gate = led.get("gates", {}).get(a.gate) if isinstance(led.get("gates"), dict) else None
@@ -1038,7 +1058,7 @@ def cmd_exec(a) -> int:
                   f"[etk] {p}: {who} were discarded (only the Lead edits the ledger)", file=sys.stderr)
         led["gates"][a.gate].setdefault("commands", []).append({
             "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
-            "recorded_by": "exec",
+            "recorded_by": "exec", **({"weak": True} if a.weak else {}),
         })
         write_ledger(p, led)
     print(f"[etk] {a.gate}: recorded `{shlex.join(cmd)}` exit {rc} in {p}", file=sys.stderr)
@@ -1749,6 +1769,9 @@ def cmd_ac(a) -> int:
     ids, texts = a.id, a.text or []
     if texts and len(texts) != len(ids):
         refuse(f"{len(ids)} --id but {len(texts)} --text: give one --text per --id, in the same order (repeat the old text for one you keep), or none")
+    entries = a.entry_point or []
+    if entries and len(entries) != len(ids):
+        refuse(f"{len(ids)} --id but {len(entries)} --entry-point: give one per --id, in the same order, or none")
     if len(set(ids)) != len(ids):
         refuse("the same --id twice in one call")
 
@@ -1767,6 +1790,8 @@ def cmd_ac(a) -> int:
                 acs.append(ac)
             if text:
                 ac["text"] = text
+            if entries:
+                ac["entry_point"] = real_text("--entry-point", entries[n], 3)
             if a.status:
                 ac["status"] = a.status
             if a.evidence:
@@ -1804,6 +1829,8 @@ def cmd_gate(a) -> int:
                     why = None if c.get("pre_existing_failures") else "fix it, rerun, and supersede the failed record"
                 if why:
                     refuse(f"{g} PASS but `{c.get('cmd')}` exited {c.get('exit_code')}: {why}")
+            if a.status == "PASS" and g == "G3" and is_v2(led) and not any(map(is_solid, live)):
+                refuse(NO_SOLID_TEST)
         text = real_text("--evidence", a.evidence) if a.status != "NOT_RUN" else None
         for g in a.gate:
             gate = gates[g]
@@ -1830,6 +1857,7 @@ def cmd_command_add(a) -> int:
     if a.exit is None or a.type not in COMMAND_TYPES:
         refuse(f"--exit N and --type ({', '.join(sorted(COMMAND_TYPES))}) are required")
     tail = real_text("--tail", a.tail, 5)
+    warn_dry_run(a.ran, a.weak)
 
     def change(led):
         for g in a.gate:
@@ -1838,7 +1866,7 @@ def cmd_command_add(a) -> int:
                 refuse(f"ledger has no gate {g}")
             ledger_list(gate, "commands").append({
                 "cmd": a.ran.strip(), "exit_code": a.exit, "type": a.type, "recorded_by": "lead",
-                "output_tail": tail[:300], "at": now_iso()})
+                "output_tail": tail[:300], "at": now_iso(), **({"weak": True} if a.weak else {})})
         return f"{', '.join(a.gate)}: recorded `{a.ran.strip()}` exit {a.exit} (self-reported)"
     return update_ledger(a.path, change)
 
@@ -2099,6 +2127,8 @@ def cmd_render(a) -> int:
         for i, ac in enumerate(acs, 1):
             if isinstance(ac, dict):
                 text = f"{ac.get('id', '')} {ac.get('text')}: {ac.get('status', '?')}".strip()
+                if ac.get("entry_point"):
+                    text += f" (entry point: {' '.join(str(ac['entry_point']).split())})"
             else:
                 text = str(ac)
             print(f"{i}. {text}")
@@ -2111,7 +2141,8 @@ def cmd_render(a) -> int:
         gate = gates.get(g) if isinstance(gates.get(g), dict) else {}
         ev = " ".join(str(gate.get("evidence") or "—").split())
         cmd_list = gate.get("commands") if isinstance(gate.get("commands"), list) else []
-        cmds = "; ".join(f"`{c.get('cmd')}`→{c.get('exit_code')}" + (" (superseded)" if c.get("superseded") else "")
+        cmds = "; ".join(f"`{c.get('cmd')}`→{c.get('exit_code')}" + (" (weak)" if c.get("weak") else "")
+                         + (" (superseded)" if c.get("superseded") else "")
                          for c in cmd_list if isinstance(c, dict))
         if cmds:
             ev = f"{ev} ({cmds})"
@@ -2348,6 +2379,7 @@ def main() -> int:
     ex.add_argument("gate")
     ex.add_argument("--type", choices=sorted(COMMAND_TYPES), default="test")
     ex.add_argument("--run", default=None, metavar="RUN_DIR", help="default: the newest run")
+    ex.add_argument("--weak", action="store_true", help="a dry run, fake or inner call, not the real entry point")
     ex.set_defaults(fn=cmd_exec)
     st = sub.add_parser("stats")
     st.add_argument("--json", action="store_true")
@@ -2419,6 +2451,8 @@ def main() -> int:
     ac_.add_argument("--id", required=True, action="append", help="repeat with --text to set several at once")
     ac_.add_argument("--text", action="append", default=None)
     ac_.add_argument("--evidence", default=None)
+    ac_.add_argument("--entry-point", action="append", default=None, metavar="TEXT",
+                     help="the route, task or command the criterion must be proven through; one per --id")
     ac_.add_argument("--status", choices=["open", "partial", "met", "unmet"], default=None)
     ga = sub.add_parser("gate", help="settle a gate with real evidence (instead of editing gates.json)")
     ga.add_argument("op", choices=["set"])
@@ -2438,6 +2472,7 @@ def main() -> int:
     co.add_argument("--exit", type=int, default=None, help="add: its exit code")
     co.add_argument("--type", default="test", help="add: test, lint, typecheck, build, runtime, e2e, static or other")
     co.add_argument("--tail", default=None, help="add: the last line of its output, as seen")
+    co.add_argument("--weak", action="store_true", help="add: a dry run, fake or inner call, not the real entry point")
     co.add_argument("--quote", default=None,
                     help="supersede: the user's words approving that a different command replaces a failed one")
     bl = sub.add_parser("baseline", help="record what already fails on the base commit (runs nothing)")
