@@ -61,6 +61,8 @@ reviewer agent) read the actual diff, not the developer's summary.
 - Tiny change in lean mode: the Lead may self-review with `git diff`. Say so in the
   evidence: "self-review (tiny change), diff of 1 file / 6 lines".
 - Never NOT_APPLICABLE on a build/fix/improve-ui run: there is always a diff to look at.
+- Full mode: `gate set G2 --status PASS --ref S<n>`, the reviewer's `run spawn` id. It proves only that
+  the spawn was recorded.
 
 ## G3: Automated tests
 
@@ -74,6 +76,7 @@ project config, CI files, or CLAUDE.md over guesses.
   script), or `other`. Tests prove the code, but running it proves the feature. For
   full-mode user-visible changes, record at least one `runtime` or `e2e` command (in
   G3 or G4), or a browser-verified G5. The checker warns when there's none.
+- Mark dry runs, fakes and inner calls `--weak`; a PASS needs one command that isn't.
 - NOT_APPLICABLE: only with a `reason_code` on the gate: `docs_only` (no executable
   behavior changed) or `no_test_setup` (the project has no automated tests at all, e.g.
   many Liquid themes). The report must say plainly that no automated test covers the
@@ -94,6 +97,9 @@ and protected areas listed in the project config or docs.
    "baseline_evidence": "same test fails on base commit abc123 in a temp worktree: exit 1, 1 failure"}
   ```
   Any failure not in that list is a regression, so G4 is `FAIL`.
+- Better, a structured baseline: `run baseline record --ref <base sha> --cmd "<cmd>" --failed <id>...`
+  (runs nothing), then `run command baseline G4 --index N --failed <id>...` (`--flaky <id> --reason`).
+  Once recorded, it replaces the lists above: same command line, no new failing id. Ids are self-reported.
 
 ## G5: UI/UX & accessibility
 
@@ -113,6 +119,8 @@ maintenance, known CVEs if a tool exists), breaking API/schema/DB changes,
 migrations that are not reversible, platform rules (e.g. Shopify API versions and
 scopes).
 
+- Full mode: PASS takes `--ref S<n>` as in G2; risk `auth` also needs a `runtime`/`e2e` command that
+  exited 0 and isn't weak.
 - PASS: reviewed with a short note of what was looked at. For security-sensitive
   changes (auth, payments, permissions, crypto, user data) the reviewer must say so
   explicitly and the run is in full mode (`run init --risk <tag>`).

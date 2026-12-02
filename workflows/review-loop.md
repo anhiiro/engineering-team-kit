@@ -12,7 +12,7 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
 ## Steps
 
 1. **Review.** Spawn a fresh `engineering-team:code-reviewer` (or the project's own
-   reviewer agent) with the review brief from `workflows/briefs.md`. Give it the base
+   reviewer agent) with the review brief from `workflows/briefs.md`, and record it (`run spawn`). Give it the base
    ref and the ACs, not the developer's report. In parallel, the extra reviewers
    `routing.md` calls for (security lens, `qa-engineer`, `ux-reviewer`).
 2. **Triage (Lead).** Copy findings into the ledger. For each one:
@@ -38,7 +38,7 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
    marked fixed. It marks each `verified` or re-opens it, and may add new findings
    (new IDs). Scope it to the changes + the findings, not a full re-review of everything.
 6. **Exit** when no critical/high is open/unverified and mediums are fixed or
-   accepted with a reason. Then fill the gates.
+   accepted with a reason. Then fill the gates (full mode: G2/G6 `--ref S<n>`).
 7. **Make it stick.** Collect the `hardening` proposals from medium+ findings and put
    them in the report ([hardening](../quality/hardening.md)). Don't implement them
    unasked: a new lint rule or CI step is a project change the user decides on.

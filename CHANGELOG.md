@@ -5,6 +5,16 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
+  older ledgers keep their exit codes.
+  - `run baseline record` and `run command baseline G4` compare a red regression run with the base
+    commit's failing test ids (self-reported); with a baseline recorded, prose
+    `pre_existing_failures` no longer excuses a red G4.
+  - `--weak` on `exec` and `command add`, `ac set --entry-point`: a G3 `PASS` needs a command that is
+    not weak, and weak runs are not runtime verification.
+  - Full mode: G2/G6 `PASS` need `gate set --ref S<n>` naming a recorded reviewer spawn (proof of the
+    record only); risk `auth` also needs a runtime/e2e command for G6.
+  - `render` counts fixed medium findings not verified.
 - Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
   `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or
   none, and sets only the status and resolution of ids it already has (a re-review); placeholder `location`/`expected`/`actual`/`remediation` ("see review") and an unknown
