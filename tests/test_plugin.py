@@ -234,8 +234,10 @@ class PluginStructure(unittest.TestCase):
         self.assertEqual(pushes, [etk_profile.BOUND_REMOTE])
         init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
         self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", init)
-        self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", ship)
-        for text in (init, ship):
+        self.assertIn("workflows/profile.md` §Stale profile", ship)
+        profile = " ".join((ROOT / "workflows" / "profile.md").read_text().split())
+        self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", profile)
+        for text in (init, profile):
             self.assertIn("drop everything between `://` and the last `@` of the authority", text)
             self.assertIn("`?query` and `#fragment`", text)
 
