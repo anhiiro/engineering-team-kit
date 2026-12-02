@@ -13,8 +13,10 @@
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
                       # stops a default-branch push when the task or scope asked for a PR or no merge/push
-    etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
-                      # a prompt/answer quote (not for commit) names the action or target, else --quote-scope blanket
+    etk_run.py authorize --action A --source S --quote "Q" [--question "asked"] [--target T] [--condition C]
+                   [--data DIR] [RUN]
+                      # a prompt/answer quote (not for commit), or the question it answers, names the action or
+                      # target, else --quote-scope blanket
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--data DIR] [--force-record] [RUN]      # --data is required for deploy/rollback
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
@@ -140,6 +142,9 @@ ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE
     "deploy": r"(?:re)?deploy(?:s|ed|ing|ment)?|roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?out|triển khai|trien khai",
     "rollback": r"roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?back|revert(?:s|ed|ing)?|hoàn tác|hoan tac|khôi phục|khoi phuc|quay lui",
 }.items()}
+# An answer that opens with a no: a question that names the step can't turn it into permission.
+REFUSAL = re.compile(r"\W*(?:no|n|nope|nah|not|don['’]?t|do not|never|stop|không|khong|ko|k|đừng|chưa|chua)(?![\w'’])"
+                     r"(?! (?:problem|worries|sao|vấn đề|van de))")
 # A task that asks for a pull request. Narrow: a verb that asks for one, not any mention of a PR.
 PR_ASK = re.compile(r"(?<![\w-])(?:(?:open|create|raise|make|submit|send)(?: me| us)?(?: an?| the)?(?: new| draft)?"
                     r"(?: github| bitbucket)?|(?:as|via|through) an?|tạo|mở|tao|lên|qua)"
@@ -830,6 +835,20 @@ def default_branches(raw_data: str | None) -> set:
     return names - {""} or {"main", "master"}
 
 
+def clears_default_push(au: dict, branch: str) -> bool:
+    """The user's answer allows pushing the default branch although the run asked otherwise: recorded for
+    that target, not as a blanket quote, and the answer or the question it answers names it."""
+    if au.get("source") != "answer" or au.get("quote_scope") or not au.get("target") \
+            or not same_target(str(au["target"]), branch, "push"):
+        return False
+    quote, name = fold(_text(au.get("quote"))), word(fold(branch))
+    if affirms(quote, name):
+        return True
+    if REFUSAL.match(quote):
+        return False
+    return quote_names(quote, "push", branch) or bool(name.search(fold(_text(au.get("question")))))
+
+
 def default_push_problem(led: dict, raw_data: str | None) -> str | None:
     """Why a push may not go to the default branch: the run asked for a PR or for no such push, and the
     user hasn't since answered, in words that name it, that this branch may be pushed."""
@@ -842,13 +861,12 @@ def default_push_problem(led: dict, raw_data: str | None) -> str | None:
         return None
     scope = led.get("in_scope") if isinstance(led.get("in_scope"), list) else []
     asked = asks_off_default([x for x in [led.get("task"), *scope] if isinstance(x, str)], branches)
-    if not asked or any(x.get("source") == "answer" and not x.get("quote_scope") and x.get("target")
-                        and same_target(str(x["target"]), branch, "push") for x in pushes):
+    if not asked or any(clears_default_push(x, branch) for x in pushes):
         return None
     return (f"the task or scope says \"{asked}\", but this would push the default branch `{branch}` directly. "
             f"Push a feature branch and open the PR, or ask the user. If they say to push `{branch}`, record "
-            f"their answer: `authorize --action push --source answer --target {branch} --quote \"<their words>\"` "
-            "(without --quote-scope)")
+            f"their answer: `authorize --action push --source answer --target {branch} --question \"<what you asked, "
+            f"naming {branch}>\" --quote \"<their words>\"` (without --quote-scope)")
 
 
 def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, errors: list[str]) -> None:
@@ -877,7 +895,8 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
             errors.append(f"{label}: source profile without the profile's hash (record it with "
                           "`authorize --source profile --data DIR`, which checks the profile says auto)")
             continue
-        if src != "profile" and len(_text(au.get("quote"))) < MIN_QUOTE:
+        answered = src == "answer" and _text(au.get("question")) and _text(au.get("quote"))  # "ok" says enough
+        if src != "profile" and not answered and len(_text(au.get("quote"))) < MIN_QUOTE:
             errors.append(f"{label}: source {src} needs the user's verbatim words in 'quote'")
             continue
         if au.get("target") is not None and not isinstance(au.get("target"), str):
@@ -1415,16 +1434,23 @@ def cmd_authorize(a) -> int:
     if a.source == "profile" and a.action not in PROFILE_OK:
         refuse(f"a workflow profile can only authorize {', '.join(sorted(PROFILE_OK))}; "
                f"{a.action} needs the user's own words (--source prompt|answer)")
-    if a.source != "profile" and len(quote) < MIN_QUOTE:
+    question = a.question.strip()
+    if question and a.source != "answer":
+        refuse("--question is what you asked the user; it goes with --source answer")
+    if a.source != "profile" and len(quote) < (1 if question else MIN_QUOTE):
         refuse(f"--source {a.source} needs --quote with the user's verbatim words")
     if a.target and not (a.target.strip() and norm_target(a.target, "push")):
         refuse(f"--target {a.target!r} names nothing; give the branch or target, or leave --target out")
     if a.source == "profile" and a.quote_scope:
         refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
-    if (a.source != "profile" and a.action in ACTION_WORDS and not a.quote_scope
-            and not quote_names(quote, a.action, a.target or "")):
-        refuse(f"the quote names neither {a.action} nor its target. Ask the user about {a.action} and quote the "
-               "answer, or, if their words really cover it as a general permission, add --quote-scope blanket")
+    named = a.action in ACTION_WORDS and quote_names(quote, a.action, a.target or "")
+    if question and not named and REFUSAL.match(fold(quote)):
+        refuse(f"--quote {quote!r} reads as a refusal, so it doesn't allow {a.action}")
+    if (a.source != "profile" and a.action in ACTION_WORDS and not a.quote_scope and not named
+            and not (question and quote_names(question, a.action, a.target or ""))):
+        refuse(f"the quote names neither {a.action} nor its target. Ask the user about {a.action}, naming it and "
+               "the target, and record the question with --question and the answer with --quote; or, if their "
+               "words really cover it as a general permission, add --quote-scope blanket")
     digest = None
     if a.source == "profile":
         if not a.data:
@@ -1461,6 +1487,8 @@ def cmd_authorize(a) -> int:
             granted = (times[0] - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
         au = {"action": a.action, "target": target, "source": a.source, "quote": quote,
               "condition": a.condition or "pass", "granted_at": granted}
+        if question:
+            au["question"] = question
         if a.quote_scope:
             au["quote_scope"] = a.quote_scope
         if a.retroactive:
@@ -2341,8 +2369,9 @@ def cmd_render(a) -> int:
         print("\n**Authorizations**")
         for au in auths:
             blanket = ", blanket quote" if au.get("quote_scope") == "blanket" else ""
+            asked = f" to the question \"{one_line(au['question'])}\"" if au.get("question") else ""
             print(f"- {au.get('action')} {one_line(au.get('target') or 'any target')} ({au.get('source')}{blanket}): "
-                  f"\"{one_line(au.get('quote') or '')}\"")
+                  f"\"{one_line(au.get('quote') or '')}\"{asked}")
     acts = [x for x in (led.get("actions") if isinstance(led.get("actions"), list) else []) if isinstance(x, dict)]
     if acts:
         print("\n| Action | Target | Ref / URL | Exit |\n|---|---|---|---|")
@@ -2543,6 +2572,8 @@ def main() -> int:
     au.add_argument("--source", required=True, choices=sorted(AUTH_SOURCES))
     au.add_argument("--quote", default="", help="the user's verbatim words (required unless --source profile)")
     au.add_argument("--target", default="")
+    au.add_argument("--question", default="",
+                    help="what you asked the user, naming the action and target; lets a short answer be recorded")
     au.add_argument("--quote-scope", choices=["blanket"], default=None,
                     help="the quote is a general permission that names neither the action nor its target")
     au.add_argument("--retroactive", action="store_true",

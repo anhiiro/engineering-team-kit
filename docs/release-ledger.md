@@ -15,6 +15,7 @@ etk.sh run ready                                 # exit 0 only when a release st
 etk.sh run authorize --action merge --source prompt --quote "merge it when green" [--target main] [--condition pass]
 etk.sh run authorize --action push --source profile --data "${CLAUDE_PLUGIN_DATA}"
 etk.sh run authorize --action push --source answer --quote "do all of it yourself" --quote-scope blanket
+etk.sh run authorize --action push --source answer --question "Push main to origin?" --quote "ok" --target main
 etk.sh run preflight --action push|pr --data "${CLAUDE_PLUGIN_DATA}"   # right before git push / gh pr create
 etk.sh run act --action merge --target main --ref abc123 --url <pr> --command "gh pr merge 12" --exit 0
 etk.sh run act --action deploy --target web-eu --production --data "${CLAUDE_PLUGIN_DATA}" --exit 0
@@ -74,7 +75,7 @@ full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--
 a past event without them. These rules, like the finding rules, apply at write time only.
 
 Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
-`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`),
+`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`, `question`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
 `gates_ok`, and for push/pr `binding_ok`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
 `--source profile` authorization was checked against). Actions:
@@ -94,7 +95,10 @@ request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`
 `phát hành` and `ship` count for all of them; a few close forms too; `commit` names no push) or the `--target`. A general
 permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
 `render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
-passes it. A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every
+passes it. With `--source answer`,
+`--question` stores what was asked, `render` shows it, and a short answer ("ok", "có") is accepted when
+the question names the action or target; an answer that opens with a no is then refused, unless it
+names the step itself. The production deploy rule reads only the quote. A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every
 source and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
 production deploy rule below is unchanged by it.
 
@@ -114,7 +118,8 @@ thẳng lên master"), and the push would go to the default branch: the checked-
 target of the latest push authorization. The default branch is what `origin/HEAD` and the
 profile's `branches.default` (with `--data`) name, else `main` or `master`. To go on, push a
 feature branch, or ask the user and record the answer with `authorize --action push --source
-answer --target <branch> --quote "…"` without `--quote-scope`. The phrase match is deliberately
+answer --target <branch> --question "…" --quote "…"` without `--quote-scope`; the question or the
+answer has to name the branch (an answer without a question may name the push instead). The phrase match is deliberately
 narrow, so it misses other wordings; only `preflight` checks it, not `act` or `check`.
 
 `run ready [RUN]` exits 0 only when the release preconditions hold: every gate except G7 is
