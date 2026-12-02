@@ -15,7 +15,8 @@
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--data DIR] [--force-record] [RUN]      # --data is required for deploy/rollback
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
-                      [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N] [RUN]
+                      [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N]
+                      [--source planner] [--tag security|behavior] [RUN]
     etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
@@ -1445,6 +1446,9 @@ def cmd_decide(a) -> int:
             d["options"] = [o.strip() for o in a.options.split("|") if o.strip()]
         if a.changes:
             d["changes"] = a.changes
+        for key, val in (("source", a.source), ("tag", a.tag)):
+            if val:
+                d[key] = val
         for key, val in (("recommended", a.recommended), ("status", a.status), ("answer_quote", a.answer_quote)):
             if val is not None:
                 d[key] = val
@@ -1940,6 +1944,13 @@ def cmd_render(a) -> int:
         for x in spawns:
             cells = [one_line("—" if x.get(k) in (None, "") else x[k]) for k in ("id", "role", "model", "cycle", "agent_id")]
             print(f"| {' | '.join(cells)} | {'yes' if x.get('resumed') is True else 'no'} |")
+    decisions = [x for x in (led.get("decisions") if isinstance(led.get("decisions"), list) else [])
+                 if isinstance(x, dict)]
+    if decisions:
+        print("\n| Decision | Level | Status | Source | Tag | Question |\n|---|---|---|---|---|---|")
+        for d in decisions:
+            cells = [one_line(d.get(k) or "—") for k in ("id", "level", "status", "source", "tag", "question")]
+            print(f"| {' | '.join(cells)} |")
     auths = [x for x in (led.get("authorizations") if isinstance(led.get("authorizations"), list) else [])
              if isinstance(x, dict)]
     if auths:
@@ -2175,6 +2186,9 @@ def main() -> int:
     de.add_argument("--question", default=None, help="required for a new id")
     de.add_argument("--options", default=None, help='"a|b|c"')
     de.add_argument("--recommended", default=None)
+    de.add_argument("--source", default=None, choices=["planner"], help="who made the decision, when not the Lead")
+    de.add_argument("--tag", default=None, choices=["security", "behavior"],
+                    help="what the decision touches, so a reviewer checks it")
     de.add_argument("--status", default=None, choices=sorted(DECISION_STATUSES))
     de.add_argument("--answer-quote", default=None)
     de.add_argument("--changes", choices=["scope", "cycles"], default=None,

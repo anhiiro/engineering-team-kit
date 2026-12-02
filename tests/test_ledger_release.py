@@ -1306,5 +1306,17 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn("OVER THE CYCLE LIMIT: 4/3", self.etk("status", str(run)).stdout)
         self.assertIn("exceeds max_cycles=3", self.check(run).stdout)
 
+    def test_a_planner_decision_keeps_its_source_and_tag(self):
+        run, _ = self.init()
+        r = self.etk("decide", "--id", "D3", "--level", "L2", "--question", "skip auth | for self-login?",
+                     "--source", "planner", "--tag", "security", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.etk("decide", "--id", "D3", "--status", "approved", str(run)).returncode, 0)
+        d = self.ledger(run)["decisions"][0]
+        self.assertEqual((d["source"], d["tag"]), ("planner", "security"))
+        self.assertIn("| D3 | L2 | approved | planner | security | skip auth \\| for self-login? |",
+                      self.etk("render", str(run)).stdout)
+        self.assertEqual(self.etk("decide", "--id", "D3", "--tag", "style", str(run)).returncode, 2)
+
 if __name__ == "__main__":
     unittest.main()
