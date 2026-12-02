@@ -1625,9 +1625,9 @@ def cmd_command(a) -> int:
                 refuse(f"command #{a.index} failed and no later {c.get('type')} command in {a.gate} passed: "
                        "rerun it with `exec` first; a failure can't be superseded by nothing")
         if (c.get("exit_code") != 0 and c.get("recorded_by") in ("exec", "nested-exec")
-                and all(x.get("recorded_by") == "lead" for x in later)):
+                and not any(x.get("recorded_by") == "exec" for x in later)):
             refuse(f"command #{a.index} failed under `exec`: only a later run that `exec` measured can replace it, "
-                   "not a self-reported one")
+                   "not a self-reported or nested one")
         c["superseded"] = True
         c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)

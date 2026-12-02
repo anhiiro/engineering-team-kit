@@ -1160,6 +1160,10 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("`exec`", r.stderr)
         led = self.ledger(run)
+        led["gates"]["G3"]["commands"].append({"cmd": "pytest", "exit_code": 0, "type": "test",
+                                               "recorded_by": "nested-exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk(*sup, str(run)).returncode, 2)
         led["gates"]["G3"]["commands"].append({"cmd": "pytest", "exit_code": 0, "type": "test", "recorded_by": "exec"})
         self.write(run, led)
         self.assertEqual(self.etk(*sup, str(run)).returncode, 0)
