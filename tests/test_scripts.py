@@ -1087,6 +1087,7 @@ class LauncherPythonTests(unittest.TestCase):
         return subprocess.run(["/bin/sh", str(script)], input=stdin, env=env, capture_output=True, text=True, timeout=30)
 
     def test_guard_wrapper_remembers_the_interpreter_and_heals_a_bad_cache(self):
+        self.fake_python("python3", version_ok=False)  # shadows the host's python3, which may be a real 3.12
         self.fake_python("python3.13", version_ok=True)
         script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
         data = self.tmp / "data"
@@ -1126,6 +1127,7 @@ class LauncherPythonTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2)  # the cached interpreter's own verdict stands
         self.assertTrue((data / "guard-python").exists())
         # without CLAUDE_PLUGIN_DATA nothing is read or written
+        self.fake_python("python3", version_ok=False)
         self.fake_python("python3.13", version_ok=True)
         r = self.run_launcher(script, stdin='{"agent_type":"engineering-team:developer"}')
         self.assertEqual(r.returncode, 0, r.stderr)
