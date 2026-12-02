@@ -6,7 +6,7 @@ and where each one shows up in the code.
 ## 1. Size the process to the task
 
 Most changes are small. A two-line fix doesn't need a plan, three agents, and a
-review board. The Lead decides small / medium / large after looking at the code, and
+review board. The Lead decides lean or full after looking at the code, and
 delegation only happens when the independent check is worth what it costs.
 → [`workflows/routing.md`](../workflows/routing.md)
 
@@ -56,7 +56,7 @@ your agents, and your architecture decisions win within their scope.
 ## 9. Trust before parallelism
 
 Parallel developers only help once a single developer + review produces clean results
-on that codebase. Large mode needs a contract and file-disjoint workstreams. If the work
+on that codebase. Full mode with parallel streams needs a contract and file-disjoint workstreams. If the work
 can't be split that way, it runs sequentially.
 
 ## 10. Verification is the step that matters

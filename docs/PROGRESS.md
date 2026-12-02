@@ -1,6 +1,6 @@
 # Implementation progress
 
-Running log of building ETK itself. Newest state at the top of each phase.
+Running log of building ETK itself, frozen at 0.4.0. Later changes are in [CHANGELOG.md](../CHANGELOG.md).
 
 | Phase | Status | Notes |
 |---|---|---|

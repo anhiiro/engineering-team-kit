@@ -128,7 +128,7 @@ over time, how often builds were verified by actually running them, and which fi
 categories keep coming back. The `tech-writer` records that in `docs/agent/LESSONS.md`,
 and the Lead proposes up to three hard checks (a lint rule, a type, a structural test) to
 stop the most common ones, as a ratchet plan. Nothing is added to your project unless you
-say so; if you agree, it runs as a normal `build`.
+say so; if you agree, it runs as a normal `team` build.
 
 Worth doing after every 10 or so runs, or when the same kind of finding feels familiar.
 
