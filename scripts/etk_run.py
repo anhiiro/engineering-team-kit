@@ -158,6 +158,8 @@ TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
 # the project's own front page documents and Markdown under docs/. Files agents take instructions from never.
 ROOT_DOCS = ("readme", "changelog", "license", "contributing")
 ROOT_DOC_SUFFIXES = {"", ".md", ".markdown", ".txt", ".rst", ".adoc"}
+STEERING_DIRS = {"skills", "agents", "agent", "workflows", "commands", "prompts", "quality", "conventions",
+                 "templates", ".claude", ".github", ".cursor", ".windsurf"}
 STEERING_FILES = re.compile(r"claude.*\.md|agents\.md|skill\.md|gemini\.md")
 # One entry of `git ls-files -s -z --debug`: mode, blob, stage, path, then the stat data the index holds.
 INDEX_ENTRY = re.compile(r"(\d{6}) ([0-9a-f]+) ([0-3])\t([^\0]*)\0  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n"
@@ -423,8 +425,7 @@ def is_plain_doc(path: str, state: str) -> bool:
         return False
     if len(parts) == 1:
         return name.startswith(ROOT_DOCS) and suffix in ROOT_DOC_SUFFIXES
-    return (parts[0] == "docs" and suffix in {".md", ".markdown"} and ".claude" not in parts
-            and not (len(parts) > 2 and parts[1] == "agent"))
+    return parts[0] == "docs" and suffix in {".md", ".markdown"} and not STEERING_DIRS.intersection(parts[:-1])
 
 
 def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:

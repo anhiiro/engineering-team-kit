@@ -575,6 +575,20 @@ class ReviewBindingTests(Base):
         os.utime(self.dir / "one.py")
         self.assertNotIn("G2: changed", self.etk("ready").stdout)
 
+    def test_steering_directories_under_docs_stay_refused(self):
+        self.settled()
+        paths = [f"docs/{d}/x.md" for d in ("skills", "agents", "agent", "workflows", "commands", "prompts",
+                                              "quality", "conventions", "templates", ".claude", ".github",
+                                              ".cursor", ".windsurf")] + ["docs/x/agents/y.md", "docs/a/b/Prompts/y.md"]
+        for path in paths + ["docs/guide.md", "docs/x/skills.md"]:
+            target = self.dir / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("words\n")
+            git(self.dir, "add", "-f", path)
+            r = self.etk("ready", "--post-approve-edit", "docs-only")
+            self.assertEqual(r.returncode, 1 if path in paths else 0, path + r.stdout)
+            git(self.dir, "rm", "-q", "-f", "--cached", path)
+            target.unlink()
 
 class FullRunTests(Base):
     def finish(self, run_extra=()):
