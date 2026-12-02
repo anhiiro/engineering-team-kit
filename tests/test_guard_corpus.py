@@ -1418,10 +1418,16 @@ class GuardCorpus(unittest.TestCase):
                         "uv run --module=etk_run gate set G2",
                         "uv run -m=etk_run gate set G2", "uv run -m --frozen scripts.etk_run gate set G2",
                         "uv run --module --no-sync etk_run exec G3 --type test -- git push", "uv run --module scripts.etk_run exec G3 --type test -- git push",
-                        "uv --directory run run git push origin HEAD", "hatch run default:git push", f"conda run -n x python {plain} gate set G2"):
+                        "uv --directory run run git push origin HEAD", "hatch run default:git push",
+                        "uvx git push", "npx git push", "npm exec -- git push", "npx -c 'git push'", "bunx git push",
+                        "pnpm exec git push", "pnpm dlx git push", "yarn exec git push", "bundle exec git push",
+                        "pixi run git push", "direnv exec . git push", "dotenv -- git push", "dotenv run -- git push",
+                        "nix develop -c git push", f"npx --yes python3 {plain} gate set G2", f"conda run -n x python {plain} gate set G2"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "block")
-            for cmd in ("uv run pytest -q", "poetry run python -m pytest tests", "uv run --no-sync ruff check .",
+            for cmd in ("uv run pytest -q", "poetry run python -m pytest tests", "npx tsc --noEmit", "npm test",
+                        "npx --yes -p typescript tsc --noEmit", "bundle exec rspec", "pnpm exec jest --ci",
+                        "uvx ruff check .", "npm run build", "direnv exec . pytest -q", "uv run --no-sync ruff check .",
                         f"uv run python {plain} status"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "allow")

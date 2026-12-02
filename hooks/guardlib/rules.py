@@ -251,7 +251,14 @@ LEDGER_READS = {"check", "render", "status", "latest", "ready", "preflight", "st
 
 
 # `<launcher> run <command>`: the command is checked as if it were typed directly.
-LAUNCHERS = {"uv", "poetry", "pipenv", "pdm", "hatch", "rye", "pipx", "conda", "mamba"}
+LAUNCHERS = {**{p: {"run"} for p in ("uv", "poetry", "pipenv", "pdm", "hatch", "rye", "pipx", "conda", "mamba", "pixi",
+                                      "dotenv")},
+             **{p: {"exec", "dlx", "x"} for p in ("npm", "pnpm", "yarn", "bun")},
+             "bundle": {"exec"}, "direnv": {"exec"}, "nix": set()}
+
+
+# These run their first argument without a keyword.
+DIRECT_LAUNCHERS = {"npx", "bunx", "pnpx", "uvx", "dotenv"}
 
 
 # Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).

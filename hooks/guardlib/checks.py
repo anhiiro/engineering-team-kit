@@ -737,19 +737,26 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
 
 
 def launched(words: list[str]) -> list[list[str]]:
-    """The commands `uv run`, `poetry run` and the like may start. An option can take the next word as its
-    value, so every word that follows an option is tried too, up to the first that can't be a value."""
+    """The commands `uv run`, `npx`, `bundle exec` and the like may start. An option can take the next word
+    as its value, so every word that follows an option is tried too, up to the first that can't be a value."""
     prog = os.path.basename(words[0]) if words else ""
-    if prog not in LAUNCHERS:
+    if prog not in LAUNCHERS and prog not in DIRECT_LAUNCHERS:
         return []
     found = []
-    for run in (i for i, w in enumerate(words) if i and w == "run"):  # `uv --directory run run x`: try each
-        for k in range(run + 1, len(words)):
+    for i, w in enumerate(words[:-1]):  # a shell string: `npx -c '...'`, `nix develop -c cmd args`
+        if prog == "nix" and w in {"-c", "--command"}:
+            found.append(words[i + 1:])
+        elif prog in {"npx", "npm"} and w in {"-c", "--call"}:
+            found.append(["sh", "-c", words[i + 1]])
+    anchors = [0] if prog in DIRECT_LAUNCHERS else []
+    anchors += [i for i, w in enumerate(words) if i and w in LAUNCHERS.get(prog, ())]  # every one: it may be a value
+    for run in anchors:
+        for k in range(run + (2 if prog == "direnv" else 1), len(words)):  # `direnv exec DIR cmd`
             if words[k].startswith("-"):
                 continue
             first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
             found.append([first, *words[k + 1:]])
-            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]):
+            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]) and prog == "uv":
                 found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
             if not words[k - 1].startswith("-") or words[k - 1] == "--":
                 break
