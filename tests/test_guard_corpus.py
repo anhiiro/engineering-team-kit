@@ -1395,6 +1395,19 @@ class GuardCorpus(unittest.TestCase):
             self.assertEqual(self.verdict("dev", "cd ./src && rm -rf build"), "allow")
             self.assertEqual(self.verdict("dev", "cd /tmp && rm -rf scratch"), "allow")
 
+    def test_subagents_read_the_ledger_and_never_write_it(self):
+        etk = f'sh "{ROOT}/scripts/etk.sh" run'
+        for role in ("dev", "rev"):
+            for sub in ('command add G3 --type test --cmd "npm test" --exit 0 --tail "3 passed"',
+                        'gate set G2 --status PASS --evidence "looked fine"', "close --outcome COMPLETE",
+                        'ac set --id AC-1 --text "x"', "finding resolve --id R1-1", 'followup add --text "later"',
+                        "spawn --role x --model y", "phase release", "some-future-subcommand"):
+                with self.subTest(role=role, sub=sub):
+                    self.assertEqual(self.verdict(role, f"{etk} {sub}"), "block")
+            for sub in ("check", "status", "render", "latest", "ready"):
+                with self.subTest(role=role, sub=sub):
+                    self.assertEqual(self.verdict(role, f"{etk} {sub}"), "allow")
+
     def test_mcp_tools(self):
         for role, tool, want in MCP_CASES:
             with self.subTest(role=role, tool=tool):

@@ -693,8 +693,8 @@ def check_etk_state(words: list[str]) -> None:
         if base == "etk_profile.py":
             hit = any(x in PROFILE_WRITES for x in rest)  # `--data DIR` can sit anywhere: any write verb counts
         elif base == "etk_run.py":
-            sub = next((x for x in rest if not x.startswith("-")), "")
-            hit = sub in LEDGER_WRITES
+            sub = next((x for x in rest[rest[:1] == ["run"]:] if not x.startswith("-")), "")
+            hit = bool(sub) and sub not in LEDGER_READS
         else:
             continue
         if hit:
