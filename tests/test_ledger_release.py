@@ -1341,6 +1341,21 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ledger(run)["actions"][-1]["ref"], "gone123")
 
+    def test_checking_a_commit_ref_starts_no_configured_program(self):
+        run = self.ship_run()
+        self.auth_profile(run, "commit")
+        (self.dir / "tracked.txt").write_text("x\n")
+        git(self.dir, "add", "tracked.txt")
+        marker = self.dir / "fsmonitor-ran"
+        hook = self.dir / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        git(self.dir, "config", "core.fsmonitor", str(hook))
+        for ref, code in ((":tracked.txt", 2), ("HEAD:tracked.txt", 2), (":/init", 2), ("HEAD", 0)):
+            r = self.etk("act", "--action", "commit", "--exit", "0", "--ref", ref, str(run))
+            self.assertEqual(r.returncode, code, (ref, r.stdout + r.stderr))
+            self.assertFalse(marker.exists(), ref)
+
     def test_an_opened_pr_needs_its_url_and_base(self):
         run = self.ship_run()
         r = self.etk("authorize", "--action", "pr", "--source", "prompt", "--quote", "open the PR", str(run))

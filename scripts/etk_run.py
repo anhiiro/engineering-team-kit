@@ -1379,9 +1379,13 @@ def push_elsewhere(command: str | None) -> str | None:
 
 
 def resolve_commit(ref: str) -> str | None:
-    """The full hash of the commit `ref` names here, or None. Reads local objects only: no lazy fetch."""
+    """The full hash of the commit `ref` names here, or None. A `:` form (`:path`, `rev:path`, `:/text`) is
+    never a commit's name and can read the index, so it isn't passed to git. No lazy fetch."""
+    if ":" in ref:
+        return None
     try:
-        out = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"],
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--verify",
+                              "--quiet", "--end-of-options", ref + "^{commit}"],
                              cwd=git_root(), capture_output=True, text=True, timeout=5,
                              env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
     except (OSError, subprocess.SubprocessError, ValueError):
