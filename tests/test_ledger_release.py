@@ -1285,5 +1285,26 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn("| — | scout | haiku | — | — | no |", out)
         self.assertIn("| S3 | developer | sonnet | 1 | a42 | yes |", out)
 
+    def test_an_approved_extension_moves_the_cycle_limit_everywhere(self):
+        run, led = self.init("--max-cycles", "2")
+        led.update(cycles=1, phase="review")
+        self.write(run, led)
+        out = self.etk("phase", "implement", str(run)).stdout
+        self.assertIn("LAST CYCLE: 2/2", out)
+        self.assertIn("LAST CYCLE: 2/2", self.etk("status", str(run)).stdout)
+        r = self.etk("decide", "--id", "D1", "--level", "L3", "--question", "one more cycle?", "--status", "approved",
+                     "--answer-quote", "yes, one more", "--extend-cycles", "3", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = self.etk("status", str(run)).stdout
+        self.assertIn("cycle 2/3", out)
+        self.assertNotIn("LAST CYCLE", out)
+        self.assertIn("**Cycles:** 2/3", self.etk("render", str(run)).stdout)
+        self.assertNotIn("exceeds max_cycles", self.check(run).stdout)
+        led = self.ledger(run)
+        led["cycles"] = 4
+        self.write(run, led)
+        self.assertIn("OVER THE CYCLE LIMIT: 4/3", self.etk("status", str(run)).stdout)
+        self.assertIn("exceeds max_cycles=3", self.check(run).stdout)
+
 if __name__ == "__main__":
     unittest.main()

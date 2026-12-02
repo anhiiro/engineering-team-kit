@@ -419,6 +419,15 @@ def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], li
         return [f"ledger has a malformed field ({type(exc).__name__}: {exc}); compare it with quality/gates.md"], []
 
 
+def effective_max_cycles(ledger: dict):
+    """max_cycles, raised by any extension the user approved."""
+    cap = ledger.get("max_cycles", 3)
+    for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
+        if isinstance(d, dict) and d.get("status") == "approved" and type(d.get("extends_max_cycles")) is int:
+            cap = max(cap, d["extends_max_cycles"]) if isinstance(cap, int) else cap
+    return cap
+
+
 def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -557,10 +566,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
         if isinstance(d, dict) and d.get("changes") and d.get("status") == "autonomous":
             errors.append(f"decision {d.get('id')} changes the {d.get('changes')} but is autonomous: "
                           "the user decides scope and cycle limits")
-    cycles, max_cycles = ledger.get("cycles", 0), ledger.get("max_cycles", 3)
-    for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
-        if isinstance(d, dict) and d.get("status") == "approved" and type(d.get("extends_max_cycles")) is int:
-            max_cycles = max(max_cycles, d["extends_max_cycles"]) if isinstance(max_cycles, int) else max_cycles
+    cycles, max_cycles = ledger.get("cycles", 0), effective_max_cycles(ledger)
     if isinstance(cycles, int) and isinstance(max_cycles, int) and cycles > max_cycles:
         warnings.append(f"{cycles} remediation cycles exceeds max_cycles={max_cycles}; this should have been escalated")
 
@@ -1800,8 +1806,9 @@ def cmd_status(a) -> int:
                  if isinstance(d, dict) and d.get("status") == "pending"]
     print(f"{p.parent.name}: {led.get('task')}")
     box = f" of {tb} min timebox" if type(tb) is int else ""
+    cycles, cap = led.get("cycles"), effective_max_cycles(led)
     print(f"phase {led.get('phase')} ({minutes(entered)} min in phase) · {total} min{box} · "
-          f"cycle {led.get('cycles')}/{led.get('max_cycles')} · outcome {led.get('outcome')}")
+          f"cycle {cycles}/{cap} · outcome {led.get('outcome')}")
     print(f"open findings {len(open_f)} ({len(blocking)} blocking) · pending decisions {len(decisions)} · "
           f"followups {len(led.get('followups') or [])}")
     for text in (led.get("in_scope") or []) if isinstance(led.get("in_scope"), list) else []:
@@ -1819,6 +1826,13 @@ def cmd_status(a) -> int:
             print(f"last command: {last[0]} `{last[1].get('cmd')}` exit {last[1].get('exit_code')}")
     if type(tb) is int and total is not None and total > tb:
         print(f"OVER TIMEBOX: {total} min used of {tb}")
+    if led.get("outcome") == "IN_PROGRESS" and type(cycles) is int and type(cap) is int and cycles > 0:
+        if cycles == cap:
+            print(f"LAST CYCLE: {cycles}/{cap}. If a medium or higher finding will be left, ask the user now "
+                  "(`run decide --changes cycles`)")
+        elif cycles > cap:
+            print(f"OVER THE CYCLE LIMIT: {cycles}/{cap}. Only the user can extend it "
+                  "(`run decide --extend-cycles N`)")
     idle = minutes(_ts(led.get("last_seen")) or entered)
     if led.get("outcome") == "IN_PROGRESS" and idle is not None and idle >= STALE_MINUTES:
         print(f"STALE: no activity for {idle // 60} h. Resume it, or end it with "
@@ -1871,7 +1885,7 @@ def cmd_render(a) -> int:
     errors, _ = validate(led)
     cx = f" · **Complexity:** {led['complexity']}" if led.get("complexity") else ""
     print(f"**Task:** {led.get('task')}  \n**Mode:** {led.get('mode')}{cx} · **Kind:** {led.get('kind')} · "
-          f"**Cycles:** {led.get('cycles')}/{led.get('max_cycles')} · **Outcome:** {led.get('outcome')}\n")
+          f"**Cycles:** {led.get('cycles')}/{effective_max_cycles(led)} · **Outcome:** {led.get('outcome')}\n")
     if "phase" in led:
         print(f"**Phase:** {led.get('phase')}\n")
     acs = led.get("acceptance_criteria")
