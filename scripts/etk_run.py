@@ -11,6 +11,8 @@
                                               # --weak: dry run, fake or inner call, not the real entry point
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
+                                              # ready, preflight and `act --action commit` also refuse files changed
+                                              # since G2 passed; --post-approve-edit docs-only allows plain Markdown
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
@@ -152,6 +154,11 @@ PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pa
                          r"looks? good|lgtm|verified|reviewed|all good|fine|\.+|-+)", re.I)
 MAX_NOTE = 2000
 TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
+# Markdown that instructs agents is code as far as a review goes.
+STEERING_DIRS = {"skills", "agents", "workflows", ".claude"}
+STEERING_FILES = {"claude.md", "claude.local.md", "agents.md", "skill.md"}
+# A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
+OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # A finding field that points somewhere else instead of saying it.
 FIELD_PLACEHOLDER = re.compile(PLACEHOLDER.pattern + r"|(see|xem)\b[^/:]{0,40}\b(review|report)\b[^/:]{0,25}", re.I)
 FINDING_TEXT = ("location", "expected", "actual", "remediation")
@@ -218,6 +225,143 @@ def is_tracked(path: Path, root: Path, tracked: set[str]) -> bool:
     except ValueError:
         return False
     return any(t == rel or t.startswith(rel + "/") for t in tracked)
+
+
+def git_bytes(root: Path, *args: str) -> bytes:
+    """A read-only git query that starts no configured program. Only for commands that never read file
+    contents from the work tree (those would run clean filters)."""
+    out = subprocess.run([*etk_profile.GIT, *args], cwd=root, capture_output=True, timeout=60,
+                         env={**os.environ, **OFFLINE})
+    if out.returncode != 0:
+        raise OSError(f"git {args[0]} failed: {out.stderr.decode(errors='replace').strip()[:200]}")
+    return out.stdout
+
+
+def git_entries(root: Path, *args: str) -> list[tuple[list[str], str]]:
+    """(fields before the tab, path) for each NUL-terminated entry of `ls-tree` or `ls-files -s`."""
+    out = []
+    for entry in git_bytes(root, *args).decode("utf-8", "surrogateescape").split("\0"):
+        if entry:
+            meta, _, path = entry.partition("\t")
+            out.append((meta.split(), path))
+    return out
+
+
+def tree_states(root: Path, commit: str | None) -> dict:
+    if not commit:
+        return {}
+    return {path: f"{m[0]}:{m[2]}" for m, path in git_entries(root, "ls-tree", "-r", "-z", "--full-tree", commit)}
+
+
+def file_state(path: Path, algorithm: str) -> str:
+    """`mode:blob id` of a work tree file as it is on disk, read here: git would run the clean filters."""
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "deleted"
+    if stat.S_ISDIR(st.st_mode):
+        return "dir"
+    if stat.S_ISLNK(st.st_mode):
+        data = os.fsencode(os.readlink(path))
+        return "120000:" + hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+    if not stat.S_ISREG(st.st_mode):
+        return "special"
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as f:
+        digest = hashlib.new(algorithm, b"blob %d\0" % os.fstat(fd).st_size)
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return f"{'100755' if st.st_mode & stat.S_IXUSR else '100644'}:{digest.hexdigest()}"
+
+
+def head_commit(root: Path) -> str | None:
+    try:
+        return git_bytes(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").decode().strip()
+    except OSError:
+        return None  # nothing committed yet
+
+
+def changes_since(root: Path, base: str | None):
+    """({path: state} of everything that differs from commit `base` in the work tree, the index or HEAD,
+    untracked files included, .etk excluded; a function giving the state of any other path)."""
+    before = tree_states(root, base)
+    head = head_commit(root)
+    committed = before if head == base else tree_states(root, head)
+    staged: dict = {}
+    for m, path in git_entries(root, "ls-files", "-s", "-z"):
+        staged[path] = f"{m[0]}:{m[1]}" if m[2] == "0" else "unmerged"
+    untracked = {path for _, path in ((None, x) for x in git_bytes(
+        root, "ls-files", "-z", "--others", "--exclude-standard").decode("utf-8", "surrogateescape").split("\0")) if path}
+    sample = next(iter(staged.values()), next(iter(before.values()), ""))
+    algorithm = "sha256" if len(sample.rpartition(":")[2]) == 64 else "sha1"
+
+    def state(path: str) -> str:
+        if any(x.get(path, "").startswith("160000:") for x in (before, staged)):
+            return f"submodule {staged.get(path)} {committed.get(path)}"  # not looked into
+        return file_state(root / path, algorithm)
+
+    changed = {}
+    for path in sorted(set(before) | set(staged) | set(committed) | untracked):
+        if path.split("/")[0] == ".etk":
+            continue
+        was = before.get(path)
+        if was and was.startswith("160000:"):
+            if staged.get(path) != was or committed.get(path) != was:
+                changed[path] = state(path)
+            continue
+        now = state(path)
+        if now != (was or "deleted") or staged.get(path) != was or committed.get(path) != was:
+            changed[path] = now
+    return changed, state
+
+
+def review_snapshot() -> dict | None:
+    """What a G2 PASS covered: every file that differs from HEAD, by content. None outside a git work tree."""
+    root = git_root()
+    if not (root / ".git").exists():
+        return None
+    base = head_commit(root)
+    changed, _ = changes_since(root, base)
+    return {"base": base, "files": changed, "at": now_iso()}
+
+
+def is_plain_doc(path: str, state: str) -> bool:
+    parts = path.lower().split("/")
+    return (parts[-1].endswith(".md") and parts[-1] not in STEERING_FILES
+            and not STEERING_DIRS.intersection(parts[:-1]) and (state == "deleted" or state.startswith("100644:")))
+
+
+def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
+    """(what stops a release because files changed since G2 passed, {path: state} of Markdown edits that
+    `--post-approve-edit docs-only` lets through). Ledgers without a recorded review have nothing to compare."""
+    gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
+    g2 = gates.get("G2")
+    if not is_v2(ledger) or not isinstance(g2, dict) or g2.get("status") != "PASS" or "reviewed" not in g2:
+        return [], {}
+    try:
+        bound = g2["reviewed"]
+        base = bound["base"]
+        if base is not None and not re.fullmatch(r"[0-9a-f]{40,64}", str(base)):
+            raise ValueError("the recorded base is not a commit id")
+        expected = {**bound["files"], **bound.get("docs_edits", {})}
+        changed, state = changes_since(git_root(), base)
+        drifted = {}
+        for path in sorted(set(changed) | set(expected)):
+            now = changed[path] if path in changed else state(path)
+            if expected.get(path) != now:
+                drifted[path] = now
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
+        return [f"G2: the reviewed files can't be compared ({e}); record `gate set G2 --status PASS` again"], {}
+    if not drifted:
+        return [], {}
+    code = [p for p, now in drifted.items() if not is_plain_doc(p, now)]
+    if docs_only and not code:
+        return [], drifted
+    named = code if docs_only else list(drifted)
+    shown = ", ".join(named[:8]) + (f" (+{len(named) - 8})" if len(named) > 8 else "")
+    hint = "" if code else ", or pass --post-approve-edit docs-only (Markdown only)"
+    return [f"G2: changed since it passed: {shown}. Have them reviewed and record `gate set G2 --status PASS` "
+            f"again{hint}"], {}
 
 
 def exclude_from_git(root: Path) -> None:
@@ -1408,7 +1552,10 @@ def kind_blocker(led: dict) -> str | None:
 def cmd_ready(a) -> int:
     p = resolve(a.path)
     led = load(p)
-    blockers = release_blockers(led) + [b for b in [kind_blocker(led)] if b]
+    drift, docs = review_drift(led, a.post_approve_edit == "docs-only")
+    blockers = release_blockers(led) + drift + [b for b in [kind_blocker(led)] if b]
+    if docs:
+        print(f"Markdown changed since G2 passed, allowed by --post-approve-edit: {', '.join(docs)}")
     if blockers:
         print(f"NOT READY: {len(blockers)} thing(s) block a release step in {p}")
         for b in blockers:
@@ -1426,7 +1573,8 @@ def cmd_preflight(a) -> int:
     led = load(p)
     unauthorized = [] if any(isinstance(x, dict) and x.get("action") == a.action
                              for x in ledger_list(led, "authorizations")) else [f"no {a.action} authorization is recorded"]
-    problems = (release_blockers(led) + unauthorized
+    drift, _ = review_drift(led, a.post_approve_edit == "docs-only")
+    problems = (release_blockers(led) + drift + unauthorized
                 + [b for b in [kind_blocker(led), profile_authorization_moved(led, a.action, a.data)] if b])
     if problems:
         print(f"NOT READY TO {a.action.upper()}: {len(problems)} thing(s) in {p}")
@@ -1483,8 +1631,7 @@ def resolve_commit(ref: str) -> str | None:
         return None
     try:
         out = subprocess.run([*etk_profile.GIT, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"],
-                             cwd=git_root(), capture_output=True, text=True, timeout=5,
-                             env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
+                             cwd=git_root(), capture_output=True, text=True, timeout=5, env={**os.environ, **OFFLINE})
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return out.stdout.strip() if out.returncode == 0 else None
@@ -1493,6 +1640,8 @@ def resolve_commit(ref: str) -> str | None:
 def cmd_act(a) -> int:
     check_data(a.data)
     production = a.production
+    if a.post_approve_edit and a.action != "commit":
+        refuse("--post-approve-edit goes with `act --action commit`: only a commit takes in edits made after G2")
     if a.action in {"deploy", "rollback"} and not a.data:
         refuse(f"act --action {a.action} needs --data DIR (the plugin data dir) so the profile can say "
                "whether the target is production")
@@ -1519,7 +1668,9 @@ def cmd_act(a) -> int:
         wrong_kind = kind_blocker(led)
         if a.action in OUTWARD_ACTIONS and wrong_kind and not a.force_record:
             refuse(f"{a.action} refused: {wrong_kind}. Start a ship run for the release")
-        blockers = release_blockers(led)
+        drift, docs = review_drift(led, a.post_approve_edit == "docs-only") \
+            if a.action == "commit" and a.exit == 0 else ([], {})
+        blockers = release_blockers(led) + drift
         ok = not blockers
         if a.action in GATED_ACTIONS and not ok and not a.force_record:
             refuse(f"{a.action} refused: the run isn't ready for release (`run ready` fails): "
@@ -1547,6 +1698,9 @@ def cmd_act(a) -> int:
                         "ref": ref, "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
+        if docs:  # accepted with this commit: later steps compare against the edited Markdown
+            led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {}).update(docs)
+            actions[-1]["post_approve_edit"] = list(docs)
         if a.action == "pr" and a.base:
             actions[-1]["base"] = norm_target(a.base, "pr")
         if a.action in {"push", "pr"}:
@@ -1863,6 +2017,15 @@ def cmd_gate(a) -> int:
             if why:
                 refuse(why)
         text = real_text("--evidence", a.evidence) if a.status != "NOT_RUN" else None
+        reviewed = None
+        if "G2" in a.gate and a.status == "PASS" and is_v2(led):
+            try:
+                reviewed = review_snapshot()
+            except (OSError, subprocess.SubprocessError) as e:
+                refuse(f"G2 PASS: can't record the reviewed files ({e})")
+            if reviewed is None:
+                print("[etk] warning: not a git work tree, so later edits to the reviewed files won't be seen",
+                      file=sys.stderr)
         for g in a.gate:
             gate = gates[g]
             if text is not None:
@@ -1872,8 +2035,14 @@ def cmd_gate(a) -> int:
                 gate["reason_code"] = a.reason_code
             if a.ref:
                 gate["ref"] = a.ref
+            if g == "G2":
+                gate.pop("reviewed", None)
+                if reviewed:
+                    gate["reviewed"] = reviewed
             done.append(g)
-        return f"{', '.join(done)}: {a.status}"
+        return f"{', '.join(done)}: {a.status}" + (
+            f" (G2 bound to {len(reviewed['files'])} changed file(s); edit anything and it must pass again)"
+            if reviewed else "")
     return update_ledger(a.path, change)
 
 
@@ -2197,6 +2366,9 @@ def cmd_render(a) -> int:
             source = " ".join(" ".join(source).split()).replace("|", "\\|") or "—"
             print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | {source} | "
                   f"`{str(f.get('location')).replace('|', chr(92) + '|')}` | {summary} |")
+    unverified = [str(f.get("id")) for f in findings if f.get("severity") == "medium" and f.get("status") == "fixed"]
+    if unverified:
+        print(f"\nFixed medium findings not verified: {len(unverified)} ({', '.join(unverified)})")
     hard = [f for f in findings if isinstance(f.get("hardening"), dict) and f.get("status") != "invalid"]
     if hard:
         print("\n**Hardening proposals**")
@@ -2401,6 +2573,8 @@ def main() -> int:
         s = sub.add_parser(name)
         s.add_argument("path", nargs="?")
         s.set_defaults(fn=fn)
+    sub.choices["ready"].add_argument("--post-approve-edit", choices=["docs-only"], default=None,
+                                      help="allow Markdown that steers no agent to have changed since G2 passed")
     sub.choices["check"].add_argument("--final", action="store_true",
                                       help="also fail while the outcome is IN_PROGRESS (run it before the report)")
     cl = sub.add_parser("close", help="set the final outcome; COMPLETE only if the ledger supports it (releases nothing)")
@@ -2442,12 +2616,15 @@ def main() -> int:
                     help="plugin data dir: required for deploy/rollback (a target the profile marks production "
                          "is recorded as production) and for a push or PR the profile authorized (its binding "
                          "is re-checked)")
+    ac.add_argument("--post-approve-edit", choices=["docs-only"], default=None,
+                    help="commit: allow Markdown that steers no agent to have changed since G2 passed")
     ac.add_argument("--force-record", action="store_true",
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
                          "profile's binding moved (binding_ok false); `check` fails both. Also records one whose "
                          "commit ref or PR url/base is unknown")
     pf = sub.add_parser("preflight", help="right before a push or PR: ready, plus the profile binding re-check")
     pf.add_argument("--action", required=True, choices=["commit", "push", "pr"])
+    pf.add_argument("--post-approve-edit", choices=["docs-only"], default=None)
     pf.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; needed when the profile authorized it")
     pf.add_argument("path", nargs="?", metavar="RUN")
     pf.set_defaults(fn=cmd_preflight)

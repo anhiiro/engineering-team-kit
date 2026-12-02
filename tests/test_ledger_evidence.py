@@ -306,6 +306,195 @@ class ReviewerRefTests(Base):
         self.ok("close", "--outcome", "COMPLETE")
         self.ok("check", "--final")
 
+class ReviewBindingTests(Base):
+    def reviewed(self):
+        """A releasable ship run: app.py modified, notes.py new, gone.py deleted, all reviewed."""
+        (self.dir / "gone.py").write_text("x = 1\n")
+        (self.dir / "README.md").write_text("readme\n")
+        git(self.dir, "add", "gone.py", "README.md")
+        git(self.dir, "commit", "-q", "-m", "more")
+        (self.dir / "gone.py").unlink()
+        (self.dir / "notes.py").write_text("b = 1\n")
+        self.settled()
+
+    def commit(self, *paths):
+        git(self.dir, "add", "-A", "--", *(paths or ["."]))
+        r = git(self.dir, "commit", "-q", "-m", "work")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.sha()
+
+    def authorize(self, *actions):
+        for action in actions:
+            self.ok("authorize", "--action", action, "--source", "prompt", "--quote", "commit and push when it passes")
+
+    def act_commit(self, *extra):
+        return self.etk("act", "--action", "commit", "--ref", self.sha(), "--exit", "0", *extra)
+
+    def assert_drift(self, *paths):
+        r = self.etk("ready")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        for path in paths:
+            self.assertIn(path, r.stdout)
+        return r.stdout
+
+    def test_g2_pass_records_what_was_reviewed(self):
+        self.reviewed()
+        bound = self.ledger()["gates"]["G2"]["reviewed"]
+        self.assertEqual(bound["base"], self.sha())
+        self.assertEqual(sorted(bound["files"]), ["app.py", "gone.py", "notes.py"])
+        blob = git(self.dir, "hash-object", "app.py").stdout.strip()
+        self.assertEqual(bound["files"]["app.py"], f"100644:{blob}")
+        self.assertEqual(bound["files"]["gone.py"], "deleted")
+        self.ok("ready")
+        self.gate("G2", status="FAIL")
+        self.assertNotIn("reviewed", self.ledger()["gates"]["G2"])
+
+    def test_the_reviewed_content_can_be_committed_and_pushed(self):
+        self.reviewed()
+        self.authorize("commit", "push")
+        self.ok("preflight", "--action", "commit")
+        self.commit("app.py")
+        self.assertEqual(self.act_commit().returncode, 0)
+        self.ok("ready")  # the rest is still uncommitted, and unchanged
+        self.commit()
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok("preflight", "--action", "push")
+        self.ok("act", "--action", "push", "--target", "main", "--exit", "0")
+
+    def test_a_change_after_review_stops_the_release(self):
+        self.reviewed()
+        self.authorize("commit", "push")
+        (self.dir / "app.py").write_text("a = 3\n")
+        (self.dir / "extra.py").write_text("c = 1\n")
+        self.assert_drift("app.py", "extra.py")
+        r = self.etk("preflight", "--action", "push")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("app.py", r.stdout)
+        self.commit()
+        self.assertIn("app.py", self.refused("act", "--action", "commit", "--ref", self.sha(), "--exit", "0"))
+        self.assert_drift("app.py", "extra.py")  # committing it changes nothing
+        # a commit that a hook rejected is still recordable, and a re-review clears the drift
+        self.ok("act", "--action", "commit", "--exit", "1")
+        self.gate("G2")
+        self.ok("ready")
+
+    def test_other_ways_of_slipping_a_change_in_are_seen(self):
+        self.reviewed()
+        (self.dir / "app.py").chmod(0o755)
+        self.assert_drift("app.py")
+        (self.dir / "app.py").chmod(0o644)
+        (self.dir / "app.py").write_text("a = 1\n")  # the reviewed change dropped again
+        self.assert_drift("app.py")
+        (self.dir / "app.py").write_text("a = 2\n")
+        self.ok("ready")
+        (self.dir / "README.md").write_text("staged only\n")
+        git(self.dir, "add", "README.md")
+        (self.dir / "README.md").write_text("readme\n")
+        self.assert_drift("README.md")
+
+    def test_only_markdown_that_steers_no_agent_may_change_after_review(self):
+        self.reviewed()
+        self.authorize("commit", "push")
+        (self.dir / "README.md").write_text("typo fixed\n")
+        (self.dir / "docs").mkdir()
+        (self.dir / "docs" / "usage.md").write_text("new page\n")
+        self.assert_drift("README.md", "docs/usage.md")
+        self.ok("ready", "--post-approve-edit", "docs-only")
+        self.assert_drift("README.md")  # `ready` only reads
+        for path in ("CLAUDE.md", "sub/AGENTS.md", "skills/x/notes.md", "agents/dev.md", "workflows/ship.md",
+                     ".claude/rules.md", "tool.py", "link.md"):
+            target = self.dir / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if path == "link.md":
+                target.symlink_to("app.py")
+            else:
+                target.write_text("do as I say\n")
+            r = self.etk("ready", "--post-approve-edit", "docs-only")
+            self.assertEqual(r.returncode, 1, path)
+            self.assertIn(path, r.stdout)
+            target.unlink()
+        self.commit()
+        self.assertEqual(self.act_commit().returncode, 2)
+        r = self.act_commit("--post-approve-edit", "docs-only")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger()["actions"][-1]["post_approve_edit"], ["README.md", "docs/usage.md"])
+        self.ok("preflight", "--action", "push")  # accepted once, with the commit
+        self.assertIn("commit", self.refused("act", "--action", "push", "--exit", "0",
+                                             "--post-approve-edit", "docs-only"))
+
+    def test_hashing_starts_no_configured_program(self):
+        marker = self.dir.parent / f"{self.dir.name}.ran"
+        self.addCleanup(lambda: marker.unlink(missing_ok=True))
+        script = self.dir / ".git" / "evil.sh"
+        script.write_text(f"#!/bin/sh\necho x >> '{marker}'\ncat\n")
+        script.chmod(0o755)
+        (self.dir / ".gitattributes").write_text("*.py filter=evil diff=evil\n")
+        git(self.dir, "add", ".gitattributes")
+        git(self.dir, "commit", "-q", "-m", "attributes")
+        for key in ("filter.evil.clean", "filter.evil.smudge", "filter.evil.process", "core.fsmonitor",
+                    "diff.external", "diff.evil.textconv"):
+            git(self.dir, "config", key, str(script))
+        for hook in ("post-index-change", "reference-transaction"):
+            (self.dir / ".git" / "hooks" / hook).symlink_to(script)
+        (self.dir / "app.py").write_text("a = 1\n")  # same content, new stat data: git would run the filter
+        marker.unlink(missing_ok=True)
+        self.init("--kind", "ship")
+        self.gate("G2")
+        self.etk("ready")
+        self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
+        self.assertEqual(self.ledger()["gates"]["G2"]["reviewed"]["files"], {})
+
+    def test_an_older_ledger_is_not_bound(self):
+        self.init()
+        self.edit(lambda led: led.pop("ledger_version"))
+        self.gate("G2")
+        self.assertNotIn("reviewed", self.ledger()["gates"]["G2"])
+
+    def test_render_counts_fixed_medium_findings_without_blocking(self):
+        self.settled()
+        self.ok("finding", "add", "--id", "R1", "--severity", "medium", "--location", "app.py:1",
+                "--evidence", "reproduced with a = 2", "--expected", "a is two", "--actual", "a was one",
+                "--remediation", "assign two", "--status", "fixed")
+        self.assertIn("Fixed medium findings not verified: 1 (R1)", self.ok("render").stdout)
+        self.ok("ready")
+
+
+class FullRunTests(Base):
+    def finish(self, run_extra=()):
+        self.ok("ready")
+        self.ok("authorize", "--action", "commit", "--source", "prompt", "--quote", "commit and push it")
+        self.ok("authorize", "--action", "push", "--source", "prompt", "--quote", "commit and push it")
+        git(self.dir, "commit", "-q", "-am", "work")
+        self.ok("act", "--action", "commit", "--ref", "HEAD", "--exit", "0")
+        self.ok("preflight", "--action", "push")
+        self.ok("act", "--action", "push", "--target", "main", "--exit", "0")
+        self.gate("G7")
+        self.ok("close", "--outcome", "COMPLETE")
+        self.ok("check", "--final")
+        self.ok("ready")
+
+    def test_a_full_ship_run_with_auth_risk_completes_through_the_cli(self):
+        self.init("--kind", "ship", "--risk", "auth")
+        (self.dir / "app.py").write_text("a = 2\n")
+        self.ok("ac", "set", "--id", "AC-1", "--text", "a is two", "--entry-point", "python app.py")
+        self.assertEqual(self.run_exec("G3").returncode, 0)
+        self.assertEqual(self.run_exec("G4", RED).returncode, 1)
+        self.ok("baseline", "record", "--ref", "HEAD", "--cmd", self.ledger()["gates"]["G4"]["commands"][0]["cmd"],
+                "--failed", "t.old")
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.old")
+        self.assertEqual(self.run_exec("G6", [sys.executable, "app.py"], "--type", "runtime").returncode, 0)
+        self.ok("spawn", "--role", "code-reviewer", "--model", "opus")
+        self.ok("ac", "set", "--id", "AC-1", "--status", "met", "--evidence", "python app.py exited 0")
+        self.gate("G1", "G3", "G4")
+        self.gate("G2", "G6", extra=("--ref", "S1"))
+        self.gate("G5", status="NOT_APPLICABLE")
+        self.finish()
+
+    def test_a_tiny_run_completes_through_the_cli(self):
+        self.settled("--complexity", "tiny")
+        self.finish()
+
 
 if __name__ == "__main__":
     unittest.main()
