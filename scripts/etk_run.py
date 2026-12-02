@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run ledger for ETK: create a run, check its gates, render the report.
 
-    etk_run.py init "<task>" [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
+    etk_run.py init "<task>" [--complexity tiny|standard|large] [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
     etk_run.py check [--final] [RUN_DIR|gates.json]   # exit 1 if the ledger is inconsistent; --final also if still IN_PROGRESS
     etk_run.py close --outcome COMPLETE|INCOMPLETE|BLOCKED [--reason "why"] [RUN]   # set the final outcome
     etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
@@ -123,6 +123,7 @@ MIN_QUOTE = 3
 # lean: implement, one independent review (the Lead alone for a tiny change), real tests, report.
 # full: ledger gates, a second security reviewer, QA/UX where they apply. Needs a risk tag or the user's say-so.
 MODES = ["lean", "full"]
+COMPLEXITIES = ["tiny", "standard", "large"]  # who does the work; independent of risk (which decides how hard it is checked)
 MODE_ALIASES = {"small": "lean", "medium": "lean", "large": "full"}  # the old names still work
 RISKS = ["auth", "money", "migration", "security", "data"]
 RISK_WORDS = {
@@ -278,6 +279,7 @@ def cmd_init(a) -> int:
         "kind": a.kind,
         "mode": mode,
         "risk": risks,
+        **({"complexity": a.complexity} if a.complexity else {}),
         "created": dt.datetime.now().isoformat(timespec="seconds"),
         "acceptance_criteria": [],
         "gates": {g: {"status": "NOT_RUN", "evidence": "", "commands": []} for g in GATES},
@@ -432,6 +434,10 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
             continue
         if st != "NOT_RUN" and len(ev) < MIN_EVIDENCE:
             errors.append(f"{g}: status {st} needs evidence or a justification (got {ev!r})")
+        if (g == "G2" and st == "PASS" and "complexity" in ledger and ledger.get("risk")
+                and ev.lower().startswith("self-review")):
+            errors.append(f"G2: self-review is not enough for a run with risk tags ({', '.join(map(str, ledger['risk']))}): "
+                          "an independent code-reviewer must read the diff, whatever its size")
         if st == "NOT_APPLICABLE" and (g in ALWAYS_APPLICABLE or (g == "G2" and kind in NEEDS_AC)):
             errors.append(f"{g}: cannot be NOT_APPLICABLE" + (f" for a {kind} run" if g == "G2" else ""))
         if st == "NOT_APPLICABLE" and g == "G3" and kind in NEEDS_AC and gate.get("reason_code") not in G3_NA_REASONS:
@@ -1643,7 +1649,8 @@ def cmd_render(a) -> int:
     p = resolve(a.path)
     led = load(p)
     errors, _ = validate(led)
-    print(f"**Task:** {led.get('task')}  \n**Mode:** {led.get('mode')} · **Kind:** {led.get('kind')} · "
+    cx = f" · **Complexity:** {led['complexity']}" if led.get("complexity") else ""
+    print(f"**Task:** {led.get('task')}  \n**Mode:** {led.get('mode')}{cx} · **Kind:** {led.get('kind')} · "
           f"**Cycles:** {led.get('cycles')}/{led.get('max_cycles')} · **Outcome:** {led.get('outcome')}\n")
     if "phase" in led:
         print(f"**Phase:** {led.get('phase')}\n")
@@ -1850,6 +1857,9 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
     i.add_argument("task")
+    i.add_argument("--complexity", choices=COMPLEXITIES, default=None,
+                   help="tiny (1-2 obvious files: the Lead alone), standard, or large (independent modules). "
+                        "Independent of --risk: a tiny auth change still gets an independent reviewer")
     i.add_argument("--mode", choices=MODES + sorted(MODE_ALIASES), default="lean",
                    help="lean (default) or full; a --risk tag makes it full. small/medium/large still work")
     i.add_argument("--risk", default=None, metavar="TAGS",
