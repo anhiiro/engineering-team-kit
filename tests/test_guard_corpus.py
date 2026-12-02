@@ -1404,6 +1404,22 @@ class GuardCorpus(unittest.TestCase):
                         "spawn --role x --model y", "phase release", "some-future-subcommand"):
                 with self.subTest(role=role, sub=sub):
                     self.assertEqual(self.verdict(role, f"{etk} {sub}"), "block")
+            plain = f"{ROOT}/scripts/etk_run.py"
+            for cmd in (f"echo close | xargs python3 {plain}", f"python3 -metk_run gate set G2",
+                        f"python3 -Im etk_run gate set G2", f"python3 -m scripts.etk_run gate set G2",
+                        f"uv run {plain} gate set G2", f"python3 -X dev {plain} close --outcome COMPLETE",
+                        "python3 -metk_run exec G3 --type test -- git push"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "block")
+            for cmd in ("grep -n warn scripts/etk_run.py tests/test_ledger_release.py",
+                        "git diff HEAD -- scripts/etk_run.py tests/test_ledger_release.py",
+                        "git log --oneline -- scripts/etk_run.py scripts/discover.py",
+                        "wc -l scripts/etk_run.py hooks/guard.py", f"python3 {plain} --help",
+                        "python3 -metk_run status"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "allow")
+            self.assertEqual(self.verdict(role, "python3 -m py_compile scripts/etk_run.py scripts/etk_profile.py"),
+                             "allow")
             for sub in ("check", "status", "render", "latest", "ready"):
                 with self.subTest(role=role, sub=sub):
                     self.assertEqual(self.verdict(role, f"{etk} {sub}"), "allow")

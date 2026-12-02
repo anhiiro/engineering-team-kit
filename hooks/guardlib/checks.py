@@ -681,11 +681,57 @@ def callback_scripts(prog: str, args: list[str]) -> list[str]:
     return out
 
 
+def etk_program(words: list[str]) -> tuple[int, str] | None:
+    """(index, entry point file) when what this command RUNS is an ETK script: the program itself, or the
+    script or module given to Python or a shell. None when such a name is only an argument."""
+    prog = os.path.basename(words[0]) if words else ""
+    python = re.fullmatch(r"(python|pypy)[\d.]*", prog) is not None
+    if not python and prog not in SHELLS and prog not in {"source", "."}:
+        return (0, prog) if prog in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
+    k = 1
+    while k < len(words):
+        w = words[k]
+        if w == "--":
+            k += 1
+            break
+        if len(w) < 2 or w[0] not in "-+":
+            break
+        if w.startswith("--"):
+            k += 2 if w in {"--rcfile", "--init-file", "--check-hash-based-pycs"} else 1
+            continue
+        if python:
+            flag = re.match(r"-[A-Za-z]*?([mcXW])", w)
+            if flag:
+                value = w[flag.end():]
+                if flag[1] == "c":
+                    return None
+                if flag[1] == "m":
+                    if not value:
+                        k += 1
+                        value = words[k] if k < len(words) else ""
+                    name = value.rsplit(".", 1)[-1] + ".py"
+                    return (k, name) if name in {"etk_run.py", "etk_profile.py"} else None
+                k += 1 if value else 2
+                continue
+        elif "c" in w[1:] and w[0] == "-":
+            return None  # the -c script is checked on its own
+        k += 2 if not python and w[-1] in "oO" else 1
+    if k >= len(words):
+        return None
+    base = os.path.basename(words[k])
+    return (k, base) if base in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
+
+
 def check_etk_state(words: list[str]) -> None:
-    """Only the Lead changes the workflow profile or records release decisions in the ledger."""
+    """Only the Lead changes the workflow profile or writes the run ledger.
+
+    Where an ETK script is what runs, only the reading subcommands pass. Where its name is just an
+    argument of something else, which may still be a wrapper that runs it, known writing verbs block."""
+    run = etk_program(words)
     for k, w in enumerate(words):
-        base = os.path.basename(w)
-        if k and words[k - 1] == "-m":  # python -m etk_profile
+        ran = run is not None and run[0] == k
+        base = run[1] if ran else os.path.basename(w)
+        if not ran and k and words[k - 1] == "-m":  # python -m etk_profile
             base += ".py"
         rest = words[k + 1:]
         if base == "etk.sh" and rest[:1] in (["profile"], ["run"]):
@@ -694,7 +740,10 @@ def check_etk_state(words: list[str]) -> None:
             hit = any(x in PROFILE_WRITES for x in rest)  # `--data DIR` can sit anywhere: any write verb counts
         elif base == "etk_run.py":
             sub = next((x for x in rest[rest[:1] == ["run"]:] if not x.startswith("-")), "")
-            hit = bool(sub) and sub not in LEDGER_READS
+            if ran:  # fail closed: no visible subcommand (xargs adds it later) is not a read
+                hit = sub not in LEDGER_READS and not (not sub and {"-h", "--help"} & set(rest))
+            else:
+                hit = sub in LEDGER_WRITES
         else:
             continue
         if hit:
@@ -707,8 +756,9 @@ def etk_exec_command(words: list[str]) -> list[str] | None:
 
     The entry point can sit behind interpreter options (`python3 -u etk_run.py exec ...`). An `exec`
     that isn't right after it can't be told apart from the real thing, so that is blocked too."""
+    run = etk_program(words)
     for k, w in enumerate(words):
-        if os.path.basename(w) not in ETK_ENTRYPOINTS:
+        if (run[1] if run and run[0] == k else os.path.basename(w)) not in ETK_ENTRYPOINTS:
             continue
         rest = words[k + 1:]
         if rest[:1] == ["exec"]:

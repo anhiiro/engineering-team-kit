@@ -250,6 +250,11 @@ PROFILE_WRITES = {"set", "unset", "confirm", "remember"}
 LEDGER_READS = {"check", "render", "status", "latest", "ready", "preflight", "stats", "exec"}
 
 
+# Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).
+LEDGER_WRITES = {"init", "phase", "authorize", "act", "decide", "gate", "ac", "finding", "command", "close",
+                 "followup", "spawn"}
+
+
 GIT_READ = {"diff", "log", "show", "status", "grep", "blame", "rev-parse", "ls-files", "ls-tree", "merge-base",
             "rev-list", "shortlog", "describe", "cat-file", "show-ref", "for-each-ref", "name-rev", "diff-tree",
             "diff-files", "diff-index", "count-objects", "check-ignore", "ls-remote", "version", "help",
