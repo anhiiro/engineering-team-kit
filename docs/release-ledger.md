@@ -22,7 +22,48 @@ etk.sh run decide --id D1 --level L4 --question "Drop the legacy table?" --optio
 etk.sh run decide --id D1 --status approved --answer-quote "no, keep it"   # update: level/question optional
 ```
 
-Records that are not release steps:
+## Version 2 ledgers
+
+`init` writes `"ledger_version": 2`. The rules in this section apply only to such ledgers; older ones
+pass or fail `check` as before.
+
+```sh
+etk.sh run baseline record --ref <sha> --cmd "npm test" [--failed ID...]       # records, runs nothing
+etk.sh run command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--run DIR]
+etk.sh run ac set --id AC-1 --entry-point "POST /orders"
+etk.sh exec G3 --type runtime --weak -- ./deploy.sh --dry-run                  # also on `run command add`
+etk.sh run gate set G2 G6 --status PASS --ref S1 --evidence "…"
+etk.sh run ready --post-approve-edit docs-only                                 # also preflight, act --action commit
+```
+
+- Baseline (`baseline`: `ref`, `cmd`, `failed`, `at`). With one recorded, a G4 `PASS` with a non-zero
+  command needs that command's `failed_ids` within the baseline's `failed` plus its `flaky` ids (with
+  `flaky_reason`), and the same command line; `pre_existing_failures` no longer excuses it. All ids
+  are self-reported: etk neither runs the base commit nor parses test output. Recording the baseline
+  again warns about criteria already `met`.
+- Weak records (`weak: true`) are dry runs, fakes or inner calls. A `--dry-run` command without `--weak`
+  gets a warning. They don't count as runtime verification, and a G3 `PASS` needs a command that is
+  neither weak nor appended by a command during `exec` (`nested-exec`). `entry_point` on a criterion is
+  shown, not checked.
+- In full mode a G2 or G6 `PASS` needs `--ref S<n>` naming a recorded spawn whose role contains
+  "review". With risk `auth`, G6 also needs a `runtime`/`e2e` command that exited 0, not weak and not
+  nested. A ref only proves that a spawn record exists: not that the reviewer ran, read this diff or
+  approved it. A `spawn` recorded while an `exec` was running is discarded like other edits (the
+  command could have forged it); record it again.
+- `gate set G2 --status PASS` stores `reviewed`: HEAD and the content (git blob id and mode) of every
+  file that differs from it in the work tree, index or HEAD, untracked included, `.etk` and ignored
+  files excluded. `ready`, `preflight` and `act --action commit --exit 0` refuse when one of them
+  differs from that or another file differs from that base commit, so committing the reviewed content
+  is not a change, while a rebase or merge that brings in other files is. Files are read by etk itself,
+  without filters, hooks or fsmonitor. Not seen: a staged or committed version of a reviewed file that
+  differs from its work tree copy, ignored files, changes inside a submodule's checkout.
+- `--post-approve-edit docs-only` accepts drift only when every such path is a regular `.md` file (or a
+  deletion) outside `skills/`, `agents/`, `workflows/`, `.claude/` and not `CLAUDE.md`,
+  `CLAUDE.local.md`, `AGENTS.md` or `SKILL.md`. On `act --action commit` it is stored
+  (`post_approve_edit`, `reviewed.docs_edits`), so later steps accept the same content.
+- `render` counts fixed medium findings that nothing has verified; they don't block.
+
+## Records that are not release steps
 
 ```sh
 etk.sh run finding import --file F.json --source-review reviewer --cycle 1   # all or nothing

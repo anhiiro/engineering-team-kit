@@ -118,10 +118,10 @@ gate `BLOCKED` with the reason. Don't skip the other ledger commands (`ac set`, 
 
 `run init … --complexity tiny` · `run ac set` (one or two ACs) · implement and test ·
 `run command add G3 G4 …` (or `exec`) · `run gate set G1 G2 G3 G4 --status PASS --evidence "…"`
-(the evidence names the diff and the test result; G2 is your self-review) ·
+(the evidence names the diff and the test result; G2 is your self-review, set after the last edit) ·
 `run gate set G5 G7 --status NOT_APPLICABLE --evidence "<why>"` · `run gate set G6 --status PASS
 --evidence "<what you looked at>"` · `run close --outcome COMPLETE`. A risk tag means a fresh
-reviewer, not a self-review, for G2.
+reviewer, not a self-review: `run spawn`, then G2/G6 with `--ref S<n>` (`auth`: plus a `runtime` command).
 
 ## Stop conditions
 
