@@ -341,23 +341,27 @@ def git_setting(root: Path, key: str) -> str:
         return ""  # not set
 
 
-def conversions(root: Path, paths: list[str]) -> dict:
-    """{path: "eol" | "other"} for the paths git may rewrite between the work tree and the blob."""
+def attributes(root: Path, paths: list[str]) -> dict:
+    """{path: {attribute: value}} of the conversion attributes git has for `paths`."""
     if not paths:
         return {}
-    autocrlf = git_setting(root, "core.autocrlf")
-    found = dict.fromkeys(paths, "eol") if autocrlf not in ("", "false", "no", "off", "0") else {}
     asked = "".join(x + "\0" for x in paths).encode("utf-8", "surrogateescape")
     fields = git_bytes(root, "check-attr", "-z", "--stdin", *CONVERSION_ATTRS, data=asked) \
         .decode("utf-8", "surrogateescape").split("\0")
+    found: dict = {}
     for path, attr, value in zip(fields[0::3], fields[1::3], fields[2::3]):
-        if value in ("unspecified", "unset"):
-            continue
-        if attr in ("text", "eol", "crlf"):
-            found.setdefault(path, "eol")
-        else:
-            found[path] = "other"
+        if value != "unspecified":
+            found.setdefault(path, {})[attr] = value
     return found
+
+
+def conversion(attrs: dict, autocrlf: str) -> str | None:
+    """How git may rewrite a file between disk and blob: "other" (a filter and the like: the blob can't be
+    predicted), "eol" (line ends only) or None."""
+    on = {k for k, v in attrs.items() if v != "unset"}
+    if on & {"filter", "ident", "working-tree-encoding"}:
+        return "other"
+    return "eol" if on or autocrlf not in ("", "false", "no", "off", "0") else None
 
 
 def lf_state(path: Path, algorithm: str) -> str | None:
@@ -384,7 +388,7 @@ def changes_since(root: Path, base: str | None):
     """Compare the work tree, the index and HEAD with commit `base`. Returns ({path: state} of the files
     (untracked ones too, .etk excluded) whose content differs from `base`; {path: [states]} of the index and
     HEAD entries that differ from it; the paths git holds anywhere; {path: state} of `base`; a function
-    reading the state of any path on disk)."""
+    reading the state of any path on disk; one giving that state with CRLF line ends as LF, or None)."""
     before = tree_states(root, base)
     head = head_commit(root)
     committed = before if head == base else tree_states(root, head)
@@ -413,6 +417,9 @@ def changes_since(root: Path, base: str | None):
         gone = not entry and before.get(path, "").startswith("160000:") and now == "dir"  # only its checkout is left
         return "deleted" if gone else as_git(path, now)
 
+    def as_lf(path: str) -> str | None:
+        return as_git(path, lf_state(root / path, algorithm))
+
     held = set(before) | set(staged) | set(committed)
     differs = {}
     for path in sorted(held | untracked):
@@ -422,10 +429,11 @@ def changes_since(root: Path, base: str | None):
             if path in stats and not staged[path].startswith("160000:") else None
         if (as_git(path, quick) or read(path)) != before.get(path, "deleted"):
             differs[path] = quick
-    eol = conversions(root, [x for x in differs if x in before])
+    autocrlf = git_setting(root, "core.autocrlf")
+    attrs = attributes(root, [x for x in differs if x in before])
     changed = {}
     for path, quick in differs.items():
-        if eol.get(path) == "eol" and as_git(path, lf_state(root / path, algorithm)) == before[path]:
+        if path in before and conversion(attrs.get(path, {}), autocrlf) == "eol" and as_lf(path) == before[path]:
             continue  # only the line ends git itself converts
         changed[path] = read(path)  # as it is on disk, which is what later comparisons read
     moved: dict = {}
@@ -436,7 +444,28 @@ def changes_since(root: Path, base: str | None):
         for entries in ([committed] if added_later else [staged, committed]):
             if entries.get(path) != before.get(path):
                 moved.setdefault(path, []).append(entries.get(path, "deleted"))
-    return changed, moved, held, before, read
+    return changed, moved, held, before, read, as_lf
+
+
+def record_conversions(root: Path, bound: dict, states: dict, as_lf) -> None:
+    """Keep, for reviewed paths, what git converts them by and the LF form of the reviewed bytes."""
+    found = attributes(root, list(states))
+    for path, state in states.items():
+        if path in found:
+            bound["attrs"][path] = found[path]
+        if conversion(found.get(path, {}), bound["autocrlf"]) == "eol":
+            lf = as_lf(path)
+            if lf and lf != state:
+                bound["lf"].setdefault(path, []).append(lf)
+
+
+def unverified_warning(bound) -> None:
+    attrs = bound.get("attrs") if isinstance(bound, dict) else None
+    paths = sorted(p for p, a in (attrs or {}).items() if conversion(a, "") == "other")
+    if paths:
+        print(f"[etk] warning: not content-verified (filter, ident or working-tree-encoding): {', '.join(paths[:8])}"
+              + (f" (+{len(paths) - 8})" if len(paths) > 8 else "")
+              + ": only the file on disk is compared, not what git stores", file=sys.stderr)
 
 
 def review_snapshot() -> dict | None:
@@ -445,8 +474,11 @@ def review_snapshot() -> dict | None:
     if not (root / ".git").exists():
         return None
     base = head_commit(root)
-    changed = changes_since(root, base)[0]
-    return {"base": base, "files": changed, "at": now_iso()}
+    changed, *_, as_lf = changes_since(root, base)
+    bound = {"base": base, "files": changed, "autocrlf": git_setting(root, "core.autocrlf"), "attrs": {}, "lf": {},
+             "at": now_iso()}
+    record_conversions(root, bound, changed, as_lf)
+    return bound
 
 
 def is_plain_doc(path: str, state: str) -> bool:
@@ -459,11 +491,21 @@ def is_plain_doc(path: str, state: str) -> bool:
     return parts[0] == "docs" and suffix in {".md", ".markdown"} and not STEERING_DIRS.intersection(parts[:-1])
 
 
+def accept_documents(bound: dict, docs: dict) -> None:
+    """Take the document edits `--post-approve-edit docs-only` allowed into what later steps compare with."""
+    as_lf = changes_since(git_root(), bound["base"])[-1]
+    record_conversions(git_root(), bound, {path: states[-1] for path, states in docs.items()}, as_lf)
+    accepted = bound.setdefault("docs_edits", {})
+    for path, states in docs.items():
+        accepted[path] = accepted.get(path, []) + states
+
+
 def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
     """(what stops a release because files changed since G2 passed, {path: [states, the one on disk last]} of
     document edits that `--post-approve-edit docs-only` lets through). A reviewed file must be on disk as
-    reviewed, and so must what is staged or committed of it, where git stores the bytes as they are. Ledgers
-    without a recorded review have nothing to compare."""
+    reviewed; what is staged or committed of it must be those bytes (or their LF form where git converts line
+    ends), and git's conversion settings must be the ones at the review. Behind a filter only the disk is
+    compared. Ledgers without a recorded review have nothing to compare."""
     gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
     g2 = gates.get("G2")
     if not is_v2(ledger) or not isinstance(g2, dict) or g2.get("status") != "PASS" or "reviewed" not in g2:
@@ -475,8 +517,16 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
             raise ValueError("the recorded base is not a commit id")
         reviewed, accepted = bound["files"], bound.get("docs_edits", {})
         root = git_root()
-        changed, moved, held, before, read = changes_since(root, base)
-        converted = conversions(root, [x for x in moved if x in reviewed or x in accepted])
+        changed, moved, held, before, read, _ = changes_since(root, base)
+        autocrlf = git_setting(root, "core.autocrlf")
+        known = sorted(set(reviewed) | set(accepted))
+        attrs = attributes(root, known)
+        retuned = [p for p in known if attrs.get(p, {}) != bound["attrs"].get(p, {})]
+        if autocrlf != bound["autocrlf"]:
+            retuned.insert(0, "core.autocrlf")
+        if retuned:
+            return [f"G2: git's conversion settings changed since it passed ({', '.join(retuned[:8])}): record "
+                    "`gate set G2 --status PASS` again"], {}
         filemode = git_setting(root, "core.filemode") != "false"
 
         def on_disk_as(now: str, want: str) -> bool:  # without core.filemode the disk's exec bit says nothing
@@ -494,8 +544,14 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
                     drifted[path] = (unknown, now)
                 continue
             odd = [] if on_disk_as(now, accepted[path][-1] if path in accepted else first) else [now]
+            kind = conversion(attrs.get(path, {}), autocrlf)
             seen = {first, *accepted.get(path, [])}  # the index and commits hold the mode too: exactly these
-            odd += [s for s in moved.get(path, []) if not covered or (path not in converted and s not in seen)]
+            if kind == "eol":
+                seen.update(bound["lf"].get(path, []))
+            elif kind == "other":  # the blob can't be predicted: only its mode (or absence) is compared
+                seen = {x.partition(":")[0] for x in seen}
+            odd += [s for s in moved.get(path, [])
+                    if not covered or (s.partition(":")[0] if kind == "other" else s) not in seen]
             if odd:
                 drifted[path] = (odd, now)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
@@ -1854,10 +1910,11 @@ def cmd_act(a) -> int:
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
         if docs:  # accepted with this step: later steps compare against the edited documents
-            accepted = led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {})
-            for path, states in docs.items():
-                accepted[path] = accepted.get(path, []) + states
+            accept_documents(led["gates"]["G2"]["reviewed"], docs)
             actions[-1]["post_approve_edit"] = list(docs)
+        g2 = (led.get("gates") or {}).get("G2")
+        if a.action == "commit" and a.exit == 0 and isinstance(g2, dict):
+            unverified_warning(g2.get("reviewed"))
         if a.action == "pr" and a.base:
             actions[-1]["base"] = norm_target(a.base, "pr")
         if a.action in {"push", "pr"}:
@@ -2183,6 +2240,7 @@ def cmd_gate(a) -> int:
             if reviewed is None:
                 print("[etk] warning: not a git work tree, so later edits to the reviewed files won't be seen",
                       file=sys.stderr)
+        unverified_warning(reviewed)
         for g in a.gate:
             gate = gates[g]
             if text is not None:

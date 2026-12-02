@@ -697,6 +697,49 @@ class ReviewBindingTests(Base):
         self.stage("a = 2\n")
         self.ok("ready")
 
+    def attributes(self, text):
+        (self.dir / ".git" / "info").mkdir(exist_ok=True)
+        (self.dir / ".git" / "info" / "attributes").write_text(text)
+
+    def test_attributes_added_after_review_are_drift(self):
+        self.settled()
+        for line in ("*.py eol=lf\n", "*.py filter=x\n"):
+            self.attributes(line)
+            self.assert_drift("app.py")
+            self.stage("a = 'other'\n")
+            self.assert_drift("app.py")
+            self.stage("a = 2\n")
+        self.attributes("")
+        self.ok("ready")
+        git(self.dir, "config", "core.autocrlf", "input")
+        self.assert_drift("core.autocrlf")
+
+    def test_a_converted_path_takes_only_the_reviewed_bytes_or_their_lf_form(self):
+        self.attributes("*.py text eol=crlf\n")
+        self.settled()
+        (self.dir / "app.py").write_bytes(b"a = 2\r\n")
+        self.gate("G2")
+        for good in ("a = 2\n", "a = 2\r\n"):
+            self.stage(good)
+            self.ok("ready")
+        self.stage("a = 'other'\n")
+        self.assert_drift("app.py")
+        self.stage("a = 2\n", "100755")
+        self.assert_drift("app.py")
+
+    def test_a_filtered_path_is_reported_as_not_content_verified(self):
+        self.attributes("*.py filter=lfs\n")
+        self.settled()
+        r = self.gate("G2")
+        self.assertIn("not content-verified", r.stderr)
+        self.assertIn("app.py", r.stderr)
+        self.authorize("commit")
+        self.stage("pointer\n")
+        git(self.dir, "commit", "-q", "-m", "work")
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("not content-verified", r.stderr)
+
 class FullRunTests(Base):
     def finish(self, run_extra=()):
         self.ok("ready")

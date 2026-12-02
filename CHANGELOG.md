@@ -17,7 +17,7 @@ All notable changes to this plugin. Versions follow semver; the version in
   - A G2 `PASS` is bound to the content of the changed files, on disk, staged and committed: `ready`,
     `preflight` and every gated `act` refuse later changes. `--post-approve-edit docs-only` allows a
     fixed list: root README/CHANGELOG/LICENSE/CONTRIBUTING and Markdown under `docs/` outside
-    agent-steering directories.
+    agent-steering directories. Paths behind a git filter are not content-verified (a warning names them).
   - `render` counts fixed medium findings not verified.
 - Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
   `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or

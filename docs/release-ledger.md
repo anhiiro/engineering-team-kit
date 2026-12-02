@@ -56,9 +56,14 @@ etk.sh run ready --post-approve-edit docs-only                                 #
   deploy) compare again and refuse when a reviewed file differs on disk, or when another tracked,
   staged or committed file differs from that base commit. So committing the reviewed content is not a
   change; a rebase or merge that brings in other files is. An untracked file made after the pass counts
-  only once it is staged or committed. Staged and committed versions of reviewed files must be the
-  reviewed bytes too, except where git converts them (`core.autocrlf`, or a `filter`, `text`, `eol`,
-  `crlf`, `ident` or `working-tree-encoding` attribute): there only the file on disk is compared.
+  only once it is staged or committed. Staged and committed versions of reviewed files must have the
+  reviewed mode and bytes; where git converts line ends (`core.autocrlf`, `text`, `eol`, `crlf`) the
+  reviewed bytes as they are or with CRLF as LF. Changing `core.autocrlf` or a reviewed path's
+  conversion attributes after the pass is drift. Without `core.filemode`, only the exec bit read from
+  disk is ignored.
+- Limit: paths with a `filter` (LFS and the like), `ident` or `working-tree-encoding` attribute are
+  not content-verified: only the file on disk and the staged or committed mode are compared. `gate set
+  G2` and `act --action commit` warn and name them.
 - etk reads files itself, without filters, hooks or fsmonitor, and only those whose size, mtime or
   ctime differ from the index, are not in it, or are as new as the index. A file that can't be read is
   recorded as unreadable; once git holds that path it blocks the release. A submodule is the commit
