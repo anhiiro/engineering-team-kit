@@ -739,8 +739,29 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
 def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
     """Shell text a launcher is given: the value of `-c`/`--call`, or a command word that is a whole command
     line (`pixi run "git push"`). Only the launcher's own options and its command word count: what follows
-    the command (`jest -t "a > b"`) is that program's argument."""
+    the command (`jest -t "a > b"`) is that program's argument. With a shell-mode flag among those options
+    every spaced word after it is shell text."""
     found = []
+    shell_from = None
+
+    def option(i: int) -> int:
+        """Record what option i hands to a shell; returns how many extra words it takes."""
+        nonlocal shell_from
+        w = words[i]
+        attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
+        if w not in {"-c", "--call", "--shell-mode"} and not attached:
+            return 0
+        shell_from = i if shell_from is None else shell_from
+        if attached:
+            found.append(["sh", "-c", attached[1]])
+        elif prog in {"npx", "npm"} and w != "--shell-mode" and i + 1 < len(words):
+            found.append(["sh", "-c", words[i + 1]])
+            return 1
+        return 0
+
+    for i in range(1, k - 1):  # before the keyword: `npm --call="..." exec`, `pnpm -c exec`
+        if words[i].startswith("-"):
+            option(i)
     while k < len(words):
         w = words[k]
         if w == "--":
@@ -748,21 +769,21 @@ def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
             break
         if not w.startswith("-"):
             break
-        attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
-        if attached:
-            found.append(["sh", "-c", attached[1]])
-        elif prog in {"npx", "npm"} and w in {"-c", "--call"} and k + 1 < len(words):
-            found.append(["sh", "-c", words[k + 1]])
-            k += 1
-        elif w in LAUNCHER_VALUE_OPTS:
-            k += 1
-        elif "=" not in w and w not in LAUNCHER_FLAGS:  # unknown: the next word may be its value
+        taken = option(k)
+        if not taken and w in LAUNCHER_VALUE_OPTS:
+            taken = 1
+        elif not taken and "=" not in w and w not in LAUNCHER_FLAGS | {"-c", "--shell-mode"} and not w.startswith("-c"):
             after = words[k + 2] if k + 2 < len(words) and not words[k + 1].startswith("-") else ""
-            if not after.startswith("-") and re.search(r"\s", after):
+            if not after.startswith("-") and re.search(r"\s", after):  # unknown option: the next word may be its value
                 found.append(["sh", "-c", " ".join(words[k + 2:])])
-        k += 1
+            if k + 2 < len(words) and words[k + 2].startswith(("-c", "--call", "--shell-mode")):
+                option(k + 2)  # `--unknown value -c "..."`
+        k += 1 + taken
     if k < len(words) and re.search(r"\s", words[k]):
         found.append(["sh", "-c", " ".join(words[k:])])
+    if shell_from is not None:
+        found += [["sh", "-c", " ".join(words[i:])] for i in range(shell_from + 1, len(words))
+                  if not words[i].startswith("-") and re.search(r"\s", words[i])]
     return found
 
 

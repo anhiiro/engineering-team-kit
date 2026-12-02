@@ -266,7 +266,7 @@ DIRECT_LAUNCHERS = {"npx", "bunx", "pnpx", "uvx", "dotenv"}
 SHELL_LAUNCHERS = {"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "pixi"}
 LAUNCHER_FLAGS = {"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent"}
 LAUNCHER_VALUE_OPTS = {"-p", "--package", "-w", "--workspace", "-F", "--filter", "--cwd", "--prefix", "-e",
-                       "--environment", "--manifest-path"}
+                       "--environment", "--manifest-path", "--registry", "--cache", "--userconfig"}
 
 
 # Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).

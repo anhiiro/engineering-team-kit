@@ -77,7 +77,8 @@ Honest list. If one of these bites you, an issue is welcome.
 - **Only some launchers are looked through.** The command behind `uv run`, `uvx`, `poetry run`,
   `pipenv run`, `pdm run`, `hatch run`, `rye run`, `pipx run`, `pixi run`, `conda`/`mamba run`,
   `npx`, `bunx`, `npm`/`pnpm`/`yarn`/`bun exec|dlx`, `bundle exec`, `dotenv`, `direnv exec` and
-  `nix ... -c` is checked like any other. Other launchers are not, and neither is code passed
+  `nix ... -c` is checked like any other. Their options are only partly known, so an unusual
+  spelling (a value-taking option the guard has never seen) can still hide a command. Other launchers are not, and neither is code passed
   inline to an interpreter (`python -c`, `node -e`).
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
