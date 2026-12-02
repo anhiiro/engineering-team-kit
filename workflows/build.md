@@ -35,11 +35,10 @@ with a second reviewer on the security lens. Don't skip the tag because the chan
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run init "<goal>" --kind build [--risk auth,money,migration,security,data]
 ```
 
-It prints the run directory (`<run dir>` below). Pass it to every later ledger command.
+It prints the run directory. Later ledger commands use the newest run, so don't pass it.
 
-Write the ACs into the ledger's `acceptance_criteria` as
-`{"id": "AC-1", "text": "…", "status": "pending"}` and mark each `met`/`not_met` with
-`evidence` at the end. Medium/large: run the main test
+Record each AC right away with `run ac set --id AC-1 --text "…"`, and mark it `met` or
+`unmet` as the evidence arrives (`--status met`). Medium/large: run the main test
 command once now and note the baseline (pre-existing failures) in `notes`.
 
 ## 3. Build
@@ -95,8 +94,9 @@ attempt you reran, and `run followup add` for work outside what the user asked f
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check <run dir>
 ```
 
-Set `outcome` to `COMPLETE` only if the check passes with it. Otherwise `INCOMPLETE` or
-`BLOCKED`. Don't edit the ledger to make the check pass. Fix the work or report the gap.
+End the run with `run close --outcome COMPLETE` (it refuses unless the ledger supports it),
+otherwise `--outcome INCOMPLETE|BLOCKED --reason "..."`. Don't edit the ledger to make the check
+pass. Fix the work or report the gap.
 
 ## 6. Remember and report
 

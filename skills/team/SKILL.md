@@ -39,15 +39,18 @@ Plugin data dir (`DATA` in the workflows): `${CLAUDE_PLUGIN_DATA}`
 Read `${CLAUDE_PLUGIN_ROOT}/workflows/core.md` first: it is the whole rulebook in one page;
 open the other workflows only when a phase below points at them.
 
-Record each phase change with `etk.sh run phase <name> RUN` and tell the user where you are
-in one line (`etk.sh run status RUN` gives the numbers). `RUN` is the directory `run init`
-printed. Pass it to every ledger command.
+Record each phase change with `etk.sh run phase <name>` and tell the user where you are
+in one line (`etk.sh run status` gives the numbers). Ledger commands use the newest run by
+default: don't pass the run directory, and don't build shell variables, `cd` or `&&` chains
+around them. Those forms can't be pre-approved by this skill's `allowed-tools`, so they are
+denied or prompt the user. Pass the directory only when two runs are live.
 
 1. **intake**
    - "continue": run `etk.sh run latest`, then `etk.sh run render <that
      dir>` and read its **Outcome** and **Phase**. If the outcome is `IN_PROGRESS`,
      resume that run from its phase. Re-confirm any authorization it carries before
-     you rely on it.
+     you rely on it. If `run status` says `STALE`, ask whether to resume it or end it with
+     `run close --outcome INCOMPLETE|BLOCKED --reason "..."`, and start a new run if they end it.
    - Otherwise:
      - If the snapshot's Workflow profile block says `missing`, suggest
        `/engineering-team:init` in one line, then follow
@@ -84,7 +87,9 @@ printed. Pass it to every ledger command.
    - Follow `${CLAUDE_PLUGIN_ROOT}/workflows/ship.md` §4. Skip this phase if the
      profile has no deploy target.
 6. **report**
-   - Set G7 and the outcome, then run `run check RUN`.
+   - Set G7, then end the run: `run close --outcome COMPLETE` (it refuses unless every gate and
+     AC supports it), or `--outcome INCOMPLETE|BLOCKED --reason "..."`. Never leave it `IN_PROGRESS`.
+     Then `run check --final`.
    - Report with `${CLAUDE_PLUGIN_ROOT}/quality/report-template.md` in the user's
      language.
    - List the assumptions you made on your own and every action you took, with its
@@ -92,9 +97,19 @@ printed. Pass it to every ledger command.
 
 ## Always a ledger
 
-Even for a one-line fix, run `run init` first and `run check RUN` before the commit. A
+Even for a one-line fix, run `run init` first and `run check RUN` before the commit. Record
+ACs, findings and gates when they happen, not at the end: a ledger that is still empty at
+review time is a run that did not follow this skill (`run check` warns about it). A
 commit or push without a ledger that passes `run check` is not allowed, and a report
 that says the ledger was skipped means the run did not follow this skill.
+
+## When `exec` isn't approved
+
+`etk.sh exec` is deliberately not pre-approved, so a non-interactive session can't use it. Run
+the command directly, set the gate `BLOCKED` (`run gate set G3 --status BLOCKED --evidence
+"exec not approved; ran <cmd> directly, exit N"`), and say so in the report. Never mark it
+`PASS` without a recorded command, and don't skip the other ledger commands (`ac set`,
+`finding add`, `gate set`, `phase`): only `exec` needs approval.
 
 ## Stop conditions
 

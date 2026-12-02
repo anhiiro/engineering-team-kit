@@ -52,3 +52,17 @@ Not measured: tokens (not in `result.json`) and tool calls (the trace file is de
 
 So the ledger is opened and then not kept, and `run check` does not object. This is the reproduction of
 the two abandoned ledgers in `.etk/runs/`, and the baseline for the ledger-hygiene change.
+
+## After the ledger-hygiene change (same real e2e scenario, one sample each)
+
+| | 0.7.0 baseline | after (`close`, `check --final`, prompts) |
+|---|---|---|
+| ACs recorded | 0 | 4 |
+| findings recorded | 0 (reviewer reported 2) | 4 |
+| gates | all `NOT_RUN` | G1/G2/G6 `PASS`, G3/G4 `BLOCKED` (exec can't be approved headless), G5/G7 `NOT_APPLICABLE` |
+| outcome | `IN_PROGRESS` | `BLOCKED` (honest) |
+| time / cost | 80 s / $0.55 | 200 s / $1.01 (more work done: two reviewers; one sample, noise unknown) |
+
+Two causes found in the baseline transcripts: nothing could set the outcome (only hand-editing, which
+the rules forbid), and the Lead's `E=...; $E run ...` / `R=$(...)` forms were denied by the skill's
+`allowed-tools`, so it gave up on the ledger.
