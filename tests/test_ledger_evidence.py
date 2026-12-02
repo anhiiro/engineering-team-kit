@@ -589,6 +589,19 @@ class ReviewBindingTests(Base):
             self.assertEqual(r.returncode, 1 if path in paths else 0, path + r.stdout)
             git(self.dir, "rm", "-q", "-f", "--cached", path)
             target.unlink()
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_an_unreadable_file_does_not_stop_a_review(self):
+        self.settled()
+        secret = self.dir / "secret.bin"
+        secret.write_text("x\n")
+        secret.chmod(0)
+        self.addCleanup(secret.chmod, 0o600)
+        self.gate("G2")
+        self.assertTrue(self.ledger()["gates"]["G2"]["reviewed"]["files"]["secret.bin"].startswith("unreadable:2:"))
+        self.ok("ready")
+        os.utime(secret, (1, 1))
+        self.assert_drift("secret.bin")
+
 
 class FullRunTests(Base):
     def finish(self, run_extra=()):

@@ -263,23 +263,29 @@ def tree_states(root: Path, commit: str | None) -> dict:
 
 
 def file_state(path: Path, algorithm: str) -> str:
-    """`mode:blob id` of a work tree file as it is on disk, read here: git would run the clean filters."""
+    """`mode:blob id` of a work tree file as it is on disk, read here: git would run the clean filters.
+    A file that can't be read is known by its size and mtime instead."""
     try:
         st = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return "deleted"
+    except OSError:
+        return "unreadable"
     if stat.S_ISDIR(st.st_mode):
         return "dir"
-    if stat.S_ISLNK(st.st_mode):
-        data = os.fsencode(os.readlink(path))
-        return "120000:" + hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
-    if not stat.S_ISREG(st.st_mode):
+    if not (stat.S_ISLNK(st.st_mode) or stat.S_ISREG(st.st_mode)):
         return "special"
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as f:
-        digest = hashlib.new(algorithm, b"blob %d\0" % os.fstat(fd).st_size)
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
+    try:
+        if stat.S_ISLNK(st.st_mode):
+            data = os.fsencode(os.readlink(path))
+            return "120000:" + hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            digest = hashlib.new(algorithm, b"blob %d\0" % os.fstat(fd).st_size)
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return f"unreadable:{st.st_size}:{st.st_mtime_ns}"
     return f"{'100755' if st.st_mode & stat.S_IXUSR else '100644'}:{digest.hexdigest()}"
 
 
