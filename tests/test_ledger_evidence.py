@@ -454,15 +454,17 @@ class ReviewBindingTests(Base):
         for key in ("filter.evil.clean", "filter.evil.smudge", "filter.evil.process", "core.fsmonitor",
                     "diff.external", "diff.evil.textconv"):
             git(self.dir, "config", key, str(script))
+        (self.dir / "app.py").write_text("a = 7\n")
+        git(self.dir, "add", "app.py")  # a staged change makes etk ask about attributes
         for hook in ("post-index-change", "reference-transaction"):
             (self.dir / ".git" / "hooks" / hook).symlink_to(script)
-        (self.dir / "app.py").write_text("a = 1\n")  # same content, new stat data: git would run the filter
+        os.utime(self.dir / ".gitattributes")  # new stat data: git would run the filter
         marker.unlink(missing_ok=True)
         self.init("--kind", "ship")
         self.gate("G2")
         self.etk("ready")
         self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
-        self.assertEqual(self.ledger()["gates"]["G2"]["reviewed"]["files"], {})
+        self.assertEqual(list(self.ledger()["gates"]["G2"]["reviewed"]["files"]), ["app.py"])
 
     def test_an_older_ledger_is_not_bound(self):
         self.init()
@@ -601,6 +603,36 @@ class ReviewBindingTests(Base):
         self.ok("ready")
         os.utime(secret, (1, 1))
         self.assert_drift("secret.bin")
+
+    def test_a_staged_version_that_was_not_reviewed_is_seen(self):
+        self.settled()  # app.py is "a = 2" on disk
+        self.authorize("commit")
+        (self.dir / "app.py").write_text("a = 'stale'\n")
+        git(self.dir, "add", "app.py")
+        (self.dir / "app.py").write_text("a = 2\n")
+        self.assert_drift("app.py")
+        git(self.dir, "commit", "-q", "-m", "work")
+        self.assertIn("app.py", self.refused("act", "--action", "commit", "--ref", self.sha(), "--exit", "0"))
+        self.commit("app.py")  # the reviewed content on top of it
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_intent_to_add_stages_no_content_to_compare(self):
+        self.settled()
+        (self.dir / "new.py").write_text("b = 1\n")
+        self.gate("G2")
+        git(self.dir, "add", "-N", "new.py")
+        self.ok("ready")
+
+    def test_autocrlf_leaves_blob_comparison_out(self):
+        git(self.dir, "config", "core.autocrlf", "true")
+        self.settled()
+        (self.dir / "app.py").write_bytes(b"a = 2\r\n")
+        self.gate("G2")
+        self.authorize("commit")
+        self.commit("app.py")
+        r = self.act_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class FullRunTests(Base):

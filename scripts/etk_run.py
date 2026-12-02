@@ -164,7 +164,7 @@ STEERING_FILES = re.compile(r"claude.*\.md|agents\.md|skill\.md|gemini\.md")
 # One entry of `git ls-files -s -z --debug`: mode, blob, stage, path, then the stat data the index holds.
 INDEX_ENTRY = re.compile(r"(\d{6}) ([0-9a-f]+) ([0-3])\t([^\0]*)\0  ctime: (\d+):(\d+)\n  mtime: (\d+):(\d+)\n"
                          r"  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (\d+)\tflags: ([0-9a-f]+)\n")
-SKIP_WORKTREE = 0x40000000
+SKIP_WORKTREE, INTENT_TO_ADD = 0x40000000, 0x20000000
 CONVERSION_ATTRS = ("filter", "text", "eol", "crlf", "ident", "working-tree-encoding")
 # A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
@@ -333,14 +333,18 @@ def clean_state(path: Path, entry: str, recorded: tuple, index_written: int) -> 
     return f"{mode}:{entry.partition(':')[2]}"
 
 
+def git_setting(root: Path, key: str) -> str:
+    try:
+        return git_bytes(root, "config", "--get", key).decode(errors="replace").strip().lower()
+    except OSError:
+        return ""  # not set
+
+
 def conversions(root: Path, paths: list[str]) -> dict:
     """{path: "eol" | "other"} for the paths git may rewrite between the work tree and the blob."""
     if not paths:
         return {}
-    try:
-        autocrlf = git_bytes(root, "config", "--get", "core.autocrlf").decode(errors="replace").strip().lower()
-    except OSError:
-        autocrlf = ""  # not set
+    autocrlf = git_setting(root, "core.autocrlf")
     found = dict.fromkeys(paths, "eol") if autocrlf not in ("", "false", "no", "off", "0") else {}
     asked = "".join(x + "\0" for x in paths).encode("utf-8", "surrogateescape")
     fields = git_bytes(root, "check-attr", "-z", "--stdin", *CONVERSION_ATTRS, data=asked) \
@@ -373,8 +377,9 @@ def lf_state(path: Path, algorithm: str) -> str | None:
 
 def changes_since(root: Path, base: str | None):
     """Compare the work tree, the index and HEAD with commit `base`. Returns ({path: state} of the files
-    (untracked ones too, .etk excluded) whose content differs from `base`; the paths whose index or HEAD
-    entry differs from it; the paths git holds anywhere; a function reading the state of any path)."""
+    (untracked ones too, .etk excluded) whose content differs from `base`; {path: [states]} of the index and
+    HEAD entries that differ from it; the paths git holds anywhere; {path: state} of `base`; a function
+    reading the state of any path on disk)."""
     before = tree_states(root, base)
     head = head_commit(root)
     committed = before if head == base else tree_states(root, head)
@@ -409,9 +414,15 @@ def changes_since(root: Path, base: str | None):
         if eol.get(path) == "eol" and lf_state(root / path, algorithm) == before[path]:
             continue  # only the line ends git itself converts
         changed[path] = read(path)  # as it is on disk, which is what later comparisons read
-    moved = {x for x in held if x.split("/")[0] != ".etk"
-             and (staged.get(x) != before.get(x) or committed.get(x) != before.get(x))}
-    return changed, moved, held, read
+    moved: dict = {}
+    for path in sorted(held):
+        if path.split("/")[0] == ".etk":
+            continue
+        added_later = path in stats and stats[path][3] & INTENT_TO_ADD  # `git add -N`: no content staged yet
+        for entries in ([committed] if added_later else [staged, committed]):
+            if entries.get(path) != before.get(path):
+                moved.setdefault(path, []).append(entries.get(path, "deleted"))
+    return changed, moved, held, before, read
 
 
 def review_snapshot() -> dict | None:
@@ -435,8 +446,10 @@ def is_plain_doc(path: str, state: str) -> bool:
 
 
 def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
-    """(what stops a release because files changed since G2 passed, {path: state} of document edits that
-    `--post-approve-edit docs-only` lets through). Ledgers without a recorded review have nothing to compare."""
+    """(what stops a release because files changed since G2 passed, {path: [states, the one on disk last]} of
+    document edits that `--post-approve-edit docs-only` lets through). A reviewed file must be on disk as
+    reviewed, and so must what is staged or committed of it, where git stores the bytes as they are. Ledgers
+    without a recorded review have nothing to compare."""
     gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
     g2 = gates.get("G2")
     if not is_v2(ledger) or not isinstance(g2, dict) or g2.get("status") != "PASS" or "reviewed" not in g2:
@@ -446,22 +459,32 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
         base = bound["base"]
         if base is not None and not re.fullmatch(r"[0-9a-f]{40,64}", str(base)):
             raise ValueError("the recorded base is not a commit id")
-        expected = {**bound["files"], **bound.get("docs_edits", {})}
-        changed, moved, held, read = changes_since(git_root(), base)
+        reviewed, accepted = bound["files"], bound.get("docs_edits", {})
+        root = git_root()
+        changed, moved, held, before, read = changes_since(root, base)
+        converted = conversions(root, [x for x in moved if x in reviewed or x in accepted])
+        modes = git_setting(root, "core.filemode") != "false"
+        content = (lambda s: s) if modes else (lambda s: s.rpartition(":")[2])
         drifted = {}
         # a file made since the review (a test report) can't be released while git doesn't hold it
-        for path in sorted((set(changed) & held) | moved | set(expected)):
+        for path in sorted((set(changed) & held) | set(moved) | set(reviewed) | set(accepted)):
+            covered = path in reviewed or path in accepted
+            first = reviewed.get(path, before.get(path, "deleted"))
             now = read(path)
-            if expected.get(path) != now:
-                drifted[path] = now
+            odd = [] if now == (accepted[path][-1] if path in accepted else first) else [now]
+            seen = {content(s) for s in (first, *accepted.get(path, []))}
+            odd += [s for s in moved.get(path, []) if not covered or (path not in converted and content(s) not in seen)]
+            if odd:
+                drifted[path] = (odd, now)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
         return [f"G2: the reviewed files can't be compared ({e}); record `gate set G2 --status PASS` again"], {}
     if not drifted:
         return [], {}
-    code = [p for p, now in drifted.items() if not is_plain_doc(p, now)]
+    code = [p for p, (odd, _) in drifted.items() if not all(is_plain_doc(p, s) for s in odd)]
     if docs_only and not code:
-        return [], drifted
-    named = code if docs_only else list(drifted)
+        return [], {p: [*odd, now] for p, (odd, now) in drifted.items()}
+    named = [p if drifted[p][1] in drifted[p][0] else f"{p} (staged or committed version)"
+             for p in (code if docs_only else drifted)]
     shown = ", ".join(named[:8]) + (f" (+{len(named) - 8})" if len(named) > 8 else "")
     hint = "" if code else ", or pass --post-approve-edit docs-only (listed documents only)"
     return [f"G2: changed since it passed: {shown}. Have them reviewed and record `gate set G2 --status PASS` "
@@ -1804,7 +1827,9 @@ def cmd_act(a) -> int:
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
         if docs:  # accepted with this step: later steps compare against the edited documents
-            led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {}).update(docs)
+            accepted = led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {})
+            for path, states in docs.items():
+                accepted[path] = accepted.get(path, []) + states
             actions[-1]["post_approve_edit"] = list(docs)
         if a.action == "pr" and a.base:
             actions[-1]["base"] = norm_target(a.base, "pr")
