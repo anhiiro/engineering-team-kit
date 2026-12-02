@@ -1425,7 +1425,7 @@ class GuardCorpus(unittest.TestCase):
                         "nix develop -c git push", "npx --call='git push'", "npx -c'git push'",
                         "pnpm exec -c 'git push'", "pnpm -c exec 'git push'", "pnpm exec --shell-mode 'git push'",
                         "bun exec 'git push'", "pixi run 'git push'", "pixi exec git push", "yarn exec 'git push'",
-                        "nix run nixpkgs#git -- push",
+                        "nix run nixpkgs#git -- push", "npx --package foo 'git push'", "npm exec -p foo 'git push'",
                         f"npx --yes python3 {plain} gate set G2", f"conda run -n x python {plain} gate set G2"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "block")

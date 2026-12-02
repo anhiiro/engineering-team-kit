@@ -770,6 +770,8 @@ def launched(words: list[str]) -> list[list[str]]:
                 continue
             first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
             found.append([first, *words[k + 1:]])
+            if prog in SHELL_LAUNCHERS and re.search(r"\s", first):  # `npx --package x "git push"`
+                found.append(["sh", "-c", " ".join([first, *words[k + 1:]])])
             if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]) and prog == "uv":
                 found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
             if not words[k - 1].startswith("-") or words[k - 1] == "--":
