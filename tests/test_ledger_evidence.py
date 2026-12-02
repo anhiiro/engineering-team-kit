@@ -1,0 +1,181 @@
+"""Ledger version 2: structured baseline, weak evidence, reviewer references and review binding."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_ledger_release import ETK, git, sh
+
+OK = [sys.executable, "-c", "print('1 passed')"]
+RED = [sys.executable, "-c", "import sys; print('1 failed'); sys.exit(1)"]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        git(self.dir, "init", "-q", "-b", "main")
+        (self.dir / "app.py").write_text("a = 1\n")
+        git(self.dir, "add", "app.py")
+        git(self.dir, "commit", "-q", "-m", "init")
+
+    def etk(self, *args):
+        return sh([sys.executable, str(ETK), *args], self.dir)
+
+    def ok(self, *args):
+        r = self.etk(*args)
+        self.assertEqual(r.returncode, 0, f"{args}\n{r.stdout}{r.stderr}")
+        return r
+
+    def refused(self, *args):
+        before = (self.run_dir / "gates.json").read_text()
+        r = self.etk(*args)
+        self.assertEqual(r.returncode, 2, f"{args}\n{r.stdout}{r.stderr}")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((self.run_dir / "gates.json").read_text(), before)
+        return r.stderr
+
+    def init(self, *extra, task="Ship discount codes"):
+        self.run_dir = Path(self.ok("init", task, *extra).stdout.strip())
+        return self.ledger()
+
+    def ledger(self):
+        return json.loads((self.run_dir / "gates.json").read_text())
+
+    def write(self, led):
+        (self.run_dir / "gates.json").write_text(json.dumps(led))
+
+    def edit(self, change):
+        led = self.ledger()
+        change(led)
+        self.write(led)
+
+    def run_exec(self, gate, cmd=OK, *opts):
+        return self.etk("exec", gate, *opts, "--", *cmd)
+
+    def sha(self):
+        return git(self.dir, "rev-parse", "HEAD").stdout.strip()
+
+    def gate(self, *gates, status="PASS", extra=()):
+        return self.ok("gate", "set", *gates, "--status", status, "--evidence", "checked the diff and the output", *extra)
+
+    def settled(self, *init):
+        """A lean ship run with every gate but G7 settled through the CLI and an uncommitted change."""
+        self.init("--kind", "ship", *init)
+        (self.dir / "app.py").write_text("a = 2\n")
+        self.ok("ac", "set", "--id", "AC-1", "--text", "a is two", "--status", "met")
+        self.assertEqual(self.run_exec("G3").returncode, 0)
+        self.assertEqual(self.run_exec("G4").returncode, 0)
+        self.gate("G1", "G2", "G3", "G4", "G6")
+        self.gate("G5", status="NOT_APPLICABLE")
+
+
+class VersionTests(Base):
+    def test_new_ledgers_are_version_2(self):
+        self.assertEqual(self.init()["ledger_version"], 2)
+
+    def test_a_version_that_is_not_a_number_is_rejected(self):
+        self.init()
+        self.edit(lambda led: led.update(ledger_version="2"))
+        self.assertIn("ledger_version", self.etk("check").stdout)
+
+
+class BaselineTests(Base):
+    def red_g4(self, *init):
+        self.init(*init)
+        self.assertEqual(self.run_exec("G4", RED).returncode, 1)
+        return " ".join(__import__("shlex").quote(w) for w in RED)
+
+    def baseline(self, cmd, *failed):
+        return self.ok("baseline", "record", "--ref", "HEAD", "--cmd", cmd,
+                       *(["--failed", *failed] if failed else []))
+
+    def pass_g4(self):
+        return self.etk("gate", "set", "G4", "--status", "PASS", "--evidence", "only the baseline failures remain")
+
+    def test_record_stores_the_commit_and_runs_nothing(self):
+        self.init()
+        r = self.ok("baseline", "record", "--ref", "HEAD", "--cmd", "touch ran.txt", "--failed", "t.a", "t.b")
+        self.assertIn("self-reported", r.stdout)
+        self.assertFalse((self.dir / "ran.txt").exists())
+        base = self.ledger()["baseline"]
+        self.assertEqual((base["ref"], base["cmd"], base["failed"]), (self.sha(), "touch ran.txt", ["t.a", "t.b"]))
+        self.assertIn("not a commit", self.refused("baseline", "record", "--ref", "nope", "--cmd", "npm test"))
+
+    def test_g4_passes_when_the_failures_are_within_the_baseline(self):
+        cmd = self.red_g4()
+        self.baseline(cmd, "t.a", "t.b")
+        self.assertEqual(self.pass_g4().returncode, 2)  # no failing ids attached yet
+        r = self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.a")
+        self.assertIn("self-reported", r.stdout)
+        self.assertEqual(self.pass_g4().returncode, 0)
+        r = self.ok("check")
+        self.assertIn("self-reported", r.stdout)
+        self.assertIn("**Baseline**", self.ok("render").stdout)
+
+    def test_a_new_failure_needs_a_flaky_reason(self):
+        cmd = self.red_g4()
+        self.baseline(cmd, "t.a")
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.a", "t.new")
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("t.new", r.stderr)
+        self.assertIn("--reason", self.refused("command", "baseline", "G4", "--index", "1", "--failed", "t.new",
+                                              "--flaky", "t.new"))
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.a", "t.new", "--flaky", "t.new",
+                "--reason", "times out on a loaded machine")
+        self.assertEqual(self.pass_g4().returncode, 0)
+
+    def test_another_command_line_does_not_match_the_baseline(self):
+        self.red_g4()
+        self.baseline("npm test", "t.a")
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.a")
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("npm test", r.stderr)
+
+    def test_check_rejects_a_pass_outside_the_baseline_and_ignores_pre_existing_failures(self):
+        cmd = self.red_g4()
+        self.baseline(cmd, "t.a")
+
+        def claim(led):
+            g4 = led["gates"]["G4"]
+            g4.update(status="PASS", evidence="claimed as pre-existing by prose")
+            g4["commands"][0].update(pre_existing_failures=["t.a"], baseline_evidence="fails on the base commit too")
+        self.edit(claim)
+        r = self.etk("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("baseline", r.stdout)
+        # without a recorded baseline, or on an older ledger, the prose proof still counts
+        for drop in ("baseline", "ledger_version"):
+            led = self.ledger()
+            kept = led.pop(drop)
+            self.write(led)
+            self.assertEqual(self.etk("check").returncode, 0, drop)
+            led[drop] = kept
+            self.write(led)
+
+    def test_command_baseline_takes_only_a_failed_command(self):
+        self.init()
+        self.run_exec("G4")
+        self.assertIn("exit", self.refused("command", "baseline", "G4", "--index", "1", "--failed", "t.a"))
+        self.assertIn("--failed", self.refused("command", "baseline", "G4", "--index", "1"))
+        self.assertIn("#2", self.refused("command", "baseline", "G4", "--index", "2", "--failed", "t.a"))
+        self.assertIn("G4", self.refused("command", "baseline", "G3", "--index", "1", "--failed", "t.a"))
+        self.run_exec("G4", RED)
+        err = self.refused("command", "baseline", "G4", "--index", "2", "--failed", "t.a", str(self.run_dir))
+        self.assertIn("--run", err)
+
+    def test_re_recording_warns_about_met_criteria(self):
+        self.init()
+        self.ok("ac", "set", "--id", "AC-1", "--text", "no regressions", "--status", "met")
+        self.assertNotIn("AC-1", self.baseline("npm test", "t.a").stderr)
+        self.assertIn("AC-1", self.baseline("npm test", "t.a", "t.b").stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

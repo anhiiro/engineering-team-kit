@@ -1401,13 +1401,14 @@ class GuardCorpus(unittest.TestCase):
             for sub in ('command add G3 --type test --cmd "npm test" --exit 0 --tail "3 passed"',
                         'gate set G2 --status PASS --evidence "looked fine"', "close --outcome COMPLETE",
                         'ac set --id AC-1 --text "x"', "finding resolve --id R1-1", 'followup add --text "later"',
-                        "spawn --role x --model y", 'note add --text "resumed"', "phase release", "some-future-subcommand"):
+                        "spawn --role x --model y", 'note add --text "resumed"', "phase release",
+                        "baseline record --ref HEAD --cmd x", "command baseline G4 --index 1 --failed t", "some-future-subcommand"):
                 with self.subTest(role=role, sub=sub):
                     self.assertEqual(self.verdict(role, f"{etk} {sub}"), "block")
             plain = f"{ROOT}/scripts/etk_run.py"
             for cmd in (f"echo close | xargs python3 {plain}", f"python3 -metk_run gate set G2",
                         f"python3 -Im etk_run gate set G2", f"python3 -m scripts.etk_run gate set G2",
-                        f"uv run {plain} gate set G2", f"uv run {plain} note add --text x", f"python3 -X dev {plain} close --outcome COMPLETE",
+                        f"uv run {plain} gate set G2", f"uv run {plain} note add --text x", f"uv run {plain} baseline record --ref x", f"python3 -X dev {plain} close --outcome COMPLETE",
                         "python3 -metk_run exec G3 --type test -- git push"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "block")
