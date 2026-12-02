@@ -35,7 +35,8 @@ and prove them, and the developer fixes them.
      handling, data exposure in logs/responses
    - regressions: changed behavior for existing callers, public API/schema changes,
      migrations
-   - tests: do the new tests fail without the change? Is there an AC without a test?
+   - tests: do the new tests fail without the change? Is there an AC without a test through
+     its real entry point?
      Are any tests skipped, weakened, or deleted? List removed or skipped ones in the report.
    - docs: if the diff touches docs or a documented contract, do the docs match behaviour?
    - architecture fit: does it follow the existing patterns or invent a parallel one?

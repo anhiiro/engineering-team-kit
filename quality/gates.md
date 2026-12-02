@@ -76,7 +76,8 @@ project config, CI files, or CLAUDE.md over guesses.
   script), or `other`. Tests prove the code, but running it proves the feature. For
   full-mode user-visible changes, record at least one `runtime` or `e2e` command (in
   G3 or G4), or a browser-verified G5. The checker warns when there's none.
-- Mark dry runs, fakes and inner calls `--weak`; a PASS needs one command that isn't.
+- Test through the real entry point (`run ac set --id AC-1 --entry-point "<route, task, CLI>"`);
+  mark dry runs, fakes and inner calls `--weak`; a PASS needs one command that isn't.
 - NOT_APPLICABLE: only with a `reason_code` on the gate: `docs_only` (no executable
   behavior changed) or `no_test_setup` (the project has no automated tests at all, e.g.
   many Liquid themes). The report must say plainly that no automated test covers the
