@@ -20,7 +20,9 @@
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
     etk_run.py ac set --id AC-1 [--text T] [--status open|partial|met|unmet] [RUN]
-    etk_run.py gate set G2 --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
+    etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
+    etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
+                                              # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
     etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
     etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
@@ -1495,8 +1497,9 @@ def cmd_ac(a) -> int:
 
 
 def cmd_gate(a) -> int:
-    if a.gate not in GATES:
-        refuse(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}")
+    for g in a.gate:
+        if g not in GATES:
+            refuse(f"unknown gate {g!r}; expected one of {', '.join(GATES)}")
     if a.status not in STATUSES:
         refuse(f"--status must be one of {', '.join(sorted(STATUSES))}, got {a.status!r}")
 
@@ -1504,28 +1507,65 @@ def cmd_gate(a) -> int:
         gates = led.get("gates")
         if not isinstance(gates, dict):
             refuse("ledger field gates is not an object; fix the ledger first")
-        gate = gates.setdefault(a.gate, {"status": "NOT_RUN", "evidence": "", "commands": []})
-        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
-        if a.status == "PASS" and a.gate in COMMAND_BACKED and not live:
-            refuse(f"{a.gate} PASS needs a recorded command: run `etk.sh exec {a.gate} --type test -- <cmd>` first")
-        red = [c for c in live if c.get("exit_code") != 0 and not c.get("pre_existing_failures")]
-        if a.status == "PASS" and a.gate in COMMAND_BACKED and red:
-            refuse(f"{a.gate} PASS but `{red[0].get('cmd')}` exited {red[0].get('exit_code')}: fix it, rerun, "
-                   "and supersede the failed record")
-        if a.status != "NOT_RUN":
-            gate["evidence"] = real_text("--evidence", a.evidence)
-        gate["status"] = a.status
-        if a.reason_code:
-            gate["reason_code"] = a.reason_code
-        if a.ref:
-            gate["ref"] = a.ref
-        return f"{a.gate}: {a.status}"
+        done = []
+        for g in a.gate:
+            gate = gates.setdefault(g, {"status": "NOT_RUN", "evidence": "", "commands": []})
+            live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
+            if a.status == "PASS" and g in COMMAND_BACKED and not live:
+                refuse(f"{g} PASS needs a recorded command: run `etk.sh exec {g} --type test -- <cmd>` first, or "
+                       f"`etk.sh run command add {g} --type test --cmd <cmd> --exit N --tail <last output line>` "
+                       "for a run you did directly")
+            red = [c for c in live if c.get("exit_code") != 0 and not c.get("pre_existing_failures")]
+            if a.status == "PASS" and g in COMMAND_BACKED and red:
+                refuse(f"{g} PASS but `{red[0].get('cmd')}` exited {red[0].get('exit_code')}: fix it, rerun, "
+                       "and supersede the failed record")
+        text = real_text("--evidence", a.evidence) if a.status != "NOT_RUN" else None
+        for g in a.gate:
+            gate = gates[g]
+            if text is not None:
+                gate["evidence"] = text
+            gate["status"] = a.status
+            if a.reason_code:
+                gate["reason_code"] = a.reason_code
+            if a.ref:
+                gate["ref"] = a.ref
+            done.append(g)
+        return f"{', '.join(done)}: {a.status}"
+    return update_ledger(a.path, change)
+
+
+def cmd_command_add(a) -> int:
+    """Record a test or lint run the Lead did directly. Marked `recorded_by: lead`: `check` warns that
+    the exit code is self-reported, unlike `exec`, which runs the command itself."""
+    for g in a.gate:
+        if g not in COMMAND_BACKED:
+            refuse(f"command add is for {', '.join(sorted(COMMAND_BACKED))}, not {g}")
+    if not a.ran or not a.ran.strip():
+        refuse("--cmd needs the command that ran")
+    if a.exit is None or a.type not in COMMAND_TYPES:
+        refuse(f"--exit N and --type ({', '.join(sorted(COMMAND_TYPES))}) are required")
+    tail = real_text("--tail", a.tail, 5)
+
+    def change(led):
+        for g in a.gate:
+            gate = (led.get("gates") or {}).get(g)
+            if not isinstance(gate, dict):
+                refuse(f"ledger has no gate {g}")
+            ledger_list(gate, "commands").append({
+                "cmd": a.ran.strip(), "exit_code": a.exit, "type": a.type, "recorded_by": "lead",
+                "output_tail": tail[:300], "at": now_iso()})
+        return f"{', '.join(a.gate)}: recorded `{a.ran.strip()}` exit {a.exit} (self-reported)"
     return update_ledger(a.path, change)
 
 
 def cmd_command(a) -> int:
-    if a.gate not in GATES:
-        refuse(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}")
+    if a.op == "add":
+        return cmd_command_add(a)
+    if a.index is None:
+        refuse("supersede needs --index N")
+    if len(a.gate) != 1 or a.gate[0] not in GATES:
+        refuse(f"supersede takes one gate from {', '.join(GATES)}")
+    a.gate = a.gate[0]
 
     def change(led):
         gate = (led.get("gates") or {}).get(a.gate)
@@ -1956,15 +1996,19 @@ def main() -> int:
     ac_.add_argument("--status", choices=["open", "partial", "met", "unmet"], default=None)
     ga = sub.add_parser("gate", help="settle a gate with real evidence (instead of editing gates.json)")
     ga.add_argument("op", choices=["set"])
-    ga.add_argument("gate")
+    ga.add_argument("gate", nargs="+")
     ga.add_argument("--status", required=True)
     for opt in ("--evidence", "--reason-code", "--ref"):
         ga.add_argument(opt, default=None)
-    co = sub.add_parser("command", help="mark a recorded command superseded (a failed attempt that was rerun)")
-    co.add_argument("op", choices=["supersede"])
-    co.add_argument("gate")
-    co.add_argument("--index", required=True, type=int, help="1-based position in the gate's commands")
-    co.add_argument("--reason", required=True)
+    co = sub.add_parser("command", help="supersede a failed command that was rerun, or add a test run done directly")
+    co.add_argument("op", choices=["supersede", "add"])
+    co.add_argument("gate", nargs="+")
+    co.add_argument("--index", type=int, default=None, help="supersede: 1-based position in the gate's commands")
+    co.add_argument("--reason", default="", help="supersede: why the record no longer counts")
+    co.add_argument("--cmd", dest="ran", default=None, help="add: the command that ran")
+    co.add_argument("--exit", type=int, default=None, help="add: its exit code")
+    co.add_argument("--type", default="test", help="add: test, lint, typecheck, build, runtime, e2e, static or other")
+    co.add_argument("--tail", default=None, help="add: the last line of its output, as seen")
     fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")
     fu.add_argument("op", choices=["add"])
     fu.add_argument("--text", required=True)
