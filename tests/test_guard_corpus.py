@@ -1415,7 +1415,9 @@ class GuardCorpus(unittest.TestCase):
                         "uv run --with requests git push origin HEAD", "poetry run -- git push",
                         "uv run python -m scripts.etk_run exec G3 --type test -- git push origin HEAD",
                         "coverage run -m scripts.etk_run gate set G2",
-                        "uv run --module=etk_run gate set G2", "uv run --module scripts.etk_run exec G3 --type test -- git push",
+                        "uv run --module=etk_run gate set G2",
+                        "uv run -m=etk_run gate set G2", "uv run -m --frozen scripts.etk_run gate set G2",
+                        "uv run --module --no-sync etk_run exec G3 --type test -- git push", "uv run --module scripts.etk_run exec G3 --type test -- git push",
                         "uv --directory run run git push origin HEAD", "hatch run default:git push", f"conda run -n x python {plain} gate set G2"):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertEqual(self.verdict(role, cmd), "block")

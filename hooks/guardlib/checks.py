@@ -729,7 +729,7 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
         return run[1]
     w = words[k]
     if w.startswith(("-m", "--module=")):
-        module = w[2:] if w[1] == "m" else w[len("--module="):]
+        module = w[2:].lstrip("=") if w[1] == "m" else w[len("--module="):]
     else:
         module = w if k and re.fullmatch(r"-[A-Za-z]*m|--module", words[k - 1]) else ""
     name = module.rsplit(".", 1)[-1] + ".py"
@@ -749,6 +749,8 @@ def launched(words: list[str]) -> list[list[str]]:
                 continue
             first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
             found.append([first, *words[k + 1:]])
+            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]):
+                found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
             if not words[k - 1].startswith("-") or words[k - 1] == "--":
                 break
     return found
