@@ -17,8 +17,9 @@ fi
 command . "$finder" || exit 2
 # Finding a 3.12+ interpreter spawns a probe per candidate on every call. Remember the one that
 # worked, in the plugin data dir (outside the project; the guard keeps subagents out of it). The
-# cache never decides a verdict: a path that is gone, or an interpreter that can't run the guard
-# (exit other than 0 or 2), drops the cache and falls through to the full search below.
+# cache never decides a verdict: guard.py itself must answer through the handshake (10 allow, 12 block).
+# Anything else (a path that is gone, `true`, an interpreter now older than 3.12) drops the cache and
+# falls through to the full search below.
 cache=
 case ${CLAUDE_PLUGIN_DATA:-} in /*) cache=$CLAUDE_PLUGIN_DATA/guard-python ;; esac
 if [ -n "$cache" ] && [ -f "$cache" ]; then
@@ -26,15 +27,17 @@ if [ -n "$cache" ] && [ -f "$cache" ]; then
   case $cached in
     /*)
       if [ -x "$cached" ]; then
-        printf '%s' "$input" | "$cached" "$here/guard.py"
+        printf '%s' "$input" | ETK_GUARD_ACK=1 "$cached" "$here/guard.py"
         rc=$?
         case $rc in
-          0|2) exit $rc ;;
+          10) exit 0 ;;
+          12) exit 2 ;;
         esac
       fi ;;
   esac
   rm -f "$cache"
 fi
+unset ETK_GUARD_ACK
 if etk_find_python; then
   printf '%s' "$input" | "$ETK_PY" "$here/guard.py"
   rc=$?

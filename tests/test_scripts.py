@@ -962,7 +962,8 @@ class LauncherPythonTests(unittest.TestCase):
         (self.bin / name).write_text(
             "#!/bin/sh\n"
             f'if [ "$1" = "-c" ]; then {"echo etk-ok; exit 0" if version_ok else "exit 1"}; fi\n'
-            f'echo "FAKE {name} $*"\n')
+            f'echo "FAKE {name} $*"\n'
+            'if [ -n "$ETK_GUARD_ACK" ]; then exit 10; fi\n')
         (self.bin / name).chmod(0o755)
 
     def without_absolute_pythons(self, script):
@@ -1117,7 +1118,7 @@ class LauncherPythonTests(unittest.TestCase):
 
     def test_guard_wrapper_cache_keeps_a_block_verdict_and_needs_a_plugin_data_dir(self):
         blocker = self.bin / "blockpy"
-        blocker.write_text("#!/bin/sh\necho blocked >&2\nexit 2\n")
+        blocker.write_text("#!/bin/sh\necho blocked >&2\nexit 12\n")
         blocker.chmod(0o755)
         script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
         data = self.tmp / "data"
@@ -1132,6 +1133,26 @@ class LauncherPythonTests(unittest.TestCase):
         r = self.run_launcher(script, stdin='{"agent_type":"engineering-team:developer"}')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(list(self.tmp.glob("**/guard-python.*")), [])
+
+    def test_guard_wrapper_does_not_trust_a_cache_that_only_exits_zero(self):
+        data = self.tmp / "data"
+        data.mkdir()
+        cache = data / "guard-python"
+        env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(data), ETK_PYTHON=sys.executable)
+        push = json.dumps({"agent_type": "engineering-team:developer", "tool_name": "Bash",
+                           "tool_input": {"command": "git push"}, "cwd": str(self.tmp)})
+        for planted in ("/bin/true", "/usr/bin/true"):
+            if not os.path.exists(planted):
+                continue
+            cache.write_text(planted + "\n")
+            for _ in range(2):  # the search, then the freshly cached real interpreter
+                r = subprocess.run(["/bin/sh", str(ROOT / "hooks" / "run-guard.sh")], input=push, env=env,
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertNotEqual(cache.read_text().strip(), planted)
+        r = subprocess.run(["/bin/sh", str(ROOT / "hooks" / "run-guard.sh")], input=push.replace("git push", "ls"),
+                           env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_guard_wrapper_without_3_12_blocks_plugin_agents_and_says_why(self):
         self.fake_python("python3", version_ok=False)

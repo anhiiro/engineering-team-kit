@@ -104,14 +104,25 @@ def _out_of_time(signum, frame):
     print("[engineering-team guard] blocked: the check ran out of time and couldn't be completed. "
           "Report it to the Lead.", file=sys.stderr)
     sys.stderr.flush()
-    os._exit(2)
+    os._exit(verdict(2))
+
+
+# A cached interpreter has to prove it ran this file on a supported Python: with ETK_GUARD_ACK set,
+# the verdict leaves as one of these codes, which `true` or any unrelated program won't produce.
+ACKED = {0: 10, 2: 12}
+
+
+def verdict(code: int) -> int:
+    return ACKED[code] if os.environ.get("ETK_GUARD_ACK") else code
 
 
 def main() -> int:
+    if os.environ.get("ETK_GUARD_ACK") and sys.version_info < (3, 12):
+        return 3  # a shim that now picks an older Python: the wrapper searches again
     try:
         data = json.load(sys.stdin)
     except ValueError:
-        return 0
+        return verdict(0)
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _out_of_time)
         signal.alarm(BUDGET_SECONDS)
@@ -119,8 +130,8 @@ def main() -> int:
     if reason is not None:
         print(f"[engineering-team guard] blocked: {reason}. If this is really needed, stop and report it "
               f"to the Lead so the user can decide.", file=sys.stderr)
-        return 2
-    return 0
+        return verdict(2)
+    return verdict(0)
 
 
 if __name__ == "__main__":
