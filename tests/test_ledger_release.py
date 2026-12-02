@@ -1192,5 +1192,82 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertNotIn("is also active", self.etk("ready", str(first)).stderr)
 
 
+    # --- findings -------------------------------------------------------------------------
+
+    FINDING = {"id": "R1-001", "severity": "high", "category": "correctness", "location": "src/total.ts:42",
+               "evidence": "applyDiscount() runs before tax; returns 90.00", "expected": "total 99.00",
+               "actual": "total is 90.00", "remediation": "tax the pre-discount subtotal", "status": "open",
+               "hardening": {"layer": "test", "proposal": "table of discount x tax cases"}}
+
+    def add_finding(self, run, *extra, **fields):
+        base = {"severity": "low", "location": "https://example.com/cart", "evidence": "the loop never ends when n is 0",
+                "expected": "stops", "actual": "hangs", "remediation": "guard n", **fields}
+        return self.etk("finding", "add", *[x for k, v in base.items() for x in (f"--{k}", v)], *extra, str(run))
+
+    def import_findings(self, run, items, *extra):
+        f = self.dir / "findings.json"
+        f.write_text(json.dumps(items))
+        return self.etk("finding", "import", "--file", str(f), "--source-review", "reviewer", "--cycle", "0",
+                        *extra, str(run))
+
+    def test_finding_import_records_the_reviewers_list_with_its_source(self):
+        run, _ = self.init()
+        second = {k: v for k, v in self.FINDING.items() if k not in ("id", "hardening")}
+        r = self.import_findings(run, [self.FINDING, {**second, "parent_finding": "R1-001"}])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = self.ledger(run)["findings"]
+        self.assertEqual([f["id"] for f in got], ["R1-001", "F2"])
+        self.assertEqual({(f["source_review"], f["cycle"]) for f in got}, {("reviewer", 0)})
+        self.assertEqual((got[0]["hardening"]["layer"], got[1]["parent_finding"]), ("test", "R1-001"))
+        self.assertIn("| reviewer c0 | `src/total.ts:42` |", self.etk("render", str(run)).stdout)
+
+    def test_finding_import_is_all_or_nothing(self):
+        run, _ = self.init()
+        good = {**self.FINDING, "id": "R1-009"}
+        before = (run / "gates.json").read_text()
+        for bad in ({**self.FINDING, "severity": "huge"}, {**self.FINDING, "actual": "see review"},
+                    {**self.FINDING, "evidence": "short"}, {**self.FINDING, "parent_finding": "NOPE"},
+                    {**self.FINDING, "accepted_by_user": True}, {**self.FINDING, "location": 4},
+                    {**self.FINDING, "hardening": {"layer": ["x"], "proposal": "y"}},
+                    {**self.FINDING, "status": "wont_fix"}, good, "text", {"id": "R1-002"}):
+            r = self.import_findings(run, [good, bad])
+            self.assertEqual(r.returncode, 2, (bad, r.stdout))
+            self.assertIn("nothing was imported", r.stderr, bad)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual(self.import_findings(run, {"findings": []}).returncode, 2)
+        for args in (["--file", "missing.json", "--source-review", "r", "--cycle", "0"], ["--file", "x.json"]):
+            self.assertEqual(self.etk("finding", "import", *args, str(run)).returncode, 2, args)
+        self.assertEqual(self.import_findings(run, [good], "--severity", "low").returncode, 2)
+
+    def test_finding_rejects_placeholders_and_unknown_parents_when_written(self):
+        run, _ = self.init()
+        for key in ("location", "expected", "actual", "remediation"):
+            for text in ("see review", "See tech-writer report.", "see the tech-writer report for the details", "n/a", " "):
+                r = self.add_finding(run, **{key: text})
+                self.assertEqual(r.returncode, 2, (key, text, r.stdout))
+        self.assertEqual(self.add_finding(run, "--parent-finding", "F9").returncode, 2)
+        self.assertEqual(self.add_finding(run).returncode, 0)
+        self.assertEqual(self.etk("finding", "update", "--id", "F1", "--actual", "see review", str(run)).returncode, 2)
+        self.assertEqual(self.etk("finding", "update", "--id", "F1", "--parent-finding", "F1", str(run)).returncode, 2)
+        self.assertEqual(self.add_finding(run, "--parent-finding", "F1").returncode, 0)
+        # an old ledger that already holds a placeholder still passes check
+        led = self.ledger(run)
+        led["findings"][0]["actual"] = "see review"
+        self.write(run, led)
+        self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
+
+    def test_finding_warns_about_a_missing_path_or_a_future_cycle(self):
+        run, _ = self.init()
+        (self.dir / "here.py").write_text("x = 1\n")
+        for location in ("here.py:1", "https://example.com/a/b.html", "checkout page, total row"):
+            r = self.add_finding(run, location=location)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), location)
+        r = self.add_finding(run, "--cycle", "2", location="gone/away.py:3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("gone/away.py does not exist", r.stderr)
+        self.assertIn("--cycle 2 is past the ledger's 0 cycle(s)", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

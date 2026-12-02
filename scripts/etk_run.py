@@ -19,6 +19,7 @@
     etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
+    etk_run.py finding import --file F.json --source-review ROLE --cycle N [RUN]   # all or nothing
     etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--status open|partial|met|unmet] [RUN]
     etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
@@ -140,6 +141,12 @@ RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
 PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pass(ed)?( all)?|same as above|"
                          r"looks? good|lgtm|verified|reviewed|all good|fine|\.+|-+)", re.I)
 TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
+# A finding field that points somewhere else instead of saying it.
+FIELD_PLACEHOLDER = re.compile(PLACEHOLDER.pattern + r"|(see|xem)\b[^/:]{0,40}\b(review|report)\b[^/:]{0,25}", re.I)
+FINDING_TEXT = ("location", "expected", "actual", "remediation")
+# What `finding import` accepts per entry: the reviewer's format. `accepted_by_user` is never a reviewer's to say.
+IMPORT_KEYS = ("id", "severity", "category", "location", "evidence", "expected", "actual", "remediation", "status",
+               "resolution", "parent_finding", "hardening")
 
 
 def git_root() -> Path:
@@ -1452,69 +1459,169 @@ def real_text(what: str, text: str | None, minimum: int = MIN_EVIDENCE) -> str:
     return t
 
 
-def next_finding_id(findings: list) -> str:
-    used = {f.get("id") for f in findings if isinstance(f, dict)}
-    n = len(findings) + 1
-    while f"F{n}" in used:
+def next_id(items: list, prefix: str) -> str:
+    used = {x.get("id") for x in items if isinstance(x, dict)}
+    n = len(items) + 1
+    while f"{prefix}{n}" in used:
         n += 1
-    return f"F{n}"
+    return f"{prefix}{n}"
+
+
+def finding_text(what: str, text: str) -> None:
+    t = " ".join(text.split())
+    if not t or FIELD_PLACEHOLDER.fullmatch(t.rstrip(".!") or t):
+        refuse(f"{what} is a placeholder ({t!r}): write the content here, not a pointer to a review or report")
+
+
+def location_path(location: str) -> str | None:
+    """The file a location names (`path:line`, `path symbol`), or None for a URL or anything not path-like."""
+    words = location.split()
+    if not words or "://" in words[0]:
+        return None
+    path = re.split(r"[:#]", words[0].strip("`'\"(),;"))[0]
+    return path if "/" in path or re.search(r"\w\.[A-Za-z]\w{0,7}$", path) else None
+
+
+def finding_warnings(led: dict, f: dict, a) -> list[str]:
+    """Doubts worth saying at write time that don't make the finding wrong."""
+    out = []
+    path = location_path(a.location) if a.location else None
+    if path and not os.path.exists(git_root() / path) and not os.path.exists(path):
+        out.append(f"{f['id']}: location {path} does not exist here (fine for a deleted file; otherwise fix it)")
+    cycles = led.get("cycles", 0)
+    if a.cycle is not None and type(cycles) is int and a.cycle > cycles:
+        out.append(f"{f['id']}: --cycle {a.cycle} is past the ledger's {cycles} cycle(s); "
+                   "`run phase implement` after a review or test counts one")
+    return out
+
+
+def write_finding(findings: list, a) -> dict:
+    """Validate one `add`, `update` or `resolve` and apply it to `findings`."""
+    for key in FINDING_TEXT:
+        if getattr(a, key):
+            finding_text("--" + key, getattr(a, key))
+    if a.op == "add":
+        need = ("severity", "location", "evidence", "expected", "actual", "remediation")
+        missing = [k for k in need if not getattr(a, k)]
+        if missing:
+            refuse("finding add needs " + ", ".join("--" + k for k in missing))
+        if a.severity not in SEVERITIES:
+            refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
+        fid = a.id or next_id(findings, "F")
+        if any(isinstance(f, dict) and f.get("id") == fid for f in findings):
+            refuse(f"finding {fid} exists; use `finding update` or `finding resolve`")
+        f = {"id": fid, "severity": a.severity, "location": a.location,
+             "evidence": real_text("--evidence", a.evidence), "expected": a.expected, "actual": a.actual,
+             "remediation": a.remediation, "status": a.status or "open"}
+    else:
+        if not a.id:
+            refuse(f"finding {a.op} needs --id")
+        f = next((x for x in findings if isinstance(x, dict) and x.get("id") == a.id), None)
+        if f is None:
+            refuse(f"no finding {a.id}; ids: " + ", ".join(str(x.get("id")) for x in findings if isinstance(x, dict)))
+        if a.op == "resolve":
+            a.status = a.status or "fixed"
+        if a.severity and a.severity not in SEVERITIES:
+            refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
+        for key in ("severity", *FINDING_TEXT):
+            if getattr(a, key):
+                f[key] = getattr(a, key)
+        if a.evidence:
+            f["evidence"] = real_text("--evidence", a.evidence)
+    if a.status:
+        if a.status not in FINDING_STATUSES:
+            refuse(f"--status must be one of {', '.join(sorted(FINDING_STATUSES))}, got {a.status!r}")
+        f["status"] = a.status
+    resolution = a.resolution
+    if resolution:
+        f["resolution"] = resolution
+    if f.get("status") in {"disputed", "accepted_risk", "wont_fix", "invalid"} and not f.get("resolution"):
+        refuse(f"status {f['status']} needs --resolution explaining why")
+    if a.parent_finding and (a.parent_finding == f["id"] or not any(
+            isinstance(x, dict) and x.get("id") == a.parent_finding for x in findings)):
+        refuse(f"--parent-finding {a.parent_finding}: no other finding has that id")
+    for key, val in (("category", a.category), ("source_review", a.source_review),
+                     ("parent_finding", a.parent_finding)):
+        if val:
+            f[key] = val
+    if a.cycle is not None:
+        f["cycle"] = a.cycle
+    if a.accepted_by_user:
+        f["accepted_by_user"] = True
+    if a.hardening_layer or a.hardening_proposal:
+        if a.hardening_layer not in HARDENING_LAYERS or not (a.hardening_proposal or "").strip():
+            refuse(f"hardening needs --hardening-layer ({', '.join(sorted(HARDENING_LAYERS))}) and a proposal")
+        f["hardening"] = {"layer": a.hardening_layer, "proposal": a.hardening_proposal}
+    if a.op == "add":
+        findings.append(f)
+    return f
+
+
+def read_import(a) -> list:
+    """The entries of a `finding import` file, each shaped like the arguments of `finding add`."""
+    if not a.file or not a.source_review or a.cycle is None:
+        refuse("finding import needs --file F.json --source-review ROLE --cycle N")
+    extra = [k for k in (*IMPORT_KEYS, "hardening_layer", "hardening_proposal", "accepted_by_user")
+             if getattr(a, k, None)]
+    if extra:
+        refuse("finding import takes each finding from the file, not "
+               + ", ".join("--" + k.replace("_", "-") for k in extra))
+    try:
+        if not Path(a.file).is_file():
+            raise OSError("not a file")
+        items = json.loads(Path(a.file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        refuse(f"--file {a.file}: can't read a JSON list of findings ({type(e).__name__})")
+    if not isinstance(items, list):
+        refuse(f"--file {a.file}: expected a JSON list of findings")
+    out = []
+    for n, item in enumerate(items, 1):
+        def bad(why):
+            refuse(f"--file entry #{n}: {why}; nothing was imported")
+        if not isinstance(item, dict):
+            bad("not an object")
+        unknown = sorted(set(item) - set(IMPORT_KEYS))
+        if unknown:
+            bad(f"unknown key(s) {', '.join(unknown)}; allowed: {', '.join(IMPORT_KEYS)}")
+        h = item.get("hardening")
+        if h is not None and not (isinstance(h, dict) and set(h) == {"layer", "proposal"}
+                                  and all(isinstance(v, str) and v for v in h.values())):
+            bad('hardening must be {"layer": ..., "proposal": ...}')
+        wrong = [k for k, v in item.items() if k != "hardening" and v is not None and not isinstance(v, str)]
+        if wrong:
+            bad(f"{', '.join(wrong)} must be text")
+        out.append(argparse.Namespace(
+            op="add", source_review=a.source_review, cycle=a.cycle, accepted_by_user=False,
+            hardening_layer=h and h["layer"], hardening_proposal=h and h["proposal"],
+            **{k: item.get(k) for k in IMPORT_KEYS if k != "hardening"}))
+    return out
 
 
 def cmd_finding(a) -> int:
+    if a.op == "import":
+        entries = read_import(a)
+    elif a.file:
+        refuse("--file belongs to `finding import`")
+    else:
+        entries = [a]
+
     def change(led):
         findings = ledger_list(led, "findings")
-        if a.op == "add":
-            need = ("severity", "location", "evidence", "expected", "actual", "remediation")
-            missing = [k for k in need if not getattr(a, k)]
-            if missing:
-                refuse("finding add needs " + ", ".join("--" + k for k in missing))
-            if a.severity not in SEVERITIES:
-                refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
-            fid = a.id or next_finding_id(findings)
-            if any(isinstance(f, dict) and f.get("id") == fid for f in findings):
-                refuse(f"finding {fid} exists; use `finding update` or `finding resolve`")
-            f = {"id": fid, "severity": a.severity, "location": a.location,
-                 "evidence": real_text("--evidence", a.evidence), "expected": a.expected, "actual": a.actual,
-                 "remediation": a.remediation, "status": a.status or "open"}
-        else:
-            if not a.id:
-                refuse(f"finding {a.op} needs --id")
-            f = next((x for x in findings if isinstance(x, dict) and x.get("id") == a.id), None)
-            if f is None:
-                refuse(f"no finding {a.id}; ids: " + ", ".join(str(x.get("id")) for x in findings if isinstance(x, dict)))
-            if a.op == "resolve":
-                a.status = a.status or "fixed"
-            if a.severity and a.severity not in SEVERITIES:
-                refuse(f"--severity must be one of {', '.join(SEVERITIES)}, got {a.severity!r}")
-            for key in ("severity", "location", "expected", "actual", "remediation"):
-                if getattr(a, key):
-                    f[key] = getattr(a, key)
-            if a.evidence:
-                f["evidence"] = real_text("--evidence", a.evidence)
-        if a.status:
-            if a.status not in FINDING_STATUSES:
-                refuse(f"--status must be one of {', '.join(sorted(FINDING_STATUSES))}, got {a.status!r}")
-            f["status"] = a.status
-        resolution = a.resolution
-        if resolution:
-            f["resolution"] = resolution
-        if f.get("status") in {"disputed", "accepted_risk", "wont_fix", "invalid"} and not f.get("resolution"):
-            refuse(f"status {f['status']} needs --resolution explaining why")
-        for key, val in (("category", a.category), ("source_review", a.source_review),
-                         ("parent_finding", a.parent_finding)):
-            if val:
-                f[key] = val
-        if a.cycle is not None:
-            f["cycle"] = a.cycle
-        if a.accepted_by_user:
-            f["accepted_by_user"] = True
-        if a.hardening_layer or a.hardening_proposal:
-            if a.hardening_layer not in HARDENING_LAYERS or not (a.hardening_proposal or "").strip():
-                refuse(f"hardening needs --hardening-layer ({', '.join(sorted(HARDENING_LAYERS))}) and a proposal")
-            f["hardening"] = {"layer": a.hardening_layer, "proposal": a.hardening_proposal}
-        if a.op == "add":
-            findings.append(f)
-        return f"finding {f['id']} [{f['severity']}] {f['status']}"
+        done, warnings = [], []
+        for n, entry in enumerate(entries, 1):
+            try:
+                f = write_finding(findings, entry)
+            except SystemExit:
+                if a.op == "import":
+                    print(f"etk_run: --file entry #{n} was rejected; nothing was imported", file=sys.stderr)
+                raise
+            done.append(f)
+            warnings += finding_warnings(led, f, entry)
+        for w in warnings:
+            print(f"[etk] warning: {w}", file=sys.stderr)
+        if a.op == "import":
+            return f"imported {len(done)} finding(s) from {a.source_review}: " + ", ".join(str(f["id"]) for f in done)
+        return f"finding {done[0]['id']} [{done[0]['severity']}] {done[0]['status']}"
     return update_ledger(a.path, change)
 
 
@@ -1789,14 +1896,18 @@ def cmd_render(a) -> int:
         print(f"| {g} {name} | {gate.get('status', '?')} | {ev} |")
     findings = [f for f in (led.get("findings") if isinstance(led.get("findings"), list) else []) if isinstance(f, dict)]
     if findings:
-        print("\n| ID | Sev | Status | Location | Summary |\n|---|---|---|---|---|")
+        print("\n| ID | Sev | Status | Source | Location | Summary |\n|---|---|---|---|---|---|")
         order = {s: i for i, s in enumerate(SEVERITIES)}
         for f in sorted(findings, key=lambda f: order.get(f.get("severity"), 9)):
             summary = " ".join(str(f.get("actual", "")).split())[:90]
             if f.get("status") == "invalid":
                 summary = f"not a real finding: {' '.join(str(f.get('resolution', '')).split())[:90]}"
             summary = summary.replace("|", "\\|")
-            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | `{str(f.get('location')).replace('|', chr(92) + '|')}` | {summary} |")
+            source = [str(f["source_review"])] if f.get("source_review") else []
+            source += [f"c{f['cycle']}"] if type(f.get("cycle")) is int else []
+            source = " ".join(" ".join(source).split()).replace("|", "\\|") or "—"
+            print(f"| {f.get('id')} | {f.get('severity')} | {f.get('status')} | {source} | "
+                  f"`{str(f.get('location')).replace('|', chr(92) + '|')}` | {summary} |")
     hard = [f for f in findings if isinstance(f.get("hardening"), dict) and f.get("status") != "invalid"]
     if hard:
         print("\n**Hardening proposals**")
@@ -2047,8 +2158,10 @@ def main() -> int:
     for s, fn in ((ph, cmd_phase), (au, cmd_authorize), (ac, cmd_act), (de, cmd_decide)):
         s.add_argument("path", nargs="?", metavar="RUN")
         s.set_defaults(fn=fn)
-    fi = sub.add_parser("finding", help="add, update or resolve a finding (instead of editing gates.json)")
-    fi.add_argument("op", choices=["add", "update", "resolve"])
+    fi = sub.add_parser("finding", help="add, import, update or resolve findings (instead of editing gates.json)")
+    fi.add_argument("op", choices=["add", "import", "update", "resolve"])
+    fi.add_argument("--file", default=None, metavar="F.json",
+                    help="import: a JSON list of findings (quality/findings.md); needs --source-review and --cycle")
     for opt in ("--id", "--severity", "--location", "--evidence", "--expected", "--actual", "--remediation",
                 "--status", "--resolution", "--category", "--source-review", "--parent-finding",
                 "--hardening-layer", "--hardening-proposal"):
