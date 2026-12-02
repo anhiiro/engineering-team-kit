@@ -30,8 +30,9 @@ Size and staffing follow `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a **tiny*
 implement yourself following project patterns, with a test; **anything else** goes to
 `engineering-team:developer` with a brief built from
 `${CLAUDE_PLUGIN_ROOT}/workflows/briefs.md` (goal, ACs, the project context pack, scope,
-commands). If the project has its own agent for a role, prefer it; if the config has
-`models`, pass the matching `model`. **Full mode** that spans independent modules: write
+commands). If the project has its own agent for a role, prefer it; if the config or profile
+has `models`, pass the matching `model` (`routing.md`). **Full mode** that spans independent
+modules: write
 `plan.md` in the run dir (contract + file-disjoint workstreams) and follow
 `${CLAUDE_PLUGIN_ROOT}/workflows/parallel.md`.
 

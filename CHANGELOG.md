@@ -10,6 +10,8 @@ All notable changes to this plugin. Versions follow semver; the version in
   permission needs `--quote-scope blanket`, which `render` shows. Write time only.
 - `preflight --action push` stops a push of the default branch when the task or scope asked for a
   pull request or for no merge or push; the user's answer naming that branch lets it through.
+- Workflow profile: optional `models.<role>` picks an agent's model for your own runs; the project
+  config wins. Setting it undoes the profile's confirmation, as any profile change does.
 - Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
   older ledgers keep their exit codes.
   - `run baseline record` and `run command baseline G4` compare a red regression run with the base
