@@ -27,6 +27,7 @@
                                               # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
     etk_run.py spawn --role R --model M [--cycle N] [--agent-id ID] [--resumed] [RUN]
+    etk_run.py note add --text "what happened" [RUN]
     etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
     etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
 
@@ -142,6 +143,7 @@ RUN_NAME = re.compile(r"^(\d{8}-\d{6})-")
 # Evidence that says nothing: "see review", "ok", "n/a", "done"... (short and without a command or a path).
 PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pass(ed)?( all)?|same as above|"
                          r"looks? good|lgtm|verified|reviewed|all good|fine|\.+|-+)", re.I)
+MAX_NOTE = 2000
 TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
 # A finding field that points somewhere else instead of saying it.
 FIELD_PLACEHOLDER = re.compile(PLACEHOLDER.pattern + r"|(see|xem)\b[^/:]{0,40}\b(review|report)\b[^/:]{0,25}", re.I)
@@ -843,7 +845,7 @@ def benign_value(key: str, v) -> bool:
         return (isinstance(v, list) and len(v) <= 500 and
                 all(isinstance(h, dict) and h.get("phase") in PHASES and isinstance(h.get("at"), str) for h in v))
     if key == "notes":
-        return isinstance(v, list) and len(v) <= 500 and all(isinstance(n, str) and len(n) <= 2000 for n in v)
+        return isinstance(v, list) and len(v) <= 500 and all(isinstance(n, str) and len(n) <= MAX_NOTE for n in v)
     return False
 
 
@@ -1779,6 +1781,16 @@ def cmd_followup(a) -> int:
     return update_ledger(a.path, change)
 
 
+def cmd_note(a) -> int:
+    def change(led):
+        text = real_text("--text", a.text, 5)
+        if len(text) > MAX_NOTE:
+            refuse(f"--text is {len(text)} characters; keep a note within {MAX_NOTE}")
+        ledger_list(led, "notes").append(text)
+        return f"note recorded: {text[:80]}"
+    return update_ledger(a.path, change)
+
+
 def cmd_spawn(a) -> int:
     def change(led):
         spawns = ledger_list(led, "spawns")
@@ -2234,6 +2246,9 @@ def main() -> int:
     fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")
     fu.add_argument("op", choices=["add"])
     fu.add_argument("--text", required=True)
+    no = sub.add_parser("note", help="note an event worth keeping, such as a resume after a crash")
+    no.add_argument("op", choices=["add"])
+    no.add_argument("--text", required=True)
     sp = sub.add_parser("spawn", help="note which role ran on which model")
     sp.add_argument("--role", required=True)
     sp.add_argument("--model", required=True)
@@ -2242,7 +2257,7 @@ def main() -> int:
     sp.add_argument("--resumed", action="store_true", help="a follow-up to an agent that was already running")
     stt = sub.add_parser("status", help="phase, time spent, open findings, the command running now")
     for s_, fn in ((fi, cmd_finding), (ac_, cmd_ac), (ga, cmd_gate), (co, cmd_command), (fu, cmd_followup),
-                   (sp, cmd_spawn), (stt, cmd_status)):
+                   (sp, cmd_spawn), (no, cmd_note), (stt, cmd_status)):
         s_.add_argument("path", nargs="?", metavar="RUN")
         s_.set_defaults(fn=fn)
     argv = sys.argv[1:]

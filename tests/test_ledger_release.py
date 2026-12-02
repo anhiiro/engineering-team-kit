@@ -1318,5 +1318,12 @@ class ReleaseLedgerTests(unittest.TestCase):
                       self.etk("render", str(run)).stdout)
         self.assertEqual(self.etk("decide", "--id", "D3", "--tag", "style", str(run)).returncode, 2)
 
+    def test_note_add_appends_a_note(self):
+        run, _ = self.init()
+        self.assertEqual(self.etk("note", "add", "--text", "resumed after a crash", str(run)).returncode, 0)
+        self.assertEqual(self.ledger(run)["notes"], ["resumed after a crash"])
+        for text in ("ok", "x" * 2001):
+            self.assertEqual(self.etk("note", "add", "--text", text, str(run)).returncode, 2)
+
 if __name__ == "__main__":
     unittest.main()
