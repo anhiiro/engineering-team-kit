@@ -13,6 +13,7 @@
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
+                      # a prompt/answer quote (not for commit) names the action or target, else --quote-scope blanket
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--data DIR] [--force-record] [RUN]      # --data is required for deploy/rollback
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
@@ -61,6 +62,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 try:
@@ -126,6 +128,17 @@ OUTWARD_ACTIONS = GATED_ACTIONS - {"commit"}  # leave the machine: only from run
 PROD_WORDS = re.compile(r"(?<![\w-])(production|prod|live)(?![\w-])", re.I)
 # A negation earlier in the same clause ("don't deploy to prod", "không deploy live").
 NEGATION = re.compile(r"(?<![\w-])(don['’]?t|do not|never|not|no|không|đừng)(?![\w-])", re.I)
+# Words that name a release action in a user's quote, English or Vietnamese. Generous on purpose: a miss
+# costs the user another question. `-`/`_` separate words here, so "auto-merge" names a merge.
+ANY_RELEASE = r"releas(?:e|es|ed|ing)|ship(?:s|ped|ping)?|phát hành|phat hanh"
+ACTION_WORDS = {action: re.compile(r"(?<![^\W_])(?:" + words + "|" + ANY_RELEASE + r")(?![^\W_])") for action, words in {
+    "push": r"push(?:es|ed|ing)?|commit(?:s|ted|ting)?|đẩy|day len|đưa lên|dua len|up lên|up len",
+    "pr": r"prs?|mrs?|(?:pull|merge)[ -]requests?",
+    "merge": r"merg(?:e|es|ed|ing)|gộp|gop",
+    "tag": r"tag(?:s|ged|ging)?|(?:gắn|đánh) thẻ",
+    "deploy": r"(?:re)?deploy(?:s|ed|ing|ment)?|roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?out|triển khai|trien khai",
+    "rollback": r"roll(?:s|ed|ing)?(?: (?:it|this|that))?[ -]?back|revert(?:s|ed|ing)?|hoàn tác|hoan tac|khôi phục|khoi phuc|quay lui",
+}.items()}
 # Where a clause ends: punctuation, or a "then" ("no errors -> deploy prod", "không lỗi thì deploy prod").
 CLAUSE_END = re.compile(r"[.;,!?\n]|->|→|=>|(?<![\w-])(?:then|thì)(?![\w-])", re.I)
 # How far ahead `latest` accepts a run name (clock skew); discover.previous_run uses the same.
@@ -735,6 +748,21 @@ def word(name: str) -> re.Pattern:
     return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", re.I)
 
 
+def fold(text: str) -> str:
+    """For matching words: Vietnamese typed composed (NFC) and decomposed (NFD) compare equal."""
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def quote_names(quote: str, action: str, target: str) -> bool:
+    """The user's words say which step they allow: they name the action or its target."""
+    q, t = fold(quote), fold(target.strip())
+    if ACTION_WORDS[action].search(q):
+        return True
+    if t and any(word(x).search(q) for x in {t, norm_target(t, "push")}):
+        return True
+    return bool(PROD_WORDS.search(t) and PROD_WORDS.search(q))
+
+
 def affirms(quote: str, pattern: re.Pattern) -> bool:
     """`pattern` occurs in `quote` with no negation in its clause, before or after it ("don't touch
     prod" and "prod: no" don't count). Clauses end at punctuation, `then`/`thì` and arrows."""
@@ -1314,6 +1342,12 @@ def cmd_authorize(a) -> int:
                f"{a.action} needs the user's own words (--source prompt|answer)")
     if a.source != "profile" and len(quote) < MIN_QUOTE:
         refuse(f"--source {a.source} needs --quote with the user's verbatim words")
+    if a.source == "profile" and a.quote_scope:
+        refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
+    if (a.source != "profile" and a.action in ACTION_WORDS and not a.quote_scope
+            and not quote_names(quote, a.action, a.target or "")):
+        refuse(f"the quote names neither {a.action} nor its target. Ask the user about {a.action} and quote the "
+               "answer, or, if their words really cover it as a general permission, add --quote-scope blanket")
     digest = None
     if a.source == "profile":
         if not a.data:
@@ -1350,6 +1384,8 @@ def cmd_authorize(a) -> int:
             granted = (times[0] - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
         au = {"action": a.action, "target": target, "source": a.source, "quote": quote,
               "condition": a.condition or "pass", "granted_at": granted}
+        if a.quote_scope:
+            au["quote_scope"] = a.quote_scope
         if a.retroactive:
             au["retroactive"] = True
             au["recorded_at"] = now_iso()
@@ -2226,7 +2262,8 @@ def cmd_render(a) -> int:
     if auths:
         print("\n**Authorizations**")
         for au in auths:
-            print(f"- {au.get('action')} {one_line(au.get('target') or 'any target')} ({au.get('source')}): "
+            blanket = ", blanket quote" if au.get("quote_scope") == "blanket" else ""
+            print(f"- {au.get('action')} {one_line(au.get('target') or 'any target')} ({au.get('source')}{blanket}): "
                   f"\"{one_line(au.get('quote') or '')}\"")
     acts = [x for x in (led.get("actions") if isinstance(led.get("actions"), list) else []) if isinstance(x, dict)]
     if acts:
@@ -2428,6 +2465,8 @@ def main() -> int:
     au.add_argument("--source", required=True, choices=sorted(AUTH_SOURCES))
     au.add_argument("--quote", default="", help="the user's verbatim words (required unless --source profile)")
     au.add_argument("--target", default="")
+    au.add_argument("--quote-scope", choices=["blanket"], default=None,
+                    help="the quote is a general permission that names neither the action nor its target")
     au.add_argument("--retroactive", action="store_true",
                     help="the user said yes before the step was recorded: date the authorization just before it")
     au.add_argument("--condition", default="pass")

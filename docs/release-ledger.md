@@ -14,6 +14,7 @@ etk.sh run phase release                         # intake|implement|review|test|
 etk.sh run ready                                 # exit 0 only when a release step may run now
 etk.sh run authorize --action merge --source prompt --quote "merge it when green" [--target main] [--condition pass]
 etk.sh run authorize --action push --source profile --data "${CLAUDE_PLUGIN_DATA}"
+etk.sh run authorize --action push --source answer --quote "do all of it yourself" --quote-scope blanket
 etk.sh run preflight --action push|pr --data "${CLAUDE_PLUGIN_DATA}"   # right before git push / gh pr create
 etk.sh run act --action merge --target main --ref abc123 --url <pr> --command "gh pr merge 12" --exit 0
 etk.sh run act --action deploy --target web-eu --production --data "${CLAUDE_PLUGIN_DATA}" --exit 0
@@ -73,7 +74,7 @@ full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--
 a past event without them. These rules, like the finding rules, apply at write time only.
 
 Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
-`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`),
+`authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
 `gates_ok`, and for push/pr `binding_ok`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
 `--source profile` authorization was checked against). Actions:
@@ -86,6 +87,15 @@ values from a profile set up in another checkout or for another push URL don't c
 the developer runs `profile confirm` here. A `--data` that is not a plugin data dir, or is inside the
 repository (git or svn work tree), is refused (exit 2) by `authorize`, `preflight`, `act` and every
 `profile` command whenever it is given, also for an action authorized by the user's own words.
+
+A `prompt` or `answer` authorization for `push`, `pr`, `merge`, `tag`, `deploy` or `rollback` is
+refused unless the quote names the action (`push`/`commit`/`đẩy`, `PR`/`pull request`/`merge
+request`, `merge`/`gộp`, `tag`, `deploy`/`triển khai`, `rollback`/`revert`/`hoàn tác`; `release`,
+`phát hành` and `ship` count for all of them; a few close forms too) or the `--target`. A general
+permission that names neither needs `--quote-scope blanket`, stored as `quote_scope` and shown by
+`render`. This is a word match, not a reading of the sentence: a negated or unrelated use of a word
+passes it. It applies when the record is written; `check` doesn't judge stored quotes, and the
+production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr
 create`: it exits 0 only when `ready` holds, a push/pr authorization is recorded, and a

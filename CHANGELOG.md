@@ -5,6 +5,9 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Release authorization: `authorize --source prompt|answer` for push, pr, merge, tag, deploy or
+  rollback now needs a quote that names the action (English or Vietnamese) or the target; a general
+  permission needs `--quote-scope blanket`, which `render` shows. Write time only.
 - Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
   older ledgers keep their exit codes.
   - `run baseline record` and `run command baseline G4` compare a red regression run with the base

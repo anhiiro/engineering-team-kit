@@ -43,6 +43,8 @@ etk run authorize --action deploy --target staging --source prompt \
 
 - Quote the user verbatim. "once review finds nothing and tests pass, deploy to staging" is
   permission to deploy staging, on the condition that the run passes.
+- Except for commit, the quote must name the action or the target. If a general permission
+  really covers it, add `--quote-scope blanket`; otherwise ask.
 - A bare "deploy" means the single non-production target. Production needs the user
   to name it, and its own authorization with `--target <that target>`.
 - If `profile show --brief` says "profile from a different checkout/remote; re-confirm",
