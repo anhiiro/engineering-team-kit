@@ -36,7 +36,7 @@ shapes: [docs/release-ledger.md](../docs/release-ledger.md).
 Before code is written: restate the goal, turn the request into 2–7 testable acceptance criteria
 (ACs) and record assumptions. At the end every AC is marked with a pointer to evidence (test
 name, screenshot, command output):
-`run ac set --id AC-1 --status open|partial|met|unmet`.
+`run ac set --id AC-1 --status open|partial|met|unmet --evidence "<test name or output>"`.
 
 - PASS: every AC met with evidence.
 - FAIL: an AC is not met.

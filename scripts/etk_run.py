@@ -203,6 +203,9 @@ IMPORT_KEYS = ("id", "severity", "category", "location", "evidence", "expected",
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
+LEDGER_DOC = Path(__file__).resolve().parent.parent / "docs" / "release-ledger.md"
+
+
 def git_root() -> Path:
     try:
         out = subprocess.run([*etk_profile.GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
@@ -546,7 +549,7 @@ def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], li
     try:
         return _validate(ledger, skip)
     except (TypeError, AttributeError, KeyError, ValueError) as exc:
-        return [f"ledger has a malformed field ({type(exc).__name__}: {exc}); compare it with docs/release-ledger.md"], []
+        return [f"ledger has a malformed field ({type(exc).__name__}: {exc}); compare it with {LEDGER_DOC}"], []
 
 
 def effective_max_cycles(ledger: dict):

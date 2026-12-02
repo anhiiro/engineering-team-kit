@@ -235,11 +235,18 @@ class PluginStructure(unittest.TestCase):
         init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
         self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", init)
         self.assertIn("workflows/profile.md` §Stale profile", ship)
-        profile = " ".join((ROOT / "workflows" / "profile.md").read_text().split())
-        self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", profile)
-        for text in (init, profile):
+        sections = (ROOT / "workflows" / "profile.md").read_text().split("\n## ")
+        stale = " ".join(next(s for s in sections if s.startswith("Stale profile")).split())
+        self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", stale)
+        for text in (init, stale):
             self.assertIn("drop everything between `://` and the last `@` of the authority", text)
             self.assertIn("`?query` and `#fragment`", text)
+
+    def test_instructions_name_only_real_command_operations(self):
+        for part in ("skills", "workflows", "quality", "agents"):
+            for doc in (ROOT / part).rglob("*.md"):
+                for op in re.findall(r"\brun command ([a-z]+)", doc.read_text()):
+                    self.assertIn(op, {"add", "supersede", "baseline"}, doc.name)
 
     def test_eval_runner_patches_every_snapshot_line(self):
         """evals/run.sh rewrites each skill's `!` snapshot line, with or without --data, and skips skills without one."""
