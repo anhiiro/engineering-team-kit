@@ -600,9 +600,51 @@ class ReviewBindingTests(Base):
         self.addCleanup(secret.chmod, 0o600)
         self.gate("G2")
         self.assertTrue(self.ledger()["gates"]["G2"]["reviewed"]["files"]["secret.bin"].startswith("unreadable:2:"))
-        self.ok("ready")
+        self.ok("ready")  # untracked: it can't be released
         os.utime(secret, (1, 1))
-        self.assert_drift("secret.bin")
+        self.ok("ready")
+        secret.chmod(0o600)
+        git(self.dir, "add", "secret.bin")
+        secret.chmod(0)
+        self.assert_drift("secret.bin")  # staged, and what was reviewed of it is unknown
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_tracked_file_that_cannot_be_read_stops_the_release(self):
+        self.settled()
+        app = self.dir / "app.py"
+        self.addCleanup(app.chmod, 0o644)
+        before = app.stat()
+
+        def swap(text):
+            """Other content of the same size and mtime, then unreadable."""
+            app.chmod(0o644)
+            app.write_text(text)
+            os.utime(app, ns=(before.st_atime_ns, before.st_mtime_ns))
+            app.chmod(0)
+
+        swap("a = 3\n")
+        self.assert_drift("app.py")
+        self.gate("G2")  # still recordable
+        self.assert_drift("app.py")
+        swap("a = 4\n")
+        self.assert_drift("app.py")
+        app.chmod(0o644)
+        self.assert_drift("app.py")  # readable again, but never reviewed
+        self.gate("G2")
+        self.ok("ready")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_tracked_file_that_cannot_be_looked_at_stops_the_release(self):
+        (self.dir / "pkg").mkdir()
+        (self.dir / "pkg" / "m.py").write_text("x = 1\n")
+        git(self.dir, "add", "pkg")
+        git(self.dir, "commit", "-q", "-m", "pkg")
+        self.settled()
+        self.addCleanup((self.dir / "pkg").chmod, 0o755)
+        (self.dir / "pkg").chmod(0)
+        self.assert_drift("pkg/m.py")
+        self.gate("G2")
+        self.assert_drift("pkg/m.py")
 
     def test_a_staged_version_that_was_not_reviewed_is_seen(self):
         self.settled()  # app.py is "a = 2" on disk

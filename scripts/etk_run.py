@@ -264,7 +264,8 @@ def tree_states(root: Path, commit: str | None) -> dict:
 
 def file_state(path: Path, algorithm: str) -> str:
     """`mode:blob id` of a work tree file as it is on disk, read here: git would run the clean filters.
-    A file that can't be read is known by its size and mtime instead."""
+    A file that can't be read gets an "unreadable" state: a G2 pass can record it, but it identifies no content,
+    so `review_drift` never accepts it for a path git holds."""
     try:
         st = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -471,6 +472,11 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
             covered = path in reviewed or path in accepted
             first = reviewed.get(path, before.get(path, "deleted"))
             now = read(path)
+            unknown = [s for s in (first, *accepted.get(path, []), now) if s.startswith("unreadable")]
+            if unknown:  # fail closed once git holds it; an untracked one can't be released
+                if path in held:
+                    drifted[path] = (unknown, now)
+                continue
             odd = [] if now == (accepted[path][-1] if path in accepted else first) else [now]
             seen = {content(s) for s in (first, *accepted.get(path, []))}
             odd += [s for s in moved.get(path, []) if not covered or (path not in converted and content(s) not in seen)]
@@ -483,8 +489,13 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
     code = [p for p, (odd, _) in drifted.items() if not all(is_plain_doc(p, s) for s in odd)]
     if docs_only and not code:
         return [], {p: [*odd, now] for p, (odd, now) in drifted.items()}
-    named = [p if drifted[p][1] in drifted[p][0] else f"{p} (staged or committed version)"
-             for p in (code if docs_only else drifted)]
+    def label(path: str) -> str:
+        odd, now = drifted[path]
+        if odd[0].startswith("unreadable"):
+            return f"{path} (unreadable, so its content is unknown)"
+        return path if now in odd else f"{path} (staged or committed version)"
+
+    named = [label(p) for p in (code if docs_only else drifted)]
     shown = ", ".join(named[:8]) + (f" (+{len(named) - 8})" if len(named) > 8 else "")
     hint = "" if code else ", or pass --post-approve-edit docs-only (listed documents only)"
     return [f"G2: changed since it passed: {shown}. Have them reviewed and record `gate set G2 --status PASS` "
