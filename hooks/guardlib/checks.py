@@ -746,8 +746,22 @@ def launched(words: list[str]) -> list[list[str]]:
     for i, w in enumerate(words[:-1]):  # a shell string: `npx -c '...'`, `nix develop -c cmd args`
         if prog == "nix" and w in {"-c", "--command"}:
             found.append(words[i + 1:])
-        elif prog in {"npx", "npm"} and w in {"-c", "--call"}:
+        elif prog in SHELL_LAUNCHERS and w in {"-c", "--call", "--shell-mode"}:
             found.append(["sh", "-c", words[i + 1]])
+    if prog in SHELL_LAUNCHERS:  # attached values, and any word that is itself a command line
+        for i, w in enumerate(words[1:], 1):
+            attached = re.match(r"(?:--call=|-c=?)(.+)", w, re.S)
+            if attached:
+                found.append(["sh", "-c", attached[1]])
+            elif re.search(r"\s", w) and (i == 1 or words[i - 1] in {"exec", "run", "x", "dlx", "--"}
+                                          or words[i - 1].startswith("-")):
+                found.append(["sh", "-c", " ".join(words[i:])])
+    if prog == "nix" and "run" in words:  # `nix run nixpkgs#git -- push`: the package names the program
+        rest = words[words.index("run") + 1:]
+        target = next((x for x in rest if "#" in x), None)
+        if target is not None:
+            args = rest[rest.index("--") + 1:] if "--" in rest else []
+            found.append([target.rsplit("#", 1)[1].rsplit(".", 1)[-1], *args])
     anchors = [0] if prog in DIRECT_LAUNCHERS else []
     anchors += [i for i, w in enumerate(words) if i and w in LAUNCHERS.get(prog, ())]  # every one: it may be a value
     for run in anchors:
