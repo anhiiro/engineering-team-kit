@@ -28,7 +28,8 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
    Use a **fresh** developer with the original brief + the findings, because a long-lived
    agent carries its own blind spots forward. Small fixes: the Lead may fix directly.
    The developer returns, per finding: `fixed` (what changed + test) or `disputed`
-   (evidence).
+   (evidence). A new finding in the same family as a fixed one: write a state matrix (states ×
+   paths → expected) into this brief and the next reviewer's, who checks every cell.
 4. **Re-test, in tiers.** Between cycles run only the tests of the code the fix touched,
    yourself or via QA. Run the full suite once, before the push. Don't take "tests
    pass" from a report: the command and exit code go in the ledger. If the feature can
@@ -36,7 +37,7 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
    it catches what two reviewers reading the same code miss.
 5. **Re-review.** A fresh reviewer gets the new diff plus the list of findings
    marked fixed. It marks each `verified` or re-opens it, and may add new findings
-   (new IDs). Scope it to the changes + the findings, not a full re-review of everything.
+   (new IDs). Scope it to the changes + the findings (+ any state matrix), not a full re-review of everything.
 6. **Exit** when no critical/high is open/unverified and mediums are fixed or
    accepted with a reason. Then fill the gates (full mode: G2/G6 `--ref S<n>`).
 7. **Make it stick.** Collect the `hardening` proposals from medium+ findings and put

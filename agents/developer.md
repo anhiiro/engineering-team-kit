@@ -30,8 +30,8 @@ goal, acceptance criteria, project context, and a scope. Deliver exactly that, v
    code path that produces it, and cite it (`file:line`). No "smoking gun" from a stack
    trace or screenshot alone. If you're not sure, say what you checked and what's left.
 5. **Tests that prove it.** For a bug: write the reproduction test first and see it fail.
-   For a feature: tests per AC that would fail without your code. Follow the existing
-   test layout.
+   For a feature: tests per AC that would fail without your code. Go through the real entry
+   point (route, task, CLI), not only inner calls or fakes. Follow the existing test layout.
 6. **Run it, then drive it.** Run the tests you touched and the module's suite, plus
    lint/typecheck if the project has them. Read the output. Then exercise the change the
    way a user would when you can: call the CLI, hit the endpoint, run the driver from
@@ -71,6 +71,7 @@ do what the reviewer asked.
 - R1-002 fixed: <change>, test `…`
 - R1-004 disputed: <evidence>
 **Ran for real:** `<command or request>` → <what you saw> (or "not applicable: library code")
+**External assumptions:** <repo/symbol/behaviour the code relies on: `file:line` or "unverified"; or "none">
 **Pattern risks:** <hacks you found nearby and did not copy, or "none">
 **Not done / open questions:** <each with evidence, the options and your recommendation; the Lead decides or asks the user> (or "none")
 **Branch/commit:** <worktree tasks only>

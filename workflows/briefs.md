@@ -23,12 +23,19 @@ AC-1 …  AC-2 …
 - Commands: test `<cmd>` · lint `<cmd>` · typecheck `<cmd>`
 - Invariants / protected areas: <from config or docs: must not change>
 - Existing user changes: <uncommitted paths that are not ours; don't touch>
+- External assumptions: <repo, symbol, behaviour relied on, `file:line` evidence or "unverified"; or n/a>
 - Conventions: <absolute paths of the conventions/ topics that apply, from the snapshot's Conventions line; e.g. …/conventions/naming.md, …/style.md>
 
 ## Scope
 - You own: <files/dirs this agent may change>
 - Don't touch: <everything else that's nearby and tempting>
 ```
+
+## Full mode, developer, reviewer and QA briefs: add
+
+Each filled or "n/a": invariants/state matrix · entry point and largest input or output the ACs
+must handle · real-DB or performance AC · deploy run for real or shimmed · release, which must
+match the profile's `release:` line (a mismatch is an exception-gate question).
 
 ## Developer brief: add
 
@@ -56,7 +63,7 @@ branch with a plain descriptive message when done. Don't push."
 Base: `<base ref or sha>`. Review `git diff <base>` (+ untracked files: <list>).
 Do not rely on any summary; read the code.
 ## Focus
-<anything specific: concurrency in X, the migration, authz on the new route>
+<anything specific: concurrency in X, the migration, authz on the new route; tagged planner decisions>
 ## Already-reported findings to verify (re-review only)
 <JSON with status fixed/disputed>
 ## Return
@@ -64,8 +71,8 @@ Your standard format: verdict + findings JSON.
 ```
 
 Don't send the developer's self-assessment to the reviewer, or your own conclusions
-("looks fine", "just confirm"). Send the request, the ACs, the diff location and the doc
-paths. The point is an independent read. Subagents never see this conversation or the
+("looks fine", "just confirm"). Send the request, the ACs, the diff location, the developer's
+reported external assumptions and the doc paths. The point is an independent read. Subagents never see this conversation or the
 skill text: anything they must obey goes in the brief or is already in their agent file.
 
 ## QA brief: add

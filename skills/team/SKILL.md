@@ -48,7 +48,9 @@ denied or prompt the user. Pass the directory only when two runs are live.
 1. **intake**
    - "continue": run `etk.sh run latest`, then `etk.sh run render <that
      dir>` and read its **Outcome** and **Phase**. If the outcome is `IN_PROGRESS`,
-     resume that run from its phase. Re-confirm any authorization it carries before
+     resume that run from its phase: first check `git status --porcelain` and `git diff --stat HEAD`
+     (plus commits the run made), syntax-check or test the touched files (`run command exec`), and
+     record the result (`run note add --text "resume: …"`). Re-confirm any authorization it carries before
      you rely on it. If `run status` says `STALE`, ask whether to resume it or end it with
      `run close --outcome INCOMPLETE|BLOCKED --reason "..."`, and start a new run if they end it.
    - Otherwise:

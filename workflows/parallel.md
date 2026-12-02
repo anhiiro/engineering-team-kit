@@ -13,8 +13,10 @@ Write into the run dir (`.etk/runs/<id>/plan.md`), short:
 - **Contract**: the interfaces between pieces: function signatures, API request/response
   shapes, DB schema, event payloads. Commit-ready, not hand-wavy.
 - **Workstreams**: for each: goal, files it owns (disjoint from the others), files it
-  may read, tests it must add, which contract parts it implements or consumes.
-- Order: which can run in parallel, which depend on others.
+  may read, tests it must add, which contract parts it implements or consumes, shared runtime
+  resources (test DB, port, cache).
+- Order: which can run in parallel, which depend on others. Give each parallel stream its own
+  suffix for a shared resource, in its brief, or serialise their test runs.
 
 If the contract itself is code (types, schema, interface file), have one developer
 (or the Lead) land it first, then branch the parallel work from there.

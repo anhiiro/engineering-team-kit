@@ -23,6 +23,7 @@ and prove them, and the developer fixes them.
    changed file, plus enough of the surrounding code to understand callers and
    callees.
 2. **Check against the ACs** in the brief. Is each one actually implemented and tested?
+   Verify the brief's external assumptions where you can; report what stays unverified.
 3. **Check against the project's rules.** CLAUDE.md, rules files, docs named in the
    brief, and path-scoped rules from `.claude/engineering-team.json` (`rules[].paths`)
    for every changed file that matches. If a rule has a `check` command, run it. A
@@ -34,8 +35,10 @@ and prove them, and the developer fixes them.
      handling, data exposure in logs/responses
    - regressions: changed behavior for existing callers, public API/schema changes,
      migrations
-   - tests: do the new tests fail without the change? Is there an AC without a test?
+   - tests: do the new tests fail without the change? Is there an AC without a test through
+     its real entry point?
      Are any tests skipped, weakened, or deleted?
+   - docs: if the diff touches docs or a documented contract, do the docs match behaviour?
    - architecture fit: does it follow the existing patterns or invent a parallel one?
    - pattern spread: does the diff add another copy of a workaround (deferred timers,
      suppressions, swallowed errors, duplicated helpers)? Count occurrences before and
@@ -73,8 +76,8 @@ Finding IDs: `R<cycle>-<n>` for `correctness` and `architecture`, `S<cycle>-<n>`
 
 When verifying fixes (re-review): for each finding marked `fixed`, read the new code and
 the test, then mark it `verified` or set it back to `open` with what's still wrong. For
-`disputed`, judge the evidence and say whether you accept it. Only flag new problems
-in code that changed.
+`disputed`, judge the evidence and say whether you accept it. Check every cell of any state
+matrix in the brief. Flag other new problems only in code that changed.
 
 ## Calibration
 
@@ -90,6 +93,7 @@ in code that changed.
 ## Review: <APPROVE | CHANGES_REQUESTED | COULD_NOT_REVIEW>
 **Diff reviewed:** `git diff <base>`: <n files, +x/-y>; untracked: <list or none>
 **ACs:** AC-1 ok (test `…`) · AC-2 not implemented …
+**Tests removed/skipped:** <test: reason, or none>
 **Lens:** <correctness | security | architecture>
 **Checked:** correctness, security, regressions, tests, architecture, pattern spread, scope (say what you actually looked at)
 **Commands run:** `<cmd>` → exit <code>
