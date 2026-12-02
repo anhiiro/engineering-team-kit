@@ -681,20 +681,101 @@ def callback_scripts(prog: str, args: list[str]) -> list[str]:
     return out
 
 
+def etk_program(words: list[str]) -> tuple[int, str] | None:
+    """(index, entry point file) when what this command RUNS is an ETK script: the program itself, or the
+    script or module given to Python or a shell. None when such a name is only an argument."""
+    prog = os.path.basename(words[0]) if words else ""
+    python = re.fullmatch(r"(python|pypy)[\d.]*", prog) is not None
+    if not python and prog not in SHELLS and prog not in {"source", "."}:
+        return (0, prog) if prog in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
+    k = 1
+    while k < len(words):
+        w = words[k]
+        if w == "--":
+            k += 1
+            break
+        if len(w) < 2 or w[0] not in "-+":
+            break
+        if w.startswith("--"):
+            k += 2 if w in {"--rcfile", "--init-file", "--check-hash-based-pycs"} else 1
+            continue
+        if python:
+            flag = re.match(r"-[A-Za-z]*?([mcXW])", w)
+            if flag:
+                value = w[flag.end():]
+                if flag[1] == "c":
+                    return None
+                if flag[1] == "m":
+                    if not value:
+                        k += 1
+                        value = words[k] if k < len(words) else ""
+                    name = value.rsplit(".", 1)[-1] + ".py"
+                    return (k, name) if name in {"etk_run.py", "etk_profile.py"} else None
+                k += 1 if value else 2
+                continue
+        elif "c" in w[1:] and w[0] == "-":
+            return None  # the -c script is checked on its own
+        k += 2 if not python and w[-1] in "oO" else 1
+    if k >= len(words):
+        return None
+    base = os.path.basename(words[k])
+    return (k, base) if base in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
+
+
+def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
+    """The ETK file word k stands for: what runs, a plain mention, or a module spelling (`-metk_run`,
+    `-m scripts.etk_run`) behind a program the guard doesn't parse."""
+    if run is not None and run[0] == k:
+        return run[1]
+    w = words[k]
+    if w.startswith(("-m", "--module=")):
+        module = w[2:].lstrip("=") if w[1] == "m" else w[len("--module="):]
+    else:
+        module = w if k and re.fullmatch(r"-[A-Za-z]*m|--module", words[k - 1]) else ""
+    name = module.rsplit(".", 1)[-1] + ".py"
+    return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
+
+
+def launched(words: list[str]) -> list[list[str]]:
+    """The commands `uv run`, `poetry run` and the like may start. An option can take the next word as its
+    value, so every word that follows an option is tried too, up to the first that can't be a value."""
+    prog = os.path.basename(words[0]) if words else ""
+    if prog not in LAUNCHERS:
+        return []
+    found = []
+    for run in (i for i, w in enumerate(words) if i and w == "run"):  # `uv --directory run run x`: try each
+        for k in range(run + 1, len(words)):
+            if words[k].startswith("-"):
+                continue
+            first = re.sub(r"^[\w.-]+:", "", words[k]) if prog == "hatch" else words[k]  # `hatch run ENV:cmd`
+            found.append([first, *words[k + 1:]])
+            if any(re.fullmatch(r"-[A-Za-z]*m|--module", x) for x in words[run + 1:k]):
+                found.append(["python", "-m", first, *words[k + 1:]])  # `uv run -m --frozen MODULE`
+            if not words[k - 1].startswith("-") or words[k - 1] == "--":
+                break
+    return found
+
+
 def check_etk_state(words: list[str]) -> None:
-    """Only the Lead changes the workflow profile or records release decisions in the ledger."""
+    """Only the Lead changes the workflow profile or writes the run ledger.
+
+    Where an ETK script is what runs, only the reading subcommands pass. Where its name is just an
+    argument of something else, which may still be a wrapper that runs it, known writing verbs block."""
+    run = etk_program(words)
     for k, w in enumerate(words):
-        base = os.path.basename(w)
-        if k and words[k - 1] == "-m":  # python -m etk_profile
-            base += ".py"
+        ran = run is not None and run[0] == k
+        base = etk_name(words, k, run)
         rest = words[k + 1:]
         if base == "etk.sh" and rest[:1] in (["profile"], ["run"]):
             base, rest = ("etk_profile.py" if rest[0] == "profile" else "etk_run.py"), rest[1:]
         if base == "etk_profile.py":
             hit = any(x in PROFILE_WRITES for x in rest)  # `--data DIR` can sit anywhere: any write verb counts
         elif base == "etk_run.py":
-            sub = next((x for x in rest if not x.startswith("-")), "")
-            hit = sub in LEDGER_WRITES
+            sub = next((x for x in rest[rest[:1] == ["run"]:] if not x.startswith("-")), "")
+            if ran:  # fail closed: no visible subcommand (xargs adds it later) is not a read
+                hit = sub not in LEDGER_READS and not (not sub and {"-h", "--help"} & set(rest))
+            else:
+                hit = sub in LEDGER_WRITES
         else:
             continue
         if hit:
@@ -707,8 +788,9 @@ def etk_exec_command(words: list[str]) -> list[str] | None:
 
     The entry point can sit behind interpreter options (`python3 -u etk_run.py exec ...`). An `exec`
     that isn't right after it can't be told apart from the real thing, so that is blocked too."""
+    run = etk_program(words)
     for k, w in enumerate(words):
-        if os.path.basename(w) not in ETK_ENTRYPOINTS:
+        if etk_name(words, k, run) not in ETK_ENTRYPOINTS:
             continue
         rest = words[k + 1:]
         if rest[:1] == ["exec"]:
@@ -739,6 +821,9 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
     if prog == "eval":
         check_bash(" ".join(words[1:]), root, role, depth + 1, cur)
         return
+    for command in launched(words):
+        inner_words, _, inner_assigns = program_ex(command)
+        check_words(inner_words, root, role, depth + 1, cur, assigns=inner_assigns)
     check_etk_state(words)
     inner = etk_exec_command(words)
     if inner is not None:

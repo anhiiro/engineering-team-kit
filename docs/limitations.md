@@ -71,10 +71,17 @@ Honest list. If one of these bites you, an issue is welcome.
   an agent needs it, add it to `SAFE_TOOLS` in `hooks/guardlib/rules.py`. The main session only pays
   for a `sh` start per tool call; the wrapper exits before Python runs. A subagent call pays for the
   guard itself (about 65 ms on the dev machine, 149 ms before the interpreter was cached in
-  `guard-python` in the plugin data dir; delete that file to force a fresh search).
+  `guard-python` in the plugin data dir; delete that file to force a fresh search). A cached
+  interpreter must answer through a handshake from `guard.py` itself, which catches a stale or
+  nonsense cache. It is not proof against code that deliberately plants a program imitating it.
+- **Only some launchers are looked through.** The command behind `uv run`, `poetry run`,
+  `pipenv run`, `pdm run`, `hatch run`, `rye run`, `pipx run` and `conda`/`mamba run` is checked
+  like any other. `uvx`, `npx`, `npm exec`, `pnpm exec`, `bundle exec`, `pixi run`, `direnv exec`
+  and `nix develop -c` are not, and neither is code passed to `python -c`.
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
-  or `run init|authorize|act|decide|phase`. They also can't change remotes, branch push
+  or any `etk run` subcommand that writes (they may run `check`, `render`, `status`, `latest`,
+  `ready`, `preflight`, `stats`, and `etk exec` where their role allows the command). They also can't change remotes, branch push
   targets, URL rewrites, proxy and TLS settings (`http.*`), submodule settings, hooks, filters, diff and merge drivers, credentials, includes,
   aliases, pagers, editors or signing programs through `git config`/`git remote`, or write
   `.git/config`, `.git/hooks/`, `.git/info/`, `~/.gitconfig` or `~/.config/git/`, because those

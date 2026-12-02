@@ -15,8 +15,9 @@ the plugin data path from the skill's "Plugin data dir" line.
 Release only when all of these hold. If any fails, stop before the first outward step,
 report what is missing, and ask.
 
-- Run `etk run ready` before each outward step; it must exit 0 (every gate except G7 passes,
-  every AC is met, no blocking finding open). `run check` alone is not enough: an in-progress
+- Run `etk run ready` before the commit; it must exit 0 (every gate except G7 passes, every AC
+  is met, no blocking finding open, and G3/G4 rest on `exec`, not only self-reported runs).
+  Later steps check it again: `preflight` (push, PR) includes it, and `act` enforces it. `run check` alone is not enough: an in-progress
   run with G3/G4 FAIL is a consistent ledger. `run act` refuses a release step while `ready`
   fails; use `--force-record` only to record a step that already happened (it is stored with
   `gates_ok: false`, and `check` then fails the run). Details:
@@ -103,7 +104,7 @@ etk run authorize --action deploy --target staging --source prompt \
 
 - Skip if the profile has `deploy.none` or no targets, and say so.
 - Run the target's `command` with
-  `etk exec G7 --type runtime --run -- <command>`. Then run its `verify` step the
+  `etk exec G7 --type runtime -- <command>`. Then run its `verify` step the
   same way.
 - Record it with `etk run act --action deploy --target <name> [--production]
   --data DATA --exit <code>`. With `--data`, a target the profile

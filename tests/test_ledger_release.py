@@ -141,7 +141,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         for name in ("implement", "review", "test", "release"):
             r = self.etk("phase", name, str(run))
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(len(r.stdout.strip().splitlines()), 1)
+            self.assertTrue(r.stdout.splitlines()[0].startswith(f"[etk] phase: {name}"), r.stdout)  # status follows
         led = self.ledger(run)
         self.assertEqual(led["phase"], "release")
         self.assertEqual([h["phase"] for h in led["phase_history"]],
@@ -1055,6 +1055,9 @@ class ReleaseLedgerTests(unittest.TestCase):
         r = self.check(run)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("independent code-reviewer", r.stdout)
+        led["gates"]["G2"]["evidence"] = "Self review of the diff, 6 lines"
+        self.write(run, led)
+        self.assertIn("independent code-reviewer", self.check(run).stdout)
         led["gates"]["G2"]["evidence"] = "independent fresh code-reviewer read the diff: APPROVE, no findings"
         self.write(run, led)
         self.assertNotIn("independent code-reviewer", self.check(run).stdout)
@@ -1107,6 +1110,70 @@ class ReleaseLedgerTests(unittest.TestCase):
         E("command", "add", "G3", "--cmd", "npm test", "--exit", "1", "--tail", "# fail 2", str(run2))
         self.assertEqual(E("gate", "set", "G3", "--status", "PASS", "--evidence", "tests are fine, honestly",
                            str(run2)).returncode, 2)
+
+
+    def test_ready_refuses_a_release_resting_only_on_self_reported_tests(self):
+        run, led = self.init("--kind", "ship")
+        led = self.passing(led, g7=False)
+        for g in ("G3", "G4"):
+            for c in led["gates"][g]["commands"]:
+                c["recorded_by"] = "lead"
+        self.write(run, led)
+        r = self.etk("ready", str(run))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("self-reported", r.stdout)
+        self.assertEqual(self.etk("act", "--action", "commit", "--ref", "abc", "--exit", "0", str(run)).returncode, 2)
+        # one exec run per gate is enough; ledgers written by hand before `command add` are unaffected
+        for g in ("G3", "G4"):
+            led["gates"][g]["commands"].append({"cmd": "npm test", "exit_code": 0, "type": "test",
+                                                "recorded_by": "exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk("ready", str(run)).returncode, 0)
+        for g in ("G3", "G4"):
+            for c in led["gates"][g]["commands"]:
+                c.pop("recorded_by")
+        self.write(run, led)
+        self.assertEqual(self.etk("ready", str(run)).returncode, 0)
+
+    def test_phase_prints_status_and_ac_set_takes_pairs(self):
+        run, _ = self.init("--kind", "build")
+        out = self.etk("phase", "implement", str(run)).stdout
+        self.assertIn("phase: implement", out)
+        self.assertIn("open findings", out)
+        r = self.etk("ac", "set", "--id", "AC-1", "--text", "first criterion", "--id", "AC-2",
+                     "--text", "second criterion", str(run))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x["id"] for x in self.ledger(run)["acceptance_criteria"]], ["AC-1", "AC-2"])
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-1", "--id", "AC-2", "--status", "met", str(run)).returncode, 0)
+        self.assertEqual({x["status"] for x in self.ledger(run)["acceptance_criteria"]}, {"met"})
+        self.assertEqual(self.etk("ac", "set", "--id", "AC-3", "--id", "AC-4", "--text", "only one", str(run)).returncode, 2)
+
+
+    def test_a_measured_failure_is_not_replaced_by_a_self_reported_pass(self):
+        run, led = self.init("--kind", "build")
+        led["gates"]["G3"]["commands"] = [{"cmd": "pytest", "exit_code": 1, "type": "test", "recorded_by": "exec"}]
+        self.write(run, led)
+        add = ["command", "add", "G3", "--type", "test", "--cmd", "pytest", "--exit", "0", "--tail", "42 passed"]
+        self.assertEqual(self.etk(*add, str(run)).returncode, 0)
+        sup = ["command", "supersede", "G3", "--index", "1", "--reason", "flaky, the rerun passed"]
+        r = self.etk(*sup, str(run))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("`exec`", r.stderr)
+        led = self.ledger(run)
+        led["gates"]["G3"]["commands"].append({"cmd": "pytest", "exit_code": 0, "type": "test",
+                                               "recorded_by": "nested-exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk(*sup, str(run)).returncode, 2)
+        led["gates"]["G3"]["commands"].append({"cmd": "pytest", "exit_code": 0, "type": "test", "recorded_by": "exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk(*sup, str(run)).returncode, 0)
+
+    def test_release_commands_say_when_another_run_is_also_active(self):
+        first, _ = self.init("--kind", "ship")
+        self.assertEqual(self.etk("init", "zz second task", "--kind", "ship").returncode, 0)
+        r = self.etk("ready")
+        self.assertIn(f"{first.name} is also active", r.stderr)
+        self.assertNotIn("is also active", self.etk("ready", str(first)).stderr)
 
 
 if __name__ == "__main__":

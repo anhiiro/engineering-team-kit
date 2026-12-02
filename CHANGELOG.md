@@ -21,6 +21,18 @@ All notable changes to this plugin. Versions follow semver; the version in
   Lead did directly when `exec` can't be approved (marked self-reported; `check` warns), and
   `run gate set G1 G2 ...` settles several gates in one call. A tiny fix now reaches `COMPLETE` in a
   non-interactive session (before: `INCOMPLETE`, nothing recorded). `exec` is still not pre-approved.
+- Release safety: `ready` (so `preflight` and `act` too) refuses a G3/G4 pass that rests only on
+  self-reported `run command add` records.
+- Guard: subagents can run only the reading `etk run` subcommands; `gate`, `ac`, `finding`,
+  `command`, `close`, `followup` and `spawn` are the Lead's. A cached guard interpreter must now
+  answer through a handshake, so a cache naming `true` (or a Python older than 3.12) is dropped.
+- Guard: the command behind `uv run`, `poetry run`, `conda run` and similar launchers is now checked.
+- Ledger: a failure measured by `exec` can only be superseded by a later measured pass;
+  release commands warn when another run is
+  also active; the G2 self-review check also catches "self review"; the G7 `exec` line in
+  `ship.md` parses again.
+- Fewer ledger calls: `run phase` prints the status; `run ac set` takes several `--id/--text` pairs.
+  The unused internal `gates_allow_release` is removed.
 - Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
   from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
   self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.

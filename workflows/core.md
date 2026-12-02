@@ -18,7 +18,7 @@
    `run gate`, `run command supersede`, `run phase`, `run status`; `run close` ends a run
    that won't finish. `exec` records test
    results with their real exit codes.
-7. **Tell the user where you are:** one line at each phase change (`run status`).
+7. **Tell the user where you are:** one line at each phase change (`run phase` prints the status).
    If the run passes its timebox, say so before going on.
 8. **Release only with permission** (`workflows/ship.md`): the profile or the user's own
    words. Subagents never commit, push, merge or deploy.

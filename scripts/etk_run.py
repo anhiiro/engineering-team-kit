@@ -19,7 +19,7 @@
     etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
     etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
-    etk_run.py ac set --id AC-1 [--text T] [--status open|partial|met|unmet] [RUN]
+    etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--status open|partial|met|unmet] [RUN]
     etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
@@ -360,6 +360,28 @@ def latest_run() -> Path | None:
     return max(runs, default=None)
 
 
+def warn_other_live_runs() -> None:
+    """Release commands pick the newest run. With a second run still active, say which one was picked."""
+    newest = latest_run()
+    if newest is None:
+        return
+    live = []
+    for g in runs_dir().glob("*/gates.json"):
+        if g.parent == newest or g.is_symlink() or g.parent.is_symlink():
+            continue
+        try:
+            led = json.loads(g.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(led, dict) and led.get("outcome") == "IN_PROGRESS":
+            seen = minutes(_ts(led.get("last_seen")))
+            if seen is not None and seen < STALE_MINUTES:
+                live.append(g.parent.name)
+    if live:
+        print(f"[etk] using the newest run {newest.name}, but {', '.join(sorted(live))} is also active: "
+              "pass the run directory if you meant that one", file=sys.stderr)
+
+
 def has_runtime_evidence(ledger: dict) -> bool:
     gates = ledger.get("gates")
     for gate in gates.values() if isinstance(gates, dict) else []:
@@ -437,7 +459,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
         if st != "NOT_RUN" and len(ev) < MIN_EVIDENCE:
             errors.append(f"{g}: status {st} needs evidence or a justification (got {ev!r})")
         if (g == "G2" and st == "PASS" and "complexity" in ledger and ledger.get("risk")
-                and ev.lower().startswith("self-review")):
+                and re.match(r"self[- ]?review", ev, re.I)):
             errors.append(f"G2: self-review is not enough for a run with risk tags ({', '.join(map(str, ledger['risk']))}): "
                           "an independent code-reviewer must read the diff, whatever its size")
         if st == "NOT_APPLICABLE" and (g in ALWAYS_APPLICABLE or (g == "G2" and kind in NEEDS_AC)):
@@ -752,12 +774,23 @@ def release_blockers(ledger: dict) -> list[str]:
     if isinstance(probe.get("gates"), dict):
         probe["gates"].pop("G7", None)
     errors, _ = validate(probe, skip=frozenset({"G7"}))
-    return [e.removeprefix("COMPLETE but ") for e in errors]
+    return [e.removeprefix("COMPLETE but ") for e in errors] + self_reported_only(ledger)
 
 
-def gates_allow_release(ledger: dict) -> bool:
-    """Would the gates other than G7 let this run be COMPLETE right now?"""
-    return not release_blockers(ledger)
+def self_reported_only(ledger: dict) -> list[str]:
+    """G3/G4 passes that rest only on `run command add`. Good enough to finish a run, not to release it:
+    nothing but the Lead's word says those tests ran."""
+    out = []
+    gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
+    for g in sorted(COMMAND_BACKED):
+        gate = gates.get(g)
+        if not isinstance(gate, dict) or gate.get("status") != "PASS":
+            continue
+        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
+        if live and all(c.get("recorded_by") == "lead" for c in live):
+            out.append(f"{g}: only self-reported commands (`run command add`); a release needs one run "
+                       f"recorded by `etk.sh exec {g} --type test -- <cmd>`")
+    return out
 
 
 def load(p: Path) -> dict:
@@ -1068,7 +1101,8 @@ def cmd_phase(a) -> int:
         led["phase"] = a.name
         history.append({"phase": a.name, "at": now_iso()})
         return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
-    return update_ledger(a.path, change)
+    rc = update_ledger(a.path, change)
+    return rc or cmd_status(a)  # one call tells the Lead where the run stands
 
 
 def load_profile(raw_data: str | None) -> tuple[dict, Path, bytes | None, bool]:
@@ -1476,23 +1510,33 @@ def cmd_finding(a) -> int:
 
 
 def cmd_ac(a) -> int:
+    ids, texts = a.id, a.text or []
+    if texts and len(texts) != len(ids):
+        refuse(f"{len(ids)} --id but {len(texts)} --text: give one --text per --id, in the same order (repeat the old text for one you keep), or none")
+    if len(set(ids)) != len(ids):
+        refuse("the same --id twice in one call")
+
     def change(led):
         acs = led.setdefault("acceptance_criteria", [])
         if not isinstance(acs, list):
             refuse("ledger field acceptance_criteria is not a list; fix the ledger first")
-        ac = next((x for x in acs if isinstance(x, dict) and x.get("id") == a.id), None)
-        if ac is None:
-            if not a.text:
-                refuse(f"{a.id} is new: it needs --text, the criterion in the user's words")
-            ac = {"id": a.id, "text": a.text, "status": "open"}
-            acs.append(ac)
-        if a.text:
-            ac["text"] = a.text
-        if a.status:
-            ac["status"] = a.status
-        if a.evidence:
-            ac["evidence"] = real_text("--evidence", a.evidence)
-        return f"{a.id}: {ac['status']}"
+        done = []
+        for n, ident in enumerate(ids):
+            text = texts[n] if texts else None
+            ac = next((x for x in acs if isinstance(x, dict) and x.get("id") == ident), None)
+            if ac is None:
+                if not text:
+                    refuse(f"{ident} is new: it needs --text, the criterion in the user's words")
+                ac = {"id": ident, "text": text, "status": "open"}
+                acs.append(ac)
+            if text:
+                ac["text"] = text
+            if a.status:
+                ac["status"] = a.status
+            if a.evidence:
+                ac["evidence"] = real_text("--evidence", a.evidence)
+            done.append(f"{ident}: {ac['status']}")
+        return ", ".join(done)
     return update_ledger(a.path, change)
 
 
@@ -1560,6 +1604,7 @@ def cmd_command_add(a) -> int:
 
 def cmd_command(a) -> int:
     if a.op == "add":
+        a.gate = list(dict.fromkeys(a.gate))
         return cmd_command_add(a)
     if a.index is None:
         refuse("supersede needs --index N")
@@ -1579,6 +1624,10 @@ def cmd_command(a) -> int:
             if c.get("exit_code") != 0 and not later:
                 refuse(f"command #{a.index} failed and no later {c.get('type')} command in {a.gate} passed: "
                        "rerun it with `exec` first; a failure can't be superseded by nothing")
+        if (c.get("exit_code") != 0 and c.get("recorded_by") in ("exec", "nested-exec")
+                and not any(x.get("recorded_by") == "exec" for x in later)):
+            refuse(f"command #{a.index} failed under `exec`: only a later run that `exec` measured can replace it, "
+                   "not a self-reported or nested one")
         c["superseded"] = True
         c["superseded_at"] = now_iso()
         c["superseded_reason"] = real_text("--reason", a.reason)
@@ -1990,9 +2039,9 @@ def main() -> int:
     fi.add_argument("--accepted-by-user", action="store_true")
     ac_ = sub.add_parser("ac", help="set an acceptance criterion's text or status")
     ac_.add_argument("op", choices=["set"])
-    ac_.add_argument("--id", required=True)
-    for opt in ("--text", "--evidence"):
-        ac_.add_argument(opt, default=None)
+    ac_.add_argument("--id", required=True, action="append", help="repeat with --text to set several at once")
+    ac_.add_argument("--text", action="append", default=None)
+    ac_.add_argument("--evidence", default=None)
     ac_.add_argument("--status", choices=["open", "partial", "met", "unmet"], default=None)
     ga = sub.add_parser("gate", help="settle a gate with real evidence (instead of editing gates.json)")
     ga.add_argument("op", choices=["set"])
@@ -2027,6 +2076,8 @@ def main() -> int:
         argv, cmd = argv[:i], argv[i + 1:]
     a = ap.parse_args(argv)
     a.cmd = cmd
+    if a.fn in (cmd_authorize, cmd_act, cmd_preflight, cmd_ready) and not a.path:
+        warn_other_live_runs()
     return a.fn(a)
 
 

@@ -1395,6 +1395,49 @@ class GuardCorpus(unittest.TestCase):
             self.assertEqual(self.verdict("dev", "cd ./src && rm -rf build"), "allow")
             self.assertEqual(self.verdict("dev", "cd /tmp && rm -rf scratch"), "allow")
 
+    def test_subagents_read_the_ledger_and_never_write_it(self):
+        etk = f'sh "{ROOT}/scripts/etk.sh" run'
+        for role in ("dev", "rev"):
+            for sub in ('command add G3 --type test --cmd "npm test" --exit 0 --tail "3 passed"',
+                        'gate set G2 --status PASS --evidence "looked fine"', "close --outcome COMPLETE",
+                        'ac set --id AC-1 --text "x"', "finding resolve --id R1-1", 'followup add --text "later"',
+                        "spawn --role x --model y", "phase release", "some-future-subcommand"):
+                with self.subTest(role=role, sub=sub):
+                    self.assertEqual(self.verdict(role, f"{etk} {sub}"), "block")
+            plain = f"{ROOT}/scripts/etk_run.py"
+            for cmd in (f"echo close | xargs python3 {plain}", f"python3 -metk_run gate set G2",
+                        f"python3 -Im etk_run gate set G2", f"python3 -m scripts.etk_run gate set G2",
+                        f"uv run {plain} gate set G2", f"python3 -X dev {plain} close --outcome COMPLETE",
+                        "python3 -metk_run exec G3 --type test -- git push"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "block")
+            for cmd in ("uv run python -metk_run gate set G2", "uv run git push", "uv run sh -c 'git push'",
+                        "uv run --with requests git push origin HEAD", "poetry run -- git push",
+                        "uv run python -m scripts.etk_run exec G3 --type test -- git push origin HEAD",
+                        "coverage run -m scripts.etk_run gate set G2",
+                        "uv run --module=etk_run gate set G2",
+                        "uv run -m=etk_run gate set G2", "uv run -m --frozen scripts.etk_run gate set G2",
+                        "uv run --module --no-sync etk_run exec G3 --type test -- git push", "uv run --module scripts.etk_run exec G3 --type test -- git push",
+                        "uv --directory run run git push origin HEAD", "hatch run default:git push", f"conda run -n x python {plain} gate set G2"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "block")
+            for cmd in ("uv run pytest -q", "poetry run python -m pytest tests", "uv run --no-sync ruff check .",
+                        f"uv run python {plain} status"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "allow")
+            for cmd in ("grep -n warn scripts/etk_run.py tests/test_ledger_release.py",
+                        "git diff HEAD -- scripts/etk_run.py tests/test_ledger_release.py",
+                        "git log --oneline -- scripts/etk_run.py scripts/discover.py",
+                        "wc -l scripts/etk_run.py hooks/guard.py", f"python3 {plain} --help",
+                        "python3 -metk_run status"):
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.verdict(role, cmd), "allow")
+            self.assertEqual(self.verdict(role, "python3 -m py_compile scripts/etk_run.py scripts/etk_profile.py"),
+                             "allow")
+            for sub in ("check", "status", "render", "latest", "ready"):
+                with self.subTest(role=role, sub=sub):
+                    self.assertEqual(self.verdict(role, f"{etk} {sub}"), "allow")
+
     def test_mcp_tools(self):
         for role, tool, want in MCP_CASES:
             with self.subTest(role=role, tool=tool):

@@ -245,7 +245,18 @@ ETK_ENTRYPOINTS = {"etk.sh", "etk_run.py"}
 PROFILE_WRITES = {"set", "unset", "confirm", "remember"}
 
 
-LEDGER_WRITES = {"init", "phase", "authorize", "act", "decide"}
+# The `etk run` subcommands a subagent may use: they read. Every other one writes the ledger (Lead only), so a
+# new subcommand is blocked until someone lists it here. `exec` has its own checks (etk_exec_command).
+LEDGER_READS = {"check", "render", "status", "latest", "ready", "preflight", "stats", "exec"}
+
+
+# `<launcher> run <command>`: the command is checked as if it were typed directly.
+LAUNCHERS = {"uv", "poetry", "pipenv", "pdm", "hatch", "rye", "pipx", "conda", "mamba"}
+
+
+# Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).
+LEDGER_WRITES = {"init", "phase", "authorize", "act", "decide", "gate", "ac", "finding", "command", "close",
+                 "followup", "spawn"}
 
 
 GIT_READ = {"diff", "log", "show", "status", "grep", "blame", "rev-parse", "ls-files", "ls-tree", "merge-base",

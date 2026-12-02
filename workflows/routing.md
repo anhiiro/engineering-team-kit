@@ -30,7 +30,8 @@ Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`, includin
 going into SQL, shell or HTML) or when the user asks for it. Don't skip the tag because the
 change is small. Everything in lean except the tiny-change shortcut: even a one-line diff gets
 a fresh `code-reviewer`, plus a second one with `lens: security` in parallel, and every gate
-G1–G6 with evidence. `check` rejects a self-review in G2 on a risk-tagged run. A task that crosses
+G1–G6 with evidence. `check` rejects G2 evidence that begins "self-review" on a risk-tagged run: a backstop, not proof
+that a reviewer ran. A task that crosses
 several independent modules may also split into file-disjoint workstreams
 (`workflows/parallel.md`). If it can't be split, run the rounds one after another.
 
