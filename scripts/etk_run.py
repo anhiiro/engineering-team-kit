@@ -610,7 +610,8 @@ def reviewed_gate_problem(ledger: dict, gate: str, ref) -> str | None:
             else f"{ref} is a {spawn.get('role')}, not a reviewer"
         return (f"{gate}: PASS in full mode needs `gate set {gate} --ref S<n>` naming a recorded reviewer spawn "
                 f"({got}); record it with `run spawn`, again if an `exec` was running")
-    if gate == "G6" and "auth" in (ledger.get("risk") or []):
+    # a review job changes no code, so there is nothing new to drive for real
+    if gate == "G6" and ledger.get("kind") != "review" and "auth" in (ledger.get("risk") or []):
         gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
         if not any(is_solid(c) and c.get("exit_code") == 0 and c.get("type") in RUNTIME_TYPES
                    for g in gates.values() if isinstance(g, dict) for c in g.get("commands") or []):

@@ -276,7 +276,7 @@ class ReviewerRefTests(Base):
         self.assertIn("runtime", self.etk("check").stdout)
 
     def test_a_full_review_run_still_completes(self):
-        self.init("--kind", "review", "--risk", "security")
+        self.init("--kind", "review", "--risk", "auth")
         self.spawn("code-reviewer")
         self.gate("G2", "G6", extra=("--ref", "S1"))
         self.ok("close", "--outcome", "COMPLETE")

@@ -46,7 +46,7 @@ etk.sh run ready --post-approve-edit docs-only                                 #
   neither weak nor appended by a command during `exec` (`nested-exec`). `entry_point` on a criterion is
   shown, not checked.
 - In full mode a G2 or G6 `PASS` needs `--ref S<n>` naming a recorded spawn whose role contains
-  "review". With risk `auth`, G6 also needs a `runtime`/`e2e` command that exited 0, not weak and not
+  "review". With risk `auth`, G6 (except on a `review` run) also needs a `runtime`/`e2e` command that exited 0, not weak and not
   nested. A ref only proves that a spawn record exists: not that the reviewer ran, read this diff or
   approved it. A `spawn` recorded while an `exec` was running is discarded like other edits (the
   command could have forged it); record it again.
