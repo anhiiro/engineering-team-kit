@@ -63,7 +63,7 @@ branch with a plain descriptive message when done. Don't push."
 Base: `<base ref or sha>`. Review `git diff <base>` (+ untracked files: <list>).
 Do not rely on any summary; read the code.
 ## Focus
-<anything specific: concurrency in X, the migration, authz on the new route>
+<anything specific: concurrency in X, the migration, authz on the new route; tagged planner decisions>
 ## Already-reported findings to verify (re-review only)
 <JSON with status fixed/disputed>
 ## Return
