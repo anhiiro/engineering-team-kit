@@ -24,6 +24,7 @@
     etk_run.py finding import --file F.json --source-review ROLE --cycle N [RUN]   # all or nothing
     etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--entry-point E] [--status open|partial|met|unmet] [RUN]
     etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
+                                              # full mode: G2/G6 PASS need --ref S<n>, a recorded reviewer spawn
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [--weak] [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
@@ -111,6 +112,7 @@ LEDGER_VERSION = 2  # checks added after version 1 apply only to ledgers that sa
 COMMAND_TYPES = {"test", "lint", "typecheck", "build", "runtime", "e2e", "static", "other"}
 HARDENING_LAYERS = {"architecture", "static", "runtime", "test", "prose", "none"}
 RUNTIME_TYPES = {"runtime", "e2e"}
+REVIEWER_GATES = {"G2", "G6"}  # in full mode a version 2 PASS names the reviewer that was spawned
 NEEDS_RUNTIME = {"build", "fix", "improve-ui", "ship"}
 # Release bookkeeping (phase, authorizations, actions, decisions). Old ledgers have none of it.
 PHASES = ["intake", "plan", "implement", "review", "test", "release", "deploy", "report", "done"]
@@ -451,6 +453,28 @@ def warn_dry_run(cmd: str, weak: bool) -> None:
               file=sys.stderr)
 
 
+def reviewed_gate_problem(ledger: dict, gate: str, ref) -> str | None:
+    """Why this version 2 full-mode run may not pass G2 or G6 with `ref`, or None. A ref proves only that a
+    spawn was recorded, not that the reviewer ran or what it concluded."""
+    mode = str(ledger.get("mode"))
+    if gate not in REVIEWER_GATES or not is_v2(ledger) or MODE_ALIASES.get(mode, mode) != "full":
+        return None
+    spawns = ledger.get("spawns") if isinstance(ledger.get("spawns"), list) else []
+    spawn = next((x for x in spawns if isinstance(x, dict) and ref and x.get("id") == ref), None)
+    if spawn is None or "review" not in str(spawn.get("role")).lower():
+        got = "no --ref" if not ref else f"{ref} is no recorded spawn" if spawn is None \
+            else f"{ref} is a {spawn.get('role')}, not a reviewer"
+        return (f"{gate}: PASS in full mode needs `gate set {gate} --ref S<n>` naming a recorded reviewer spawn "
+                f"({got}); record it with `run spawn`, again if an `exec` was running")
+    if gate == "G6" and "auth" in (ledger.get("risk") or []):
+        gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
+        if not any(is_solid(c) and c.get("exit_code") == 0 and c.get("type") in RUNTIME_TYPES
+                   for g in gates.values() if isinstance(g, dict) for c in g.get("commands") or []):
+            return ("G6: PASS on an auth change needs a runtime or e2e command that exited 0 and is not weak "
+                    "(`etk.sh exec G6 --type runtime -- <cmd>`)")
+    return None
+
+
 def has_runtime_evidence(ledger: dict) -> bool:
     gates = ledger.get("gates")
     for gate in gates.values() if isinstance(gates, dict) else []:
@@ -548,6 +572,10 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
         if st == "NOT_APPLICABLE" and g == "G3" and kind in NEEDS_AC and gate.get("reason_code") not in G3_NA_REASONS:
             errors.append(f"G3: NOT_APPLICABLE on a {kind} run needs reason_code {sorted(G3_NA_REASONS)}; "
                           "if tests exist but can't run, that's BLOCKED")
+        if st == "PASS":
+            why = reviewed_gate_problem(ledger, g, gate.get("ref"))
+            if why:
+                errors.append(why)
         if st == "PASS" and g in COMMAND_BACKED:
             cmds = [c for c in (gate.get("commands") or []) if not is_superseded(c)]
             hidden = [c for c in (gate.get("commands") or []) if is_superseded(c) and c.get("exit_code") != 0]
@@ -1831,6 +1859,9 @@ def cmd_gate(a) -> int:
                     refuse(f"{g} PASS but `{c.get('cmd')}` exited {c.get('exit_code')}: {why}")
             if a.status == "PASS" and g == "G3" and is_v2(led) and not any(map(is_solid, live)):
                 refuse(NO_SOLID_TEST)
+            why = reviewed_gate_problem(led, g, a.ref) if a.status == "PASS" else None
+            if why:
+                refuse(why)
         text = real_text("--evidence", a.evidence) if a.status != "NOT_RUN" else None
         for g in a.gate:
             gate = gates[g]
@@ -2148,6 +2179,8 @@ def cmd_render(a) -> int:
             ev = f"{ev} ({cmds})"
         if gate.get("reason_code"):
             ev = f"[{gate['reason_code']}] {ev}"
+        if gate.get("ref"):
+            ev = f"[ref {gate['ref']}] {ev}"
         ev = ev.replace("|", "\\|")
         print(f"| {g} {name} | {gate.get('status', '?')} | {ev} |")
     findings = [f for f in (led.get("findings") if isinstance(led.get("findings"), list) else []) if isinstance(f, dict)]

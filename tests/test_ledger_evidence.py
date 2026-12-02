@@ -229,6 +229,83 @@ class WeakEvidenceTests(Base):
         self.run_exec("G3", OK, "--type", "runtime")
         self.assertNotIn("no runtime verification", self.etk("check").stdout)
 
+class ReviewerRefTests(Base):
+    def spawn(self, role, model="opus"):
+        return self.ok("spawn", "--role", role, "--model", model)
+
+    def try_gate(self, *args):
+        return self.refused("gate", "set", *args, "--status", "PASS", "--evidence", "the reviewer read the diff")
+
+    def test_full_mode_review_gates_name_a_reviewer_spawn(self):
+        self.init("--risk", "security")
+        self.spawn("developer")
+        self.spawn("engineering-team:code-reviewer")
+        self.spawn("payments-review")
+        for gate in ("G2", "G6"):
+            self.assertIn("--ref", self.try_gate(gate))
+            self.assertIn("S9", self.try_gate(gate, "--ref", "S9"))
+            self.assertIn("developer", self.try_gate(gate, "--ref", "S1"))
+        self.gate("G2", extra=("--ref", "S2"))
+        self.gate("G6", extra=("--ref", "S3"))
+        self.assertIn("[ref S2]", self.ok("render").stdout)
+        self.ok("check")
+        self.edit(lambda led: led["gates"]["G2"].pop("ref"))
+        r = self.etk("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("G2", r.stdout)
+        self.edit(lambda led: led.pop("ledger_version"))
+        self.ok("check")
+
+    def test_lean_runs_need_no_ref(self):
+        self.init()
+        self.gate("G2", "G6")
+        self.ok("check")
+
+    def test_auth_changes_also_need_a_real_runtime_command(self):
+        self.init("--risk", "auth")
+        self.spawn("code-reviewer")
+        self.assertIn("runtime", self.try_gate("G6", "--ref", "S1"))
+        self.run_exec("G6", OK, "--type", "runtime", "--weak")
+        self.run_exec("G6", RED, "--type", "runtime")
+        self.run_exec("G6", OK, "--type", "test")
+        self.assertIn("runtime", self.try_gate("G6", "--ref", "S1"))
+        self.run_exec("G6", OK, "--type", "e2e")
+        self.gate("G6", extra=("--ref", "S1"))
+        self.ok("check")
+        self.edit(lambda led: led["gates"]["G6"]["commands"][-1].update(superseded=True))
+        self.assertIn("runtime", self.etk("check").stdout)
+
+    def test_a_full_review_run_still_completes(self):
+        self.init("--kind", "review", "--risk", "security")
+        self.spawn("code-reviewer")
+        self.gate("G2", "G6", extra=("--ref", "S1"))
+        self.ok("close", "--outcome", "COMPLETE")
+        self.ok("check", "--final")
+
+    def test_a_full_review_run_with_nothing_applicable_still_completes(self):
+        self.init("--kind", "review", "--risk", "auth", task="Review the export")
+        self.gate("G2", "G6", status="NOT_APPLICABLE")
+        self.ok("close", "--outcome", "COMPLETE")
+
+    def test_a_full_test_run_still_completes(self):
+        self.init("--kind", "test", "--risk", "auth", task="Test the export")
+        self.assertEqual(self.run_exec("G3").returncode, 0)
+        self.assertEqual(self.run_exec("G4").returncode, 0)
+        self.gate("G3", "G4")
+        self.ok("close", "--outcome", "COMPLETE")
+
+    def test_a_full_ui_run_still_completes(self):
+        self.init("--kind", "improve-ui", "--mode", "full", task="Tidy the form")
+        self.ok("ac", "set", "--id", "AC-1", "--text", "fits 375px", "--status", "met")
+        self.run_exec("G3")
+        self.run_exec("G4", OK, "--type", "e2e")
+        self.spawn("code-reviewer")
+        self.gate("G2", "G6", extra=("--ref", "S1"))
+        self.gate("G1", "G3", "G4")
+        self.gate("G5", status="NOT_APPLICABLE")
+        self.ok("close", "--outcome", "COMPLETE")
+        self.ok("check", "--final")
+
 
 if __name__ == "__main__":
     unittest.main()

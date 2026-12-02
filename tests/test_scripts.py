@@ -421,6 +421,9 @@ class LedgerTests(unittest.TestCase):
         run, ledger = self.init("--mode", "full")
         ledger = self.complete_ledger(ledger)
         ledger["gates"]["G5"] = {"status": "NOT_APPLICABLE", "evidence": "no UI in this change at all"}
+        ledger["spawns"] = [{"id": "S1", "role": "code-reviewer", "model": "opus"}]
+        for g in ("G2", "G6"):
+            ledger["gates"][g]["ref"] = "S1"
         self.write(run, ledger)
         r = self.check(run)
         self.assertEqual(r.returncode, 0, r.stdout)
