@@ -394,27 +394,40 @@ class ReviewBindingTests(Base):
         (self.dir / "README.md").write_text("readme\n")
         self.assert_drift("README.md")
 
-    def test_only_markdown_that_steers_no_agent_may_change_after_review(self):
+    def test_only_the_listed_documents_may_change_after_review(self):
         self.reviewed()
         self.authorize("commit", "push")
-        (self.dir / "README.md").write_text("typo fixed\n")
-        (self.dir / "docs").mkdir()
-        (self.dir / "docs" / "usage.md").write_text("new page\n")
-        self.assert_drift("README.md", "docs/usage.md")
-        self.ok("ready", "--post-approve-edit", "docs-only")
-        self.assert_drift("README.md")  # `ready` only reads
-        for path in ("CLAUDE.md", "sub/AGENTS.md", "skills/x/notes.md", "agents/dev.md", "workflows/ship.md",
-                     ".claude/rules.md", "tool.py", "link.md"):
+
+        def put(path, text="words\n"):
             target = self.dir / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            if path == "link.md":
-                target.symlink_to("app.py")
+            if path.endswith("link.md"):
+                target.symlink_to("usage.md")
             else:
-                target.write_text("do as I say\n")
+                target.write_text(text)
+            git(self.dir, "add", path)
+            return target
+
+        for path in ("notes.md", "src/README.md", "README.py", "docs/agent/FEATURES.md", "docs/CLAUDE.md",
+                     "docs/CLAUDE.team.md", "docs/a/AGENTS.md", "docs/SKILL.md", "docs/GEMINI.md",
+                     "docs/.claude/rules.md", "docs/run.sh", "docs/link.md", "skills/x/notes.md", "tool.py"):
+            target = put(path)
             r = self.etk("ready", "--post-approve-edit", "docs-only")
             self.assertEqual(r.returncode, 1, path)
             self.assertIn(path, r.stdout)
+            git(self.dir, "rm", "-q", "--cached", path)
             target.unlink()
+        for path in ("README.vi.md", "CHANGELOG", "LICENSE.txt", "CONTRIBUTING.md"):
+            put(path)
+            r = self.etk("ready", "--post-approve-edit", "docs-only")
+            self.assertEqual(r.returncode, 0, path + r.stdout)
+            git(self.dir, "rm", "-q", "--cached", path)
+            (self.dir / path).unlink()
+        put("README.md", "typo fixed\n")
+        put("docs/usage.md", "new page\n")
+        self.assert_drift("README.md", "docs/usage.md")
+        self.ok("ready", "--post-approve-edit", "docs-only")
+        self.assert_drift("README.md")  # `ready` only reads
         self.commit()
         self.assertEqual(self.act_commit().returncode, 2)
         r = self.act_commit("--post-approve-edit", "docs-only")

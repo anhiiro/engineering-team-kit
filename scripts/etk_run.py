@@ -12,7 +12,7 @@
     etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
     etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
                                               # ready, preflight and `act` on a gated step also refuse files changed
-                                              # since G2 passed; --post-approve-edit docs-only allows plain Markdown
+                                              # since G2 passed; --post-approve-edit docs-only allows README-like files and docs/*.md
     etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
     etk_run.py authorize --action A --source S --quote "Q" [--target T] [--condition C] [--data DIR] [RUN]
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
@@ -154,9 +154,11 @@ PLACEHOLDER = re.compile(r"((see|xem)\b[^/:]{0,25}|n/?a|tbd|todo|ok|okay|done|pa
                          r"looks? good|lgtm|verified|reviewed|all good|fine|\.+|-+)", re.I)
 MAX_NOTE = 2000
 TIMEBOX_WARN = 1.5  # past this many timeboxes `check` says so loudly
-# Markdown that instructs agents is code as far as a review goes.
-STEERING_DIRS = {"skills", "agents", "workflows", ".claude"}
-STEERING_FILES = {"claude.md", "claude.local.md", "agents.md", "skill.md"}
+# What may change after a review without another one, with `--post-approve-edit docs-only`. A fixed list:
+# the project's own front page documents and Markdown under docs/. Files agents take instructions from never.
+ROOT_DOCS = ("readme", "changelog", "license", "contributing")
+ROOT_DOC_SUFFIXES = {"", ".md", ".markdown", ".txt", ".rst", ".adoc"}
+STEERING_FILES = re.compile(r"claude.*\.md|agents\.md|skill\.md|gemini\.md")
 # A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 # A finding field that points somewhere else instead of saying it.
@@ -326,12 +328,17 @@ def review_snapshot() -> dict | None:
 
 def is_plain_doc(path: str, state: str) -> bool:
     parts = path.lower().split("/")
-    return (parts[-1].endswith(".md") and parts[-1] not in STEERING_FILES
-            and not STEERING_DIRS.intersection(parts[:-1]) and (state == "deleted" or state.startswith("100644:")))
+    name, suffix = parts[-1], os.path.splitext(parts[-1])[1]
+    if STEERING_FILES.fullmatch(name) or not (state == "deleted" or state.startswith("100644:")):
+        return False
+    if len(parts) == 1:
+        return name.startswith(ROOT_DOCS) and suffix in ROOT_DOC_SUFFIXES
+    return (parts[0] == "docs" and suffix in {".md", ".markdown"} and ".claude" not in parts
+            and not (len(parts) > 2 and parts[1] == "agent"))
 
 
 def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
-    """(what stops a release because files changed since G2 passed, {path: state} of Markdown edits that
+    """(what stops a release because files changed since G2 passed, {path: state} of document edits that
     `--post-approve-edit docs-only` lets through). Ledgers without a recorded review have nothing to compare."""
     gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
     g2 = gates.get("G2")
@@ -358,7 +365,7 @@ def review_drift(ledger: dict, docs_only: bool) -> tuple[list[str], dict]:
         return [], drifted
     named = code if docs_only else list(drifted)
     shown = ", ".join(named[:8]) + (f" (+{len(named) - 8})" if len(named) > 8 else "")
-    hint = "" if code else ", or pass --post-approve-edit docs-only (Markdown only)"
+    hint = "" if code else ", or pass --post-approve-edit docs-only (listed documents only)"
     return [f"G2: changed since it passed: {shown}. Have them reviewed and record `gate set G2 --status PASS` "
             f"again{hint}"], {}
 
@@ -1555,7 +1562,7 @@ def cmd_ready(a) -> int:
     drift, docs = review_drift(led, a.post_approve_edit == "docs-only")
     blockers = release_blockers(led) + drift + [b for b in [kind_blocker(led)] if b]
     if docs:
-        print(f"Markdown changed since G2 passed, allowed by --post-approve-edit: {', '.join(docs)}")
+        print(f"Documents changed since G2 passed, allowed by --post-approve-edit: {', '.join(docs)}")
     if blockers:
         print(f"NOT READY: {len(blockers)} thing(s) block a release step in {p}")
         for b in blockers:
@@ -1698,7 +1705,7 @@ def cmd_act(a) -> int:
                         "ref": ref, "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
                         "at": now_iso(), "gates_ok": ok})
-        if docs:  # accepted with this step: later steps compare against the edited Markdown
+        if docs:  # accepted with this step: later steps compare against the edited documents
             led["gates"]["G2"]["reviewed"].setdefault("docs_edits", {}).update(docs)
             actions[-1]["post_approve_edit"] = list(docs)
         if a.action == "pr" and a.base:
@@ -2574,7 +2581,7 @@ def main() -> int:
         s.add_argument("path", nargs="?")
         s.set_defaults(fn=fn)
     sub.choices["ready"].add_argument("--post-approve-edit", choices=["docs-only"], default=None,
-                                      help="allow Markdown that steers no agent to have changed since G2 passed")
+                                      help="allow root README/CHANGELOG/LICENSE/CONTRIBUTING and docs/ Markdown changed since G2")
     sub.choices["check"].add_argument("--final", action="store_true",
                                       help="also fail while the outcome is IN_PROGRESS (run it before the report)")
     cl = sub.add_parser("close", help="set the final outcome; COMPLETE only if the ledger supports it (releases nothing)")
@@ -2617,7 +2624,7 @@ def main() -> int:
                          "is recorded as production) and for a push or PR the profile authorized (its binding "
                          "is re-checked)")
     ac.add_argument("--post-approve-edit", choices=["docs-only"], default=None,
-                    help="allow Markdown that steers no agent to have changed since G2 passed")
+                    help="allow root README/CHANGELOG/LICENSE/CONTRIBUTING and docs/ Markdown changed since G2")
     ac.add_argument("--force-record", action="store_true",
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
                          "profile's binding moved (binding_ok false); `check` fails both. Also records one whose "
