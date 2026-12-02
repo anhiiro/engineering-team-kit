@@ -50,12 +50,13 @@ keeps the whole picture. A separate "orchestrator agent" would only add a handof
 
 **Skills, not commands.** Plugin skills are namespaced (`/engineering-team:team`), take
 `$ARGUMENTS`, can inject live context with `` !`…` ``, and can point at supporting files
-via `${CLAUDE_PLUGIN_ROOT}`. They're marked `disable-model-invocation: true`, so the team
-workflow starts only when you ask for it, not because a prompt mentioned "fix".
+via `${CLAUDE_PLUGIN_ROOT}`. `init`, `retro` and `readme` are marked
+`disable-model-invocation: true` and run only when you type them. `team` and `using-etk` can
+also start on their own when a request matches ("etk", or a build, fix, review or ship request).
 
 **Subagents, not agent teams.** Agent teams are experimental and off by default. Regular
 subagents work everywhere, including headless `claude -p`, and the Agent tool's
-`isolation: "worktree"` gives large tasks separate checkouts.
+`isolation: "worktree"` gives parallel workstreams separate checkouts.
 
 **No MCP server.** Nothing here needs one. Orchestration is prose the Lead follows plus
 two small scripts. An MCP server would add a process to install and keep running.
@@ -78,16 +79,17 @@ other plugins behave.
    the last run.
 2. **Understand.** The Lead reads the applicable instructions and code, writes
    acceptance criteria, and asks only if the ambiguity changes what gets built.
-3. **Size + ledger.** `etk_run.py init`, then a baseline test run for medium/large.
-4. **Build.** Small: the Lead. Medium: `developer` with a brief. Large: plan.md
-   (contract + file-disjoint workstreams) → worktree developers → integrate with
-   plain `git apply` after checking the files are untouched (no commits, nothing staged).
+3. **Size + ledger.** `etk_run.py init`, then a baseline test run unless the change is tiny.
+4. **Build.** Tiny: the Lead. Otherwise `developer` with a brief. Full mode across
+   independent modules: plan.md (contract + file-disjoint workstreams) → worktree developers →
+   integrate with plain `git apply` after checking the files are untouched (no commits,
+   nothing staged).
 5. **Review loop.** Fresh reviewer (+ a security-lens reviewer when it matters, +QA,
    +UX in parallel) → Lead triages findings → fresh developer fixes → re-test → fresh
    reviewer verifies. Max 3 cycles. Disputed critical/high findings get a tie-breaker
    on a different model.
 5b. **Run it.** The developer and QA drive the change for real and record `runtime`
-   commands; the checker warns on a medium/large build without any.
+   commands; the checker warns on a non-tiny build without any.
 6. **Gates.** G1–G6 with evidence → `etk_run.py check` → outcome.
 7. **Report** in the user's language, with hardening proposals ("make it stick"). The
    `tech-writer` updates `docs/agent/` when it's worth it.

@@ -13,6 +13,10 @@ All notable changes to this plugin. Versions follow semver; the version in
   allowed-tools and the Lead gave up on the ledger; `run status` flags an idle `IN_PROGRESS` run as `STALE` after 24 h.
   `run check` warns when a run reached review or later with every gate still `NOT_RUN`.
   Exit codes of existing checks are unchanged.
+- Prompts: one source per rule. The per-job `run init` lines are gone (`team` opens the ledger),
+  sizing is lean/full everywhere, `core.md` holds the safety rules, `routing.md` says who is
+  spawned, and the G7 command reference moved from `quality/gates.md` to `docs/release-ledger.md`.
+  Docs no longer mention the removed `build`/`fix` commands. No CLI verb or flag was removed.
 - Evals: four new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
 
 ## 0.7.0

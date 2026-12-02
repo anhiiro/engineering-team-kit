@@ -33,7 +33,7 @@ Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
 
 ## Thiết lập project với init
 
-Chạy `/engineering-team:init` một lần ở đầu project, trước mọi lần `build`, `fix` hay `team`:
+Chạy `/engineering-team:init` một lần ở đầu project, trước mọi lần `team`:
 
 - Plugin tự phát hiện trước (VCS, host và CLI đã đăng nhập chưa, nhánh mặc định, kiểu và ngôn ngữ commit, công cụ commit, ứng cử viên deploy, lệnh test/lint) và không hỏi lại những gì đã biết.
 - Nếu project đã có profile: hiện profile và chỉ hỏi "giữ / đổi một field / reset". Chọn giữ thì dừng, chỉ khi không thiếu gì và checkout khớp với nơi profile được thiết lập.

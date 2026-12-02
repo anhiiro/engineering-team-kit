@@ -12,8 +12,8 @@ Python 3.12+ (the scripts and hook use the standard library only). It is found o
 The plugin needs it for its scripts and for the guard hook. Without it:
 
 - The main session keeps working. Other plugins are not affected.
-- The plugin's subagents are blocked (the guard fails closed), and the `team`, `build`,
-  `fix` and the other commands show "Python 3.12+ not found" where the snapshot should be.
+- The plugin's subagents are blocked (the guard fails closed), and `team` and the
+  other commands show "Python 3.12+ not found" where the snapshot should be.
 
 Fix it in one of these ways:
 
@@ -164,7 +164,7 @@ any `docs/agent/*.md` files the Lead created.
 
 - **Windows**: the hook runs `python3 …`. If your Python is only on `PATH` as `python` or
   `py`, add a `python3` alias or shim. Not tested on native Windows yet; WSL works like Linux.
-- **No git**: works, but there is no worktree isolation (large tasks run sequentially) and
+- **No git**: works, but there is no worktree isolation (parallel workstreams run sequentially) and
   no diff-based review of uncommitted changes. The Lead will say so.
 - **Headless (`claude -p`)**: works (the end-to-end tests run this way). Browser tools are
   usually not connected there, so UI gates end up `BLOCKED`.

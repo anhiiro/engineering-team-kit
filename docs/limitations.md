@@ -15,7 +15,7 @@ Honest list. If one of these bites you, an issue is welcome.
     start Claude Code with `claude --chrome`, or enable it in `/chrome`.
   The `ux-reviewer` inherits MCP tools from your session, so no plugin change is needed.
 - **Runtime verification needs a way to run the thing.** The checker only *warns* when a
-  medium/large build has no `runtime`/`e2e` evidence: some changes (a library function,
+  non-tiny build has no `runtime`/`e2e` evidence: some changes (a library function,
   a migration you can't run locally) have no reasonable way to be driven. Add `verify`
   commands to the project config so the team knows how.
 - **No tests, no G3 PASS.** Projects without automated tests (many Liquid themes, small
@@ -182,7 +182,7 @@ it, and plain prompts for trivial edits.
 - Built and tested on Claude Code 2.1.329, Linux. macOS should work (temp paths under
   `/private/var/folders` are handled) but hasn't been run end to end. Native Windows is
   untested. WSL behaves like Linux.
-- Parallel workstreams need git worktrees. Without git, large tasks run sequentially.
+- Parallel workstreams need git worktrees. Without git, parallel tasks run sequentially.
 - Agent teams (experimental) aren't used. Everything runs on regular subagents.
 - Headless runs (`claude -p`) work, but browser tools are usually not connected there.
 

@@ -13,8 +13,8 @@ One **cycle** = the developer addresses a batch of findings + the reviewer re-ch
 
 1. **Review.** Spawn a fresh `engineering-team:code-reviewer` (or the project's own
    reviewer agent) with the review brief from `workflows/briefs.md`. Give it the base
-   ref and the ACs, not the developer's report. In parallel, if they apply:
-   `qa-engineer` and `ux-reviewer`.
+   ref and the ACs, not the developer's report. In parallel, the extra reviewers
+   `routing.md` calls for (security lens, `qa-engineer`, `ux-reviewer`).
 2. **Triage (Lead).** Copy findings into the ledger. For each one:
    - Check it's real. Open the file and line. Drop anything that doesn't hold up and
      note why. Reviewers can be wrong too.
