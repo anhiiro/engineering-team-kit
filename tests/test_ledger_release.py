@@ -1109,5 +1109,29 @@ class ReleaseLedgerTests(unittest.TestCase):
                            str(run2)).returncode, 2)
 
 
+    def test_ready_refuses_a_release_resting_only_on_self_reported_tests(self):
+        run, led = self.init("--kind", "ship")
+        led = self.passing(led, g7=False)
+        for g in ("G3", "G4"):
+            for c in led["gates"][g]["commands"]:
+                c["recorded_by"] = "lead"
+        self.write(run, led)
+        r = self.etk("ready", str(run))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("self-reported", r.stdout)
+        self.assertEqual(self.etk("act", "--action", "commit", "--ref", "abc", "--exit", "0", str(run)).returncode, 2)
+        # one exec run per gate is enough; ledgers written by hand before `command add` are unaffected
+        for g in ("G3", "G4"):
+            led["gates"][g]["commands"].append({"cmd": "npm test", "exit_code": 0, "type": "test",
+                                                "recorded_by": "exec"})
+        self.write(run, led)
+        self.assertEqual(self.etk("ready", str(run)).returncode, 0)
+        for g in ("G3", "G4"):
+            for c in led["gates"][g]["commands"]:
+                c.pop("recorded_by")
+        self.write(run, led)
+        self.assertEqual(self.etk("ready", str(run)).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

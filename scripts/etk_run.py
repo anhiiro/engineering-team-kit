@@ -752,12 +752,23 @@ def release_blockers(ledger: dict) -> list[str]:
     if isinstance(probe.get("gates"), dict):
         probe["gates"].pop("G7", None)
     errors, _ = validate(probe, skip=frozenset({"G7"}))
-    return [e.removeprefix("COMPLETE but ") for e in errors]
+    return [e.removeprefix("COMPLETE but ") for e in errors] + self_reported_only(ledger)
 
 
-def gates_allow_release(ledger: dict) -> bool:
-    """Would the gates other than G7 let this run be COMPLETE right now?"""
-    return not release_blockers(ledger)
+def self_reported_only(ledger: dict) -> list[str]:
+    """G3/G4 passes that rest only on `run command add`. Good enough to finish a run, not to release it:
+    nothing but the Lead's word says those tests ran."""
+    out = []
+    gates = ledger.get("gates") if isinstance(ledger.get("gates"), dict) else {}
+    for g in sorted(COMMAND_BACKED):
+        gate = gates.get(g)
+        if not isinstance(gate, dict) or gate.get("status") != "PASS":
+            continue
+        live = [c for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)]
+        if live and all(c.get("recorded_by") == "lead" for c in live):
+            out.append(f"{g}: only self-reported commands (`run command add`); a release needs one run "
+                       f"recorded by `etk.sh exec {g} --type test -- <cmd>`")
+    return out
 
 
 def load(p: Path) -> dict:

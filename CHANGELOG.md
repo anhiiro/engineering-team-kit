@@ -21,6 +21,8 @@ All notable changes to this plugin. Versions follow semver; the version in
   Lead did directly when `exec` can't be approved (marked self-reported; `check` warns), and
   `run gate set G1 G2 ...` settles several gates in one call. A tiny fix now reaches `COMPLETE` in a
   non-interactive session (before: `INCOMPLETE`, nothing recorded). `exec` is still not pre-approved.
+- Release safety: `ready` (so `preflight` and `act` too) refuses a G3/G4 pass that rests only on
+  self-reported `run command add` records.
 - Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
   from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
   self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.
