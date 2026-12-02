@@ -69,7 +69,9 @@ Honest list. If one of these bites you, an issue is welcome.
   tools have their own rules; a short list of read-only tools (Read, Grep, Glob, WebFetch…)
   passes. Anything else is blocked for our agents. If Claude Code adds a harmless tool and
   an agent needs it, add it to `SAFE_TOOLS` in `hooks/guardlib/rules.py`. The main session only pays
-  for a `sh` start per tool call; the wrapper exits before Python runs.
+  for a `sh` start per tool call; the wrapper exits before Python runs. A subagent call pays for the
+  guard itself (about 65 ms on the dev machine, 149 ms before the interpreter was cached in
+  `guard-python` in the plugin data dir; delete that file to force a fresh search).
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
   or `run init|authorize|act|decide|phase`. They also can't change remotes, branch push

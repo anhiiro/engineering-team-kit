@@ -15,11 +15,36 @@ if [ ! -r "$finder" ]; then
   exit 2
 fi
 command . "$finder" || exit 2
+# Finding a 3.12+ interpreter spawns a probe per candidate on every call. Remember the one that
+# worked, in the plugin data dir (outside the project; the guard keeps subagents out of it). The
+# cache never decides a verdict: a path that is gone, or an interpreter that can't run the guard
+# (exit other than 0 or 2), drops the cache and falls through to the full search below.
+cache=
+case ${CLAUDE_PLUGIN_DATA:-} in /*) cache=$CLAUDE_PLUGIN_DATA/guard-python ;; esac
+if [ -n "$cache" ] && [ -f "$cache" ]; then
+  cached=$(cat "$cache" 2>/dev/null)
+  case $cached in
+    /*)
+      if [ -x "$cached" ]; then
+        printf '%s' "$input" | "$cached" "$here/guard.py"
+        rc=$?
+        case $rc in
+          0|2) exit $rc ;;
+        esac
+      fi ;;
+  esac
+  rm -f "$cache"
+fi
 if etk_find_python; then
   printf '%s' "$input" | "$ETK_PY" "$here/guard.py"
   rc=$?
   case $rc in
-    0|2) exit $rc ;;
+    0|2)
+      if [ -n "$cache" ] && [ -d "${cache%/*}" ]; then
+        found=$(command -v "$ETK_PY" 2>/dev/null)
+        case $found in /*) printf '%s\n' "$found" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null ;; esac
+      fi
+      exit $rc ;;
   esac
   echo "[engineering-team guard] guard error (exit $rc); blocking this call" >&2
   exit 2

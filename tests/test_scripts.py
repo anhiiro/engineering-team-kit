@@ -1082,6 +1082,55 @@ class LauncherPythonTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("FAKE python3.13", r.stdout)
 
+    def guard_with_cache(self, script, data, stdin='{"agent_type":"engineering-team:developer"}'):
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "CLAUDE_PLUGIN_DATA": str(data)}
+        return subprocess.run(["/bin/sh", str(script)], input=stdin, env=env, capture_output=True, text=True, timeout=30)
+
+    def test_guard_wrapper_remembers_the_interpreter_and_heals_a_bad_cache(self):
+        self.fake_python("python3.13", version_ok=True)
+        script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
+        data = self.tmp / "data"
+        data.mkdir()
+        cache = data / "guard-python"
+        r = self.guard_with_cache(script, data)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(cache.read_text().strip(), str(self.bin / "python3.13"))
+        # the cached interpreter is used without a search: the finder is gone and it still works
+        (self.tmp / "scripts" / "find-python.sh").write_text("etk_find_python() { return 1; }\n")
+        r = self.guard_with_cache(script, data)
+        self.assertEqual((r.returncode, "FAKE python3.13" in r.stdout), (0, True), r.stderr)
+        # a cache that points at something unusable is dropped and the search runs again
+        bad = self.bin / "oldpy"
+        bad.write_text("#!/bin/sh\nexit 1\n")
+        bad.chmod(0o755)
+        cache.write_text(str(bad) + "\n")
+        r = self.guard_with_cache(script, data)
+        self.assertEqual(r.returncode, 2, r.stderr)  # finder says none: blocked, not allowed
+        self.assertFalse(cache.exists())
+        (self.tmp / "scripts" / "find-python.sh").write_text(
+            f'etk_find_python() {{ ETK_PY="{self.bin}/python3.13"; return 0; }}\n')
+        cache.write_text("relative/python\n")  # not absolute: ignored and replaced
+        r = self.guard_with_cache(script, data)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(cache.read_text().strip(), str(self.bin / "python3.13"))
+
+    def test_guard_wrapper_cache_keeps_a_block_verdict_and_needs_a_plugin_data_dir(self):
+        blocker = self.bin / "blockpy"
+        blocker.write_text("#!/bin/sh\necho blocked >&2\nexit 2\n")
+        blocker.chmod(0o755)
+        script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
+        data = self.tmp / "data"
+        data.mkdir()
+        (data / "guard-python").write_text(str(blocker) + "\n")
+        r = self.guard_with_cache(script, data)
+        self.assertEqual(r.returncode, 2)  # the cached interpreter's own verdict stands
+        self.assertTrue((data / "guard-python").exists())
+        # without CLAUDE_PLUGIN_DATA nothing is read or written
+        self.fake_python("python3.13", version_ok=True)
+        r = self.run_launcher(script, stdin='{"agent_type":"engineering-team:developer"}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(self.tmp.glob("**/guard-python.*")), [])
+
     def test_guard_wrapper_without_3_12_blocks_plugin_agents_and_says_why(self):
         self.fake_python("python3", version_ok=False)
         script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
