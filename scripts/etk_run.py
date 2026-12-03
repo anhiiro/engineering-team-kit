@@ -1485,6 +1485,10 @@ def cmd_authorize(a) -> int:
         refuse(f"--source {a.source} needs --quote with the user's verbatim words")
     if a.target and not (a.target.strip() and norm_target(a.target, "push") and norm_target(fold(a.target), "push")):
         refuse(f"--target {a.target!r} names nothing; give the branch or target, or leave --target out")
+    if a.target and re.search(r"[,;\s]", a.target) and not (a.data and a.target in profile_target_names(a.data)):
+        refuse(f"--target {a.target!r} holds a comma, semicolon or space: record one authorization per target (run "
+               "`authorize` once for each). A deploy target whose name has them is accepted only spelled exactly as "
+               "in the profile, with --data DIR")
     if a.source == "profile" and a.quote_scope:
         refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
     if question and not (says_yes(quote) or quote_affirms(quote, a.action, a.target or "")):
@@ -1572,6 +1576,12 @@ def profile_authorization_moved(led: dict, action: str, raw_data: str | None) ->
     if not ident["push_ok"]:
         return "a plain `git push` no longer goes to origin (or origin has no push URL); authorize it again"
     return None
+
+
+def profile_target_names(raw_data: str) -> list[str]:
+    targets = etk_profile.get(load_profile(raw_data)[0], "deploy.targets")
+    return [t["name"] for t in targets if isinstance(t, dict) and isinstance(t.get("name"), str)] \
+        if isinstance(targets, list) else []
 
 
 def profile_production(raw_data: str, target: str) -> bool | None:

@@ -140,7 +140,8 @@ negating it or be a plain yes (`ok`, `okay`, `oke`, `yes`, `y`, `yep`, `sure`, `
 "ok but not main") is refused.
 
 A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every source
-and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
+and action, and so is one holding a comma, semicolon or whitespace (record one authorization per
+target) unless it is spelled exactly as a deploy target name in the profile given with `--data`. It applies when the record is written; `check` doesn't judge stored quotes, and the
 production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr

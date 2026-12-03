@@ -5,6 +5,8 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Release authorization: `--target` with a comma, semicolon or space is refused (one authorization
+  per target) unless it is exactly a profile deploy target name. Write time only.
 - Prompts: shorter instructions for the Lead; rules stated once, and ledger reference detail moved to `docs/release-ledger.md`. No behaviour change.
 - Prompts: check the tree on resume; state matrix for repeating findings; per-stream test DB/port/cache; external assumptions and a full-mode checklist in briefs.
 - Prompts: tests go through the real entry point; planner decisions are recorded; the reviewer checks docs against behaviour and lists dropped tests.
