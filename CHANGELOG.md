@@ -3,92 +3,70 @@
 All notable changes to this plugin. Versions follow semver; the version in
 `.claude-plugin/plugin.json` is what installed copies pin to.
 
-## Unreleased
+## 0.8.0
 
-- Multi-repo: `--repo DIR` on `act --action commit`, `run baseline record` and
-  `run command baseline G4`; a ledger holds several baselines, each for one command and repository.
-  One ledger per repository stays the recommended way.
-- Release: in version 2 ledgers, `COMPLETE` is refused while a pr, merge, tag or deploy the user
-  authorized has neither a successful action nor a `run skip` record with a reason.
-- Release authorization: `--target` with a comma, semicolon or space is refused (one authorization
-  per target) unless it is exactly a profile deploy target name. Write time only.
-- Prompts: one commit rule for subagents; developer and QA keep secrets in the repository and finish
-  their background commands; a deploy host the profile doesn't list is added before authorizing.
-- Prompts: shorter instructions for the Lead; rules stated once, and ledger reference detail moved to `docs/release-ledger.md`. No behaviour change.
-- Prompts: check the tree on resume; state matrix for repeating findings; per-stream test DB/port/cache; external assumptions and a full-mode checklist in briefs.
-- Prompts: tests go through the real entry point; planner decisions are recorded; the reviewer checks docs against behaviour and lists dropped tests.
-- Release authorization: `authorize --source prompt|answer` for push, pr, merge, tag, deploy or
-  rollback now needs a quote that names the action (English or Vietnamese) or the target; a general
-  permission needs `--quote-scope blanket`, which `render` shows. Write time only. With `--source
-  answer`, `--question` records what was asked, so a plain yes is enough.
-- `preflight --action push` stops a push of the default branch when the task or scope asked for a
-  pull request or for no merge or push; an authorization for that target quoting the request or an
-  answer that names the branch lets it through.
-- Workflow profile: optional `models.<role>` picks an agent's model for your own runs; the project
-  config wins. Setting it undoes the profile's confirmation, as any profile change does.
+### Behaviour changes to check when upgrading
+
+- Ledgers created from now on carry `ledger_version: 2`. Their new `check` errors don't apply to
+  older ledgers:
+  - Full mode: a G2/G6 `PASS` needs `gate set --ref S<n>` naming a recorded reviewer spawn (this
+    proves the record only); risk `auth` also needs a runtime or e2e command for G6.
+  - A G3 `PASS` needs a command that is not marked `--weak`.
+- `authorize --source prompt|answer` for push, pr, merge, tag, deploy or rollback needs a quote that
+  names the action (English or Vietnamese) or the target; a general permission needs
+  `--quote-scope blanket`. With `--source answer`, `--question` records what was asked, so a clear
+  yes is enough.
+- `preflight --action push` stops a push of the default branch when the task asked for a pull request
+  or ruled out a merge or push, until the user's words about that branch allow it.
+- `ready`, `preflight` and `act` refuse a G3/G4 pass that rests only on self-reported records, and
+  each self-reported command needs the same command recorded by `exec`. A command that failed under
+  `exec` is replaced only by a later measured pass of the same command, or of a different one with the
+  user's approval (`command supersede --quote`); exit 126/127 excepted.
+- A run can't close `COMPLETE` (new ledgers) while a pr, merge, tag or deploy the user asked for has
+  neither succeeded since nor been recorded with `run skip --reason`.
+- `authorize --target` takes one target: a value with a comma, semicolon or space is refused unless
+  it is exactly a profile deploy target name.
+- A successful `act --action commit` needs a `--ref` that resolves to a commit; `act --action pr`
+  needs `--url` and `--base` (`--force-record` still records past events without them).
+- Subagents can run only the reading `etk run` subcommands.
+
+### Added
+
+- `run close --outcome ...` and `run check --final`; stale and empty-ledger warnings.
+- `run init --complexity tiny|standard|large`, separate from `--risk`; size never lowers risk, and a
+  risk-tagged run rejects a self-review in G2.
+- `run baseline record` / `run command baseline G4`, `--weak`, `ac set --entry-point`.
+- `run finding import`, `run note add`, spawn ids with `--cycle`/`--agent-id`/`--resumed`,
+  `run decide --source planner --tag security|behavior`, `--run DIR`, batch `ac set` and `gate set`;
+  `run phase` prints the status; `render` shows findings sources, spawns, decisions and phases.
+- `run command add` for a test run the Lead did when `exec` can't be approved, so a headless tiny fix
+  can reach `COMPLETE`. `exec` is still not pre-approved.
+- `run skip`, and `--repo DIR` on `act --action commit`, `run baseline record` and
+  `run command baseline G4`; a ledger holds several baselines. One ledger per repository stays the
+  recommended way for a multi-repo release.
+- Workflow profile: optional `models.<role>` for your own runs; the project config wins.
+- Evals: more cases, `evals/summarize.py`, `evals/BASELINE.md`.
+
+### Guard
+
+- The command behind `uv run`, `uvx`, `poetry run`, `conda run`, `npx`, `pnpm exec`, `nix develop -c`
+  and similar launchers is checked, including shell-string forms. Parsing launcher options is
+  best-effort (`docs/limitations.md`).
+- The interpreter found is cached (median subagent call 149 ms -> 65 ms on the dev machine, 40 runs
+  each); a cached interpreter must answer a handshake.
+
+### Instructions
+
+- One source per rule, and shorter: the read set went from 1459 lines at the 0.7.0 audit to 1295.
+- Lessons from real runs: check the tree on resume, state matrix for repeating findings, per-stream
+  test DB/port/cache, external assumptions and a full-mode checklist in briefs, tests through the real
+  entry point, planner decisions recorded, reviewers check docs and list removed tests.
 - Docs: where there is no `gh`/`glab` (Bitbucket), a project's own PR script runs between
-  `preflight` and `act`, which records its URL and base. No adapter was added.
-- Evidence integrity: new ledgers carry `ledger_version: 2`; the new `check` errors apply only to them,
-  older ledgers keep their exit codes.
-  - `run baseline record` and `run command baseline G4` compare a red regression run with the base
-    commit's failing test ids (self-reported); with a baseline recorded, prose
-    `pre_existing_failures` no longer excuses a red G4.
-  - `--weak` on `exec` and `command add`, `ac set --entry-point`: a G3 `PASS` needs a command that is
-    not weak, and weak runs are not runtime verification.
-  - Full mode: G2/G6 `PASS` need `gate set --ref S<n>` naming a recorded reviewer spawn (proof of the
-    record only); risk `auth` also needs a runtime/e2e command for G6.
-  - `render` counts fixed medium findings not verified.
-- Ledger: new rules apply when a record is written; existing ledgers pass or fail `check` as before.
-  `run finding import --file F.json --source-review ROLE --cycle N` records a reviewer's list, all or
-  none, and sets only the status and resolution of ids it already has (a re-review); placeholder `location`/`expected`/`actual`/`remediation` ("see review") and an unknown
-  `--parent-finding` are refused; a missing location path or a future `--cycle` only warns. A successful
-  `act --action commit` needs a `--ref` that resolves to a commit (stored as its full hash), a successful
-  `act --action pr` needs `--url` and `--base` (`--force-record` still records past events without them).
-  `run spawn` gives ids and takes `--cycle`, `--agent-id`, `--resumed`; `run decide` takes
-  `--source planner --tag security|behavior`; new `run note add`; `--run DIR` works wherever the run
-  directory is positional. `status` and `phase` warn on the last cycle and, like `render`, count approved
-  extensions. `render` shows finding sources, spawns, decisions and a phase timeline.
-- Docs: the `test` hardening layer is listed with the others.
-- Ledger: nothing could set the outcome (only hand-editing `gates.json`, which the rules forbid), so
-  runs stayed `IN_PROGRESS`. New `run close --outcome COMPLETE|INCOMPLETE|BLOCKED` sets it; COMPLETE
-  only if the ledger passes `check` with it, and it releases nothing. `run check --final` fails while
-  the outcome is still `IN_PROGRESS`; `team` runs both before the report. The prompts no longer ask
-  for the run directory on every call: shell variables and `cd` chains were denied by the skill's
-  allowed-tools and the Lead gave up on the ledger; `run status` flags an idle `IN_PROGRESS` run as `STALE` after 24 h.
-  `run check` warns when a run reached review or later with every gate still `NOT_RUN`.
-  Exit codes of existing checks are unchanged.
-- Prompts: one source per rule. The per-job `run init` lines are gone (`team` opens the ledger),
-  sizing is lean/full everywhere, `core.md` holds the safety rules, `routing.md` says who is
-  spawned, and the G7 command reference moved from `quality/gates.md` to `docs/release-ledger.md`.
-  Docs no longer mention the removed `build`/`fix` commands. No CLI verb or flag was removed.
-- Headless runs can finish: `run command add G3 G4 --cmd ... --exit N --tail ...` records a test run the
-  Lead did directly when `exec` can't be approved (marked self-reported; `check` warns), and
-  `run gate set G1 G2 ...` settles several gates in one call. A tiny fix now reaches `COMPLETE` in a
-  non-interactive session (before: `INCOMPLETE`, nothing recorded). `exec` is still not pre-approved.
-- Release safety: `ready` (so `preflight` and `act` too) refuses a G3/G4 pass that rests only on
-  self-reported `run command add` records.
-- Guard: subagents can run only the reading `etk run` subcommands; `gate`, `ac`, `finding`,
-  `command`, `close`, `followup` and `spawn` are the Lead's. A cached guard interpreter must now
-  answer through a handshake, so a cache naming `true` (or a Python older than 3.12) is dropped.
-- Guard: the command behind `uv run`, `poetry run`, `conda run` and similar launchers is now checked.
-- Release safety: each self-reported G3/G4 command needs the same command recorded by `exec`. A
-  command that failed under `exec` is replaced only by a later measured pass of the same command, or
-  of a different one with the user's approval (`command supersede --quote`); exit 126/127 excepted.
-- Ledger: a failure measured by `exec` can only be superseded by a later measured pass;
-  release commands warn when another run is
-  also active; the G2 self-review check also catches "self review"; the G7 `exec` line in
-  `ship.md` parses again.
-- Fewer ledger calls: `run phase` prints the status; `run ac set` takes several `--id/--text` pairs.
-  The unused internal `gates_allow_release` is removed.
-- Adaptive execution: `run init --complexity tiny|standard|large` records who does the work, apart
-  from `--risk`, which decides how hard it is checked. Size never lowers risk. `check` rejects a
-  self-review in G2 on a risk-tagged run that records a complexity; older ledgers are unaffected.
-  `--mode` and small/medium/large still work.
-- Guard: the wrapper remembers the Python it found (`guard-python` in the plugin data dir), so a
-  subagent tool call no longer re-probes interpreters. Median per call 149 ms -> 65 ms on the dev
-  machine (40 runs each; the main session was already 1 ms). A missing or unusable cached
-  interpreter is dropped and the full search runs; the cache never decides a verdict.
-- Evals: five new cases, `evals/summarize.py`, and `evals/BASELINE.md` with the 0.7.0 numbers.
+  `preflight` and `act`. No adapter was added.
+- One commit rule for subagents (instruction only; the guard does not block their commits); secrets
+  stay in the repository; agents don't end with background work running; a deploy host the profile
+  doesn't list is added before authorizing.
+- No CLI verb or flag from 0.7.0 was removed.
 
 ## 0.7.0
 
