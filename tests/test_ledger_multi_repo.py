@@ -265,6 +265,137 @@ class Release(Base):
         self.ok("check", "--final")
 
 
+class UnfulfilledReleaseTests(Release):
+    def pushed(self):
+        self.settled()
+        self.allow("push")
+        self.act("push", "--target", "feat/x")
+
+    def test_an_authorized_merge_that_never_ran_blocks_complete(self):
+        self.pushed()
+        self.allow("merge")
+        self.gate("G7")
+        r = self.close()
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("run act --action merge", r.stderr)
+        self.assertIn("run skip --action merge --reason", r.stderr)
+        self.assertEqual(self.ledger()["outcome"], "IN_PROGRESS")
+        self.ok("check")  # a run still going is consistent
+        self.ok("ready")
+        self.edit(lambda led: led.update(outcome="COMPLETE"))
+        r = self.etk("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("merge was authorized", r.stdout)
+
+    def test_recording_the_step_settles_it_and_a_failed_one_does_not(self):
+        for action in ("pr", "merge", "tag", "deploy"):
+            self.pushed()
+            target = ("--target", "staging") if action == "deploy" else ()
+            self.allow(action)
+            self.gate("G7")
+            self.assertIn(f"{action} was authorized", self.close().stderr)
+            self.act(action, *target, code="1")
+            self.assertIn(f"{action} was authorized", self.close().stderr)
+            self.act(action, *target)
+            self.gate("G7")
+            self.closes()
+
+    def test_a_skip_names_the_step_and_says_why(self):
+        self.pushed()
+        self.allow("deploy", "deploy staging if tests pass", "--target", "staging", "--condition", "if tests pass")
+        self.gate("G7")
+        self.assertIn("run skip --action deploy --target staging", self.close().stderr)
+        skip = ("skip", "--action", "deploy", "--target", "staging", "--reason")
+        for reason in ("n/a", "later"):
+            self.assertIn("--reason", self.refused(*skip, reason))
+        for args in (("--action", "deploy"), ("--action", "deploy", "--target", "prod"), ("--action", "merge")):
+            self.assertIn("nothing", self.refused("skip", *args, "--reason", "the staging host is down today"))
+        for action in ("commit", "push", "rollback"):
+            self.refused("skip", "--action", action, "--reason", "the staging host is down today")
+        self.ok(*skip, "the staging host is down today")
+        entry = self.ledger()["skipped"][0]
+        self.assertEqual((entry["action"], entry["target"], entry["reason"]),
+                         ("deploy", "staging", "the staging host is down today"))
+        self.assertIn("the staging host is down today", self.ok("render").stdout)
+        self.assertIn("nothing", self.refused(*skip, "recording the same skip twice"))
+        self.closes()
+
+    def test_a_skip_does_not_cover_a_later_permission_or_a_failed_attempt(self):
+        self.pushed()
+        self.allow("merge")
+        self.ok("skip", "--action", "merge", "--reason", "the user wants to look first")
+        self.edit(lambda led: led["skipped"][0].update(at="2000-01-01T00:00:00"))
+        self.gate("G7")
+        self.assertIn("merge was authorized", self.close().stderr)
+        self.act("merge", code="1")
+        self.ok("skip", "--action", "merge", "--reason", "the merge conflicts; the user will do it")
+        self.assertIn("exited 1", self.close().stderr)
+
+    def test_every_targeted_authorization_needs_its_target(self):
+        self.pushed()
+        self.allow("deploy", "deploy it")
+        self.allow("deploy", "deploy staging", "--target", "staging")
+        self.allow("deploy", "yes deploy staging", "--target", "Staging", source="answer")
+        self.allow("deploy", "deploy production", "--target", "prod")
+        self.act("deploy", "--target", "staging")
+        self.gate("G7")
+        err = self.close().stderr
+        self.assertEqual(err.count("was authorized"), 1, err)
+        self.assertIn("--target prod", err)
+        self.ok("skip", "--action", "deploy", "--target", "prod", "--reason", "production waits for Monday")
+        self.closes()
+
+    def test_a_targeted_skip_does_not_cover_a_permission_without_a_target(self):
+        self.pushed()
+        self.allow("merge")
+        self.allow("merge", "merge into main", "--target", "main")
+        self.ok("skip", "--action", "merge", "--target", "main", "--reason", "main is frozen until Monday")
+        self.gate("G7")
+        self.assertIn("merge was authorized", self.close().stderr)
+        self.ok("skip", "--action", "merge", "--reason", "nothing else to merge into today")
+        self.closes()
+
+    def test_a_profile_permission_and_other_actions_oblige_nothing(self):
+        git(self.dir, "remote", "add", "origin", "https://github.com/acme/app.git")
+        self.profile("set", "release.integrate", "pr")
+        self.profile("set", "release.push", "auto")
+        self.profile("confirm")
+        self.pushed()
+        self.ok("authorize", "--action", "pr", "--source", "profile", "--data", str(self.data))
+        self.allow("commit")
+        self.allow("rollback", "roll back if it breaks")
+        self.gate("G7")
+        self.closes()
+
+    def test_a_report_only_run_says_why_too(self):
+        self.init("--kind", "review")
+        self.gate("G1", "G2", "G6")
+        self.allow("merge", "merge if it is clean")
+        self.assertIn("merge was authorized", self.close().stderr)
+        self.ok("skip", "--action", "merge", "--reason", "a review run cannot release; a ship run will")
+        self.closes()
+
+    def test_older_ledgers_are_unchanged(self):
+        self.pushed()
+        self.allow("merge")
+        self.gate("G7")
+        self.edit(lambda led: (led.pop("ledger_version"), led.update(outcome="COMPLETE")))
+        self.ok("check")
+        self.edit(lambda led: led.update(outcome="IN_PROGRESS"))
+        self.refused("skip", "--action", "merge", "--reason", "an older ledger needs no skip")
+
+    def test_a_malformed_skip_covers_nothing(self):
+        self.pushed()
+        self.allow("merge")
+        self.gate("G7")
+        for bad in ("x", ["x"], [{"action": "merge"}], [{"action": "merge", "reason": "ok"}],
+                    [{"action": "push", "reason": "long enough reason"}]):
+            self.edit(lambda led: led.update(skipped=bad))
+            r = self.close()
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertNotIn("Traceback", r.stderr)
+
+
 class OneTargetTests(Release):
     def deploy(self, target, *extra):
         return ("authorize", "--action", "deploy", "--source", "prompt", "--quote", "deploy it", "--target", target, *extra)

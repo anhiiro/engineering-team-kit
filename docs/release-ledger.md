@@ -34,6 +34,23 @@ No release action exited non-zero without a later successful retry (same action,
 repository), and no L4 decision is `pending`. `check` also rejects an L4 decision that is `autonomous`, or
 `approved` without the user's words in `answer_quote`.
 
+In a version 2 ledger, each `pr`, `merge`, `tag` or `deploy` authorization from the user's words
+(`prompt` or `answer`) also needs a successful (exit 0) action, or a skip record:
+
+```sh
+etk.sh run skip --action deploy --target staging --reason "the staging host is down today"
+```
+
+- With a target, the action or the skip must name that target; several targets each need their own.
+  Without one, any successful action of that kind counts, and only a skip without `--target` does.
+  Authorizations repeating a step are met together.
+- A condition ("deploy if tests pass") is not judged: if the step wasn't taken, skip it and say why.
+- A `profile` authorization obliges nothing: `auto` is standing permission, not a request. Nor do
+  `commit`, `push` and `rollback` authorizations.
+- A report-only run (`review`, `test`) can't release, so there a skip is the only way.
+- A skip covers authorizations granted up to then, never a later one. It grants nothing and doesn't
+  settle a failed action. `run skip` refuses when no such step is outstanding.
+
 ## Release steps
 
 `ready` (and so `preflight` and `act`) also refuses a G3 or G4 `PASS` resting on commands
@@ -124,7 +141,8 @@ a past event without them. These rules, like the finding rules, apply at write t
 Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
 `authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`, `question`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
-`gates_ok`, for push/pr `binding_ok`, and optional `repo`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
+`gates_ok`, for push/pr `binding_ok`, and optional `repo`), `skipped` (`action`, `target`, `reason`,
+`at`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
 `--source profile` authorization was checked against). Actions:
 `commit|push|pr|merge|tag|deploy|rollback`. Sources: `prompt` / `answer` (the user's verbatim
 words in `quote`) or `profile` (the workflow profile; only for commit, push, pr).

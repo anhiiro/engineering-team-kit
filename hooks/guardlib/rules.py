@@ -271,7 +271,7 @@ LAUNCHER_VALUE_OPTS = {"-p", "--package", "-w", "--workspace", "-F", "--filter",
 
 # Used where etk_run.py is only a word in some other program's arguments (`uv run etk_run.py gate ...`).
 LEDGER_WRITES = {"init", "phase", "authorize", "act", "decide", "gate", "ac", "finding", "command", "close",
-                 "followup", "spawn", "note", "baseline"}
+                 "followup", "spawn", "note", "baseline", "skip"}
 
 
 GIT_READ = {"diff", "log", "show", "status", "grep", "blame", "rev-parse", "ls-files", "ls-tree", "merge-base",

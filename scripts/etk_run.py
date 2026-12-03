@@ -21,6 +21,8 @@
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--repo DIR] [--data DIR] [--force-record] [RUN]   # --data is required for deploy/rollback;
                                               # --repo: a commit made in another repository
+    etk_run.py skip --action pr|merge|tag|deploy [--target T] --reason "why" [RUN]
+                      # an authorized step deliberately not done; COMPLETE needs it done or skipped
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
                       [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N]
                       [--source planner] [--tag security|behavior] [RUN]
@@ -129,6 +131,7 @@ PROFILE_OK = {"commit", "push", "pr"}            # a workflow profile may pre-au
 NEEDS_USER_WORDS = {"merge", "tag", "deploy", "rollback"}  # need the user's own words (prompt/answer)
 GATED_ACTIONS = {"commit", "push", "pr", "merge", "tag", "deploy"}  # not before the gates pass
 OUTWARD_ACTIONS = GATED_ACTIONS - {"commit"}  # leave the machine: only from runs that build something (NEEDS_AC)
+OWED_ACTIONS = ("pr", "merge", "tag", "deploy")  # asked for in the user's words: done or skipped before COMPLETE
 # Whole words, where `-` and `_` count as part of a word: "prod" doesn't match "prod-eu" or "nonprod".
 PROD_WORDS = re.compile(r"(?<![\w-])(production|prod|live)(?![\w-])", re.I)
 # A negation earlier in the same clause ("don't deploy to prod", "không deploy live").
@@ -966,6 +969,36 @@ def default_push_problem(led: dict, raw_data: str | None) -> str | None:
             f"naming {branch}>\" --quote \"<their words>\"` (without --quote-scope)")
 
 
+def unfulfilled_steps(auths: list, acts: list, skips: list) -> list[tuple[str, str, dict]]:
+    """(action, target, authorization) for each pr, merge, tag or deploy the user's own words authorized that
+    neither succeeded nor was skipped since. A permission without a target is met by any target's success, but
+    only by a skip without one. A profile's `auto` is standing permission, not a request, so it obliges nothing."""
+    out = {}
+    for au in auths:
+        action, target = au.get("action"), _text(au.get("target"))
+        if action not in OWED_ACTIONS or au.get("source") == "profile":
+            continue
+        done = any(x.get("action") == action and type(x.get("exit")) is int and x["exit"] == 0
+                   and (not target or _text(x.get("target")) != "" and same_target(target, _text(x["target"]), action))
+                   for x in acts)
+        granted = _ts(au.get("granted_at"))
+        skipped = any(x.get("action") == action and bool(_text(x.get("target"))) == bool(target)
+                      and (not target or same_target(target, _text(x.get("target")), action))
+                      and not (granted and _ts(x.get("at")) and granted > _ts(x.get("at"))) for x in skips)
+        if not done and not skipped:
+            out.setdefault((action, target.lower()), (action, target, au))
+    return list(out.values())
+
+
+def unfulfilled_message(action: str, target: str, au: dict) -> str:
+    aim = f" --target {shlex.quote(target)}" if target else ""
+    needs = {"pr": " --url U --base B", "deploy": " --data DIR" + ("" if target else " --target <name>")}
+    return (f"{action}{' ' + target if target else ''} was authorized ({au.get('source')}: "
+            f"{_text(au.get('quote'))[:60]!r}) but no successful {action} is recorded for it. If it happened, record it "
+            f"(`run act --action {action}{aim}{needs.get(action, '')} --exit 0`); if it was deliberately not done, "
+            f"`run skip --action {action}{aim} --reason \"why\"`; otherwise close INCOMPLETE or BLOCKED")
+
+
 def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, errors: list[str]) -> None:
     """Phase, authorizations, actions, decisions and G7. Absent fields (old ledgers) are fine."""
     if "phase" in ledger and ledger["phase"] not in PHASES:
@@ -1063,6 +1096,18 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
     failed = [msg for n, step, msg in failed if not any(m > n and done == step for m, done in succeeded)]
     if outcome == "COMPLETE":
         errors.extend(f"COMPLETE but {f}" for f in failed)
+
+    if is_v2(ledger):
+        skips = []
+        for n, sk in enumerate(_list_of_dicts(ledger, "skipped", errors), 1):
+            if sk.get("action") not in OWED_ACTIONS or not isinstance(sk.get("target", ""), str) \
+                    or len(_text(sk.get("reason"))) < MIN_EVIDENCE:
+                errors.append(f"skipped #{n}: needs an action from {', '.join(OWED_ACTIONS)}, a string target and a "
+                              "reason (record it with `run skip`)")
+                continue
+            skips.append(sk)
+        if outcome == "COMPLETE":
+            errors.extend(f"COMPLETE but {unfulfilled_message(*x)}" for x in unfulfilled_steps(auths, acts, skips))
 
     seen = set()
     for d in _list_of_dicts(ledger, "decisions", errors):
@@ -1803,6 +1848,29 @@ def cmd_act(a) -> int:
     return update_ledger(a.path, change)
 
 
+def cmd_skip(a) -> int:
+    """Record that an authorized pr, merge, tag or deploy was deliberately not done. Grants nothing."""
+    reason = real_text("--reason", a.reason)
+
+    def change(led):
+        if not is_v2(led):
+            refuse("this ledger predates version 2, whose checks don't ask for a skip")
+        auths, acts, skips = ([x for x in ledger_list(led, k) if isinstance(x, dict)]
+                              for k in ("authorizations", "actions", "skipped"))
+        target = norm_target(a.target, a.action) if a.target else ""
+        if a.target and not target.strip():
+            refuse(f"--target {a.target!r} names nothing; give the authorization's target, or leave --target out")
+        pending = [t for action, t, _ in unfulfilled_steps(auths, acts, skips) if action == a.action]
+        if not any(bool(t) == bool(target) and (not t or same_target(t, target, a.action)) for t in pending):
+            waiting = ", ".join(f"--target {shlex.quote(t)}" if t else "without --target" for t in pending)
+            refuse(f"nothing to skip: no unfulfilled {a.action} authorization "
+                   + (f"for {target!r}" if target else "without a target")
+                   + (f" (unfulfilled: {waiting})" if waiting else ""))
+        ledger_list(led, "skipped").append({"action": a.action, "target": target, "reason": reason, "at": now_iso()})
+        return f"skipped {a.action}{' ' + target if target else ''}: {reason[:80]}"
+    return update_ledger(a.path, change)
+
+
 def cmd_decide(a) -> int:
     if not a.id.strip() or (a.question is not None and not a.question.strip()):
         refuse("--id and --question must not be empty")
@@ -2497,6 +2565,12 @@ def cmd_render(a) -> int:
                 where += f" in {one_line(ac['repo'])}"
             print(f"| {one_line(ac.get('action'))}{' (production)' if ac.get('production') is True else ''} | "
                   f"{one_line(ac.get('target') or '—')} | {where} | {one_line(ac.get('exit'))} |")
+    skips = [x for x in (led.get("skipped") if isinstance(led.get("skipped"), list) else []) if isinstance(x, dict)]
+    if skips:
+        print("\n**Skipped release steps** (authorized, deliberately not done)")
+        for x in skips:
+            print(f"- {one_line(x.get('action'))}{' ' + one_line(x['target']) if x.get('target') else ''}: "
+                  f"{one_line(x.get('reason'))}")
     print(f"\nLedger check: {'OK' if not errors else 'FAILED — ' + '; '.join(errors)}")
     return 0
 
@@ -2715,6 +2789,10 @@ def main() -> int:
                     help="record a step that already happened although `ready` fails (gates_ok false) or the "
                          "profile's binding moved (binding_ok false); `check` fails both. Also records one whose "
                          "commit ref or PR url/base is unknown")
+    sk = sub.add_parser("skip", help="record that an authorized pr, merge, tag or deploy was deliberately not done")
+    sk.add_argument("--action", required=True, choices=OWED_ACTIONS)
+    sk.add_argument("--target", default="", help="the authorization's target; leave out if it has none")
+    sk.add_argument("--reason", required=True, help="why it was not done")
     pf = sub.add_parser("preflight", help="right before a push or PR: ready, plus the profile binding re-check")
     pf.add_argument("--action", required=True, choices=["commit", "push", "pr"])
     pf.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; needed when the profile authorized it")
@@ -2735,7 +2813,7 @@ def main() -> int:
                     help="this decision changes the agreed scope or the cycle limit: never autonomous")
     de.add_argument("--extend-cycles", type=int, default=None, metavar="N",
                     help="raise max_cycles to N; needs --status approved and the user's --answer-quote")
-    for s, fn in ((ph, cmd_phase), (au, cmd_authorize), (ac, cmd_act), (de, cmd_decide)):
+    for s, fn in ((ph, cmd_phase), (au, cmd_authorize), (ac, cmd_act), (sk, cmd_skip), (de, cmd_decide)):
         s.add_argument("path", nargs="?", metavar="RUN")
         s.set_defaults(fn=fn)
     fi = sub.add_parser("finding", help="add, import, update or resolve findings (instead of editing gates.json)")
