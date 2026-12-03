@@ -19,7 +19,8 @@
                       # a prompt/answer quote (not for commit), or the question it answers, names the action or
                       # target, else --quote-scope blanket
     etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
-                   [--data DIR] [--force-record] [RUN]      # --data is required for deploy/rollback
+                   [--repo DIR] [--data DIR] [--force-record] [RUN]   # --data is required for deploy/rollback;
+                                              # --repo: a commit made in another repository
     etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
                       [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N]
                       [--source planner] [--tag security|behavior] [RUN]
@@ -33,8 +34,8 @@
     etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [--weak] [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
     etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
-    etk_run.py baseline record --ref SHA --cmd "npm test" [--failed ID...] [RUN]   # runs nothing
-    etk_run.py command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--run RUN]
+    etk_run.py baseline record --ref SHA --cmd "npm test" [--failed ID...] [--repo DIR] [RUN]   # runs nothing
+    etk_run.py command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--repo DIR] [--run RUN]
     etk_run.py spawn --role R --model M [--cycle N] [--agent-id ID] [--resumed] [RUN]
     etk_run.py note add --text "what happened" [RUN]
     etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
@@ -201,6 +202,9 @@ IMPORT_KEYS = ("id", "severity", "category", "location", "evidence", "expected",
 
 # A git call that may not reach out: no lazy fetch of a partial clone's objects, so no ssh or remote helper.
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+# Inherited variables that would make git read another repository than the directory it runs in.
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE")
 
 
 LEDGER_DOC = Path(__file__).resolve().parent.parent / "docs" / "release-ledger.md"
@@ -214,6 +218,32 @@ def git_root() -> Path:
     except OSError:
         pass
     return Path.cwd()
+
+
+def git_in(repo: str, *args: str) -> str | None:
+    """stdout of a read-only, offline git call in `repo` (the ledger's repository when empty), or None."""
+    env = {**os.environ, **OFFLINE}
+    for name in GIT_LOCATION_ENV if repo else ():
+        env.pop(name, None)
+    try:
+        out = subprocess.run([*etk_profile.GIT, "--no-pager", *args], cwd=repo or git_root(), capture_output=True,
+                             text=True, timeout=5, env=env)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return out.stdout.rstrip("\n") if out.returncode == 0 else None
+
+
+def repo_arg(raw: str | None) -> str:
+    """The work tree `--repo` names, as its real top-level path; "" for none or the ledger's own."""
+    if raw is None:
+        return ""
+    out = git_in(os.path.realpath(raw), "rev-parse", "--is-inside-work-tree", "--show-toplevel") \
+        if raw.strip() and os.path.isdir(raw) else None
+    inside, _, top = (out or "").partition("\n")
+    if inside != "true" or not top:
+        refuse(f"--repo {raw!r} is not a git work tree")
+    top = os.path.realpath(top)
+    return "" if top == os.path.realpath(git_root()) else top
 
 
 def runs_dir() -> Path:
@@ -453,7 +483,13 @@ def is_v2(ledger: dict) -> bool:
 
 
 def baseline_applies(ledger: dict, gate: str) -> bool:
-    return gate == "G4" and is_v2(ledger) and "baseline" in ledger
+    return gate == "G4" and is_v2(ledger) and ("baseline" in ledger or "baselines" in ledger)
+
+
+def baselines(ledger: dict) -> list:
+    """Every recorded baseline: the `baselines` list, and the single `baseline` of ledgers written before it."""
+    many = ledger.get("baselines", [])
+    return ([ledger["baseline"]] if "baseline" in ledger else []) + (many if isinstance(many, list) else [many])
 
 
 def command_words(cmd) -> list[str]:
@@ -468,15 +504,32 @@ def id_list(v) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
-def baseline_problem(base, c: dict) -> str | None:
-    """Why the baseline doesn't excuse this failed command, or None when it does."""
-    if not isinstance(base, dict) or not isinstance(base.get("cmd"), str) or not id_list(base.get("failed")):
+def well_formed_baseline(base) -> bool:
+    return isinstance(base, dict) and isinstance(base.get("cmd"), str) and id_list(base.get("failed")) \
+        and isinstance(base.get("repo", ""), str)
+
+
+def baseline_key(base: dict) -> tuple:
+    return command_words(base["cmd"]), base.get("repo", "")
+
+
+def baseline_problem(ledger: dict, c: dict) -> str | None:
+    """Why no baseline excuses this failed command, or None when its own does: the one recorded for the same
+    command line in the same repository (no `repo` on both means the ledger's)."""
+    found = baselines(ledger)
+    if not found or not all(map(well_formed_baseline, found)):
         return "the recorded baseline is malformed; record it again"
     failed, flaky = c.get("failed_ids"), c.get("flaky") or []
     if not failed or not id_list(failed) or not id_list(flaky):
         return "no failing ids are attached to it (`run command baseline G4 --index N --failed ID...`)"
-    if command_words(c.get("cmd")) != command_words(base["cmd"]):
-        return f"the baseline was taken with another command line, `{base['cmd']}`"
+    same = [b for b in found if command_words(b["cmd"]) == command_words(c.get("cmd"))]
+    if not same:
+        return "the baseline was taken with another command line, " + ", ".join(f"`{b['cmd']}`" for b in found)
+    base = next((b for b in same if b.get("repo", "") == c.get("repo", "")), None)
+    if base is None:
+        where = ", ".join(b.get("repo") or "this repository" for b in same)
+        return (f"the baseline for that command line is for {where}; say where this command ran "
+                "(`run command baseline G4 --index N --failed ID... [--repo DIR]`) or record a baseline there")
     excused = set(base["failed"]) | set(flaky if str(c.get("flaky_reason") or "").strip() else [])
     new = [x for x in failed if x not in excused]
     if new:
@@ -642,7 +695,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                 elif type(c.get("exit_code")) is not int:
                     errors.append(f"{g}: `{c.get('cmd')}` exit_code must be an integer, got {c.get('exit_code')!r}")
                 elif c.get("exit_code") != 0 and baseline_applies(ledger, g):
-                    why = baseline_problem(ledger["baseline"], c)
+                    why = baseline_problem(ledger, c)
                     if why:
                         errors.append(f"{g}: PASS but `{c.get('cmd')}` has exit_code {c.get('exit_code')}: {why}")
                     else:
@@ -966,9 +1019,9 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
             errors.append(f"{label}: target must be a string")
             continue
         if ac["exit"] != 0:
-            failed.append((n, act, target.lower(), label + f" exited {ac['exit']}"))
+            failed.append((n, (act, target.lower(), _text(ac.get("repo"))), label + f" exited {ac['exit']}"))
         else:
-            succeeded.append((n, act, target.lower()))
+            succeeded.append((n, (act, target.lower(), _text(ac.get("repo")))))
         if "binding_ok" in ac and type(ac["binding_ok"]) is not bool:
             errors.append(f"{label}: binding_ok must be true or false (record actions with `act`)")
             continue
@@ -982,8 +1035,7 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
                           f"{'/'.join(sorted(NEEDS_AC))} runs")
         at = _ts(ac.get("at"))
         match = [au for au in auths if au["action"] == act
-                 and (not _text(au.get("target"))
-                      or same_target(_text(au.get("target")), target, act))
+                 and covers_target(_text(au.get("target")), target, act, _text(ac.get("repo")))
                  and not (at and _ts(au.get("granted_at")) and _ts(au.get("granted_at")) > at)]
         if not match:
             errors.append(f"{label}: no authorization for it (record the user's permission with `authorize` first)")
@@ -1007,9 +1059,8 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
                        for au in named):
                 errors.append(f"{label}: production {act}, but no authorization quote names the target "
                               "or says production/prod/live")
-    # A failed step that a later run of the same action on the same target got through is settled.
-    failed = [msg for n, act, target, msg in failed
-              if not any(m > n and a == act and t == target for m, a, t in succeeded)]
+    # A failed step that a later run of the same action on the same target (and repository) got through is settled.
+    failed = [msg for n, step, msg in failed if not any(m > n and done == step for m, done in succeeded)]
     if outcome == "COMPLETE":
         errors.extend(f"COMPLETE but {f}" for f in failed)
 
@@ -1452,9 +1503,15 @@ def same_target(a: str, b: str, action: str) -> bool:
     return x == y if action in BRANCH_ACTIONS else x.lower() == y.lower()
 
 
-def norm_target(target: str | None, action: str | None = None) -> str:
+def covers_target(allowed: str, target: str, action: str, repo: str) -> bool:
+    """An authorization for `allowed` covers an action on `target`. An empty `target` means the branch checked
+    out here, which says nothing about a commit in another repository (`repo`)."""
+    return not allowed or bool(target or not repo) and same_target(allowed, target, action)
+
+
+def norm_target(target: str | None, action: str | None = None, repo: str = "") -> str:
     """For push/pr/commit, `origin/x`, `refs/remotes/origin/x` and `refs/heads/x` name branch `x` (one level
-    stripped, case kept); an empty target is the branch checked out in this repository. Other actions
+    stripped, case kept); an empty target is the branch checked out in `repo` (default: this repository). Other actions
     (deploy environments, tags) keep their name as given."""
     t = (target or "").strip()
     if action not in BRANCH_ACTIONS:
@@ -1462,14 +1519,7 @@ def norm_target(target: str | None, action: str | None = None) -> str:
     for pre in ("refs/heads/", "refs/remotes/origin/", "origin/"):
         if t.startswith(pre):
             return t[len(pre):]
-    if not t:
-        try:
-            out = subprocess.run([*etk_profile.GIT, "-C", str(git_root()), "branch", "--show-current"],
-                                 capture_output=True, text=True, timeout=5)
-            t = out.stdout.strip() if out.returncode == 0 else ""
-        except OSError:
-            t = ""
-    return t
+    return t or (git_in(repo, "branch", "--show-current") or "").strip()
 
 
 def cmd_authorize(a) -> int:
@@ -1674,22 +1724,20 @@ def push_elsewhere(command: str | None) -> str | None:
     return None
 
 
-def resolve_commit(ref: str) -> str | None:
-    """The full hash of the commit `ref` names here, or None. A `:` form (`:path`, `rev:path`, `:/text`) is
+def resolve_commit(ref: str, repo: str = "") -> str | None:
+    """The full hash of the commit `ref` names in `repo`, or None. A `:` form (`:path`, `rev:path`, `:/text`) is
     never a commit's name and can read the index, so it isn't passed to git. No lazy fetch."""
     if ":" in ref:
         return None
-    try:
-        out = subprocess.run([*etk_profile.GIT, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"],
-                             cwd=git_root(), capture_output=True, text=True, timeout=5,
-                             env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return out.stdout.strip() if out.returncode == 0 else None
+    return git_in(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
 
 
 def cmd_act(a) -> int:
     check_data(a.data)
+    if a.repo is not None and a.action != "commit":
+        refuse("--repo goes with --action commit; a push or PR is bound to the current work tree (use one ledger per "
+               "repository)")
+    repo = repo_arg(a.repo)
     production = a.production
     if a.action in {"deploy", "rollback"} and not a.data:
         refuse(f"act --action {a.action} needs --data DIR (the plugin data dir) so the profile can say "
@@ -1708,7 +1756,7 @@ def cmd_act(a) -> int:
     def change(led):
         actions = ledger_list(led, "actions")
         moved = None
-        act_target = norm_target(a.target, a.action)
+        act_target = norm_target(a.target, a.action, repo)
         if a.action in {"push", "pr"}:
             moved = (push_elsewhere(a.command) if a.action == "push" else None) \
                 or profile_authorization_moved(led, a.action, a.data)
@@ -1726,16 +1774,16 @@ def cmd_act(a) -> int:
         if not a.force_record:
             granted = [x for x in ledger_list(led, "authorizations") if isinstance(x, dict)
                        and x.get("action") == a.action
-                       and (not x.get("target") or same_target(str(x["target"]), act_target, a.action))]
+                       and covers_target(str(x.get("target") or ""), act_target, a.action, repo)]
             if not granted:
                 refuse(f"{a.action} refused: no authorization for it is recorded. Run `authorize --action "
                        f"{a.action}` first (`--retroactive` if the user already said yes), or --force-record")
         ref = a.ref or ""
         if a.action == "commit" and a.exit == 0:
-            sha = resolve_commit(ref.strip()) if ref.strip() else None
+            sha = resolve_commit(ref.strip(), repo) if ref.strip() else None
             if not sha and not a.force_record:
-                refuse(f"commit refused: --ref {ref!r} is not a commit in this repository. Pass the new commit's "
-                       "hash (a commit a hook rejected is `--exit 1`)")
+                refuse(f"commit refused: --ref {ref!r} is not a commit in {repo or 'this repository'}. Pass the new "
+                       "commit's hash (a commit a hook rejected is `--exit 1`; one made elsewhere needs --repo DIR)")
             ref = sha or ref
         if a.action == "pr" and a.exit == 0 and not a.force_record:
             missing = [f"--{k}" for k in ("url", "base") if not getattr(a, k).strip()]
@@ -1744,7 +1792,7 @@ def cmd_act(a) -> int:
         actions.append({"action": a.action, "target": act_target if a.action in {"push", "pr", "commit"} else (a.target or ""),
                         "ref": ref, "url": a.url or "",
                         "command": a.command or "", "exit": a.exit, "production": production,
-                        "at": now_iso(), "gates_ok": ok})
+                        "at": now_iso(), "gates_ok": ok, **({"repo": repo} if repo else {})})
         if a.action == "pr" and a.base:
             actions[-1]["base"] = norm_target(a.base, "pr")
         if a.action in {"push", "pr"}:
@@ -2050,7 +2098,7 @@ def cmd_gate(a) -> int:
                 if c.get("exit_code") == 0:
                     continue
                 if baseline_applies(led, g):
-                    why = baseline_problem(led["baseline"], c)
+                    why = baseline_problem(led, c)
                 else:
                     why = None if c.get("pre_existing_failures") else "fix it, rerun, and supersede the failed record"
                 if why:
@@ -2129,6 +2177,7 @@ def cmd_command_baseline(a) -> int:
     if not failed:
         refuse("command baseline needs --failed ID...: the ids that failed in that command")
     why = real_text("--reason (why those are flaky)", a.reason) if flaky else None
+    repo = repo_arg(a.repo)
 
     def change(led):
         need_v2(led)
@@ -2137,11 +2186,14 @@ def cmd_command_baseline(a) -> int:
             refuse(f"command #{a.index} has exit {c.get('exit_code')}"
                    + (" and is superseded" if is_superseded(c) else "") + ": only a live failed command takes ids")
         c["failed_ids"] = failed
+        c.pop("repo", None)
+        if repo:
+            c["repo"] = repo
         c.pop("flaky", None)
         c.pop("flaky_reason", None)
         if flaky:
             c["flaky"], c["flaky_reason"] = flaky, why
-        problem = baseline_problem(led["baseline"], c) if "baseline" in led else "no baseline is recorded yet"
+        problem = baseline_problem(led, c) if baseline_applies(led, "G4") else "no baseline is recorded yet"
         return (f"G4 command #{a.index}: {len(failed)} failing id(s), self-reported; "
                 + (problem or "all in the baseline or declared flaky"))
     return update_ledger(a.path, change)
@@ -2152,26 +2204,34 @@ def cmd_baseline(a) -> int:
     line = (a.ran or "").strip()
     if not line:
         refuse("--cmd needs the command whose failures these are")
-    sha = resolve_commit(a.ref.strip()) if a.ref.strip() else None
+    repo = repo_arg(a.repo)
+    sha = resolve_commit(a.ref.strip(), repo) if a.ref.strip() else None
     if not sha:
-        refuse(f"--ref {a.ref!r} is not a commit in this repository")
+        refuse(f"--ref {a.ref!r} is not a commit in {repo or 'this repository'}")
     failed = test_ids("--failed", a.failed)
 
     def change(led):
         need_v2(led)
-        again = "baseline" in led
-        led["baseline"] = {"ref": sha, "cmd": line, "failed": failed, "at": now_iso()}
+        new = {"ref": sha, "cmd": line, "failed": failed, "at": now_iso(), **({"repo": repo} if repo else {})}
+        found = baselines(led)
+        kept = [b for b in found if well_formed_baseline(b) and baseline_key(b) != baseline_key(new)]
+        again = len(kept) < len(found)
+        led.pop("baseline", None)
+        led["baselines"] = kept + [new]
         acs = led.get("acceptance_criteria")
         met = [str(x.get("id")) for x in acs if isinstance(x, dict) and str(x.get("status", "")).lower() in AC_MET] \
             if isinstance(acs, list) else []
         if again and met:
             print(f"[etk] warning: the baseline was recorded again with {', '.join(met)} already marked met: "
                   "check against the new one", file=sys.stderr)
-        return f"baseline at {sha[:12]}: {len(failed)} failing id(s), self-reported (nothing was run)"
+        return (f"baseline at {sha[:12]}{' in ' + repo if repo else ''}: {len(failed)} failing id(s), self-reported "
+                "(nothing was run)")
     return update_ledger(a.path, change)
 
 
 def cmd_command(a) -> int:
+    if a.repo is not None and a.op != "baseline":
+        refuse("--repo goes with `command baseline`")
     if a.op == "add":
         a.gate = list(dict.fromkeys(a.gate))
         return cmd_command_add(a)
@@ -2371,6 +2431,7 @@ def cmd_render(a) -> int:
         ev = " ".join(str(gate.get("evidence") or "—").split())
         cmd_list = gate.get("commands") if isinstance(gate.get("commands"), list) else []
         cmds = "; ".join(f"`{c.get('cmd')}`→{c.get('exit_code')}" + (" (weak)" if c.get("weak") else "")
+                         + (f" (in {' '.join(str(c['repo']).split())})" if c.get("repo") else "")
                          + (" (superseded)" if c.get("superseded") else "")
                          for c in cmd_list if isinstance(c, dict))
         if cmds:
@@ -2401,9 +2462,9 @@ def cmd_render(a) -> int:
         for f in hard:
             print(f"- {f.get('id')} [{f['hardening'].get('layer')}] {f['hardening'].get('proposal')}")
     one_line = lambda v: " ".join(str(v).split()).replace("|", "\\|")
-    base = led.get("baseline")
-    if isinstance(base, dict) and id_list(base.get("failed")):
-        print(f"\n**Baseline** (self-reported ids): `{one_line(base.get('cmd'))}` at {str(base.get('ref'))[:12]}, "
+    for base in filter(well_formed_baseline, baselines(led)):
+        where = f" in {one_line(base['repo'])}" if base.get("repo") else ""
+        print(f"\n**Baseline** (self-reported ids): `{one_line(base['cmd'])}` at {str(base.get('ref'))[:12]}{where}, "
               f"{len(base['failed'])} failing" + "".join(f"\n- {one_line(x)}" for x in base["failed"][:20]))
     spawns = [x for x in (led.get("spawns") if isinstance(led.get("spawns"), list) else []) if isinstance(x, dict)]
     if spawns:
@@ -2432,6 +2493,8 @@ def cmd_render(a) -> int:
         print("\n| Action | Target | Ref / URL | Exit |\n|---|---|---|---|")
         for ac in acts:
             where = " ".join(one_line(ac.get(k)) for k in ("ref", "url") if ac.get(k)) or "—"
+            if ac.get("repo"):
+                where += f" in {one_line(ac['repo'])}"
             print(f"| {one_line(ac.get('action'))}{' (production)' if ac.get('production') is True else ''} | "
                   f"{one_line(ac.get('target') or '—')} | {where} | {one_line(ac.get('exit'))} |")
     print(f"\nLedger check: {'OK' if not errors else 'FAILED — ' + '; '.join(errors)}")
@@ -2639,6 +2702,8 @@ def main() -> int:
     ac.add_argument("--action", required=True, choices=RELEASE_ACTIONS)
     for opt in ("--target", "--ref", "--url", "--command"):
         ac.add_argument(opt, default="")
+    ac.add_argument("--repo", default=None, metavar="DIR",
+                    help="for a commit: the git work tree it was made in, when not this one")
     ac.add_argument("--base", default="", help="for a PR: the branch it targets (--target is its source branch)")
     ac.add_argument("--exit", required=True, type=int)
     ac.add_argument("--production", action="store_true")
@@ -2703,6 +2768,8 @@ def main() -> int:
     co.add_argument("gate", nargs="+")
     co.add_argument("--index", type=int, default=None, help="supersede, baseline: 1-based position in the gate's commands")
     co.add_argument("--reason", default="", help="supersede: why the record no longer counts; baseline: why flaky")
+    co.add_argument("--repo", default=None, metavar="DIR",
+                    help="baseline: the git work tree the command ran in, when not this one")
     co.add_argument("--failed", action="extend", nargs="+", metavar="ID", help="baseline: test ids that failed (self-reported)")
     co.add_argument("--flaky", action="extend", nargs="+", metavar="ID", help="baseline: failing ids that are flaky")
     co.add_argument("--cmd", dest="ran", default=None, help="add: the command that ran")
@@ -2715,6 +2782,7 @@ def main() -> int:
     bl = sub.add_parser("baseline", help="record what already fails on the base commit (runs nothing)")
     bl.add_argument("op", choices=["record"])
     bl.add_argument("--ref", required=True, help="the base commit")
+    bl.add_argument("--repo", default=None, metavar="DIR", help="the git work tree --ref is in, when not this one")
     bl.add_argument("--cmd", dest="ran", required=True, help="the command that was run there")
     bl.add_argument("--failed", action="extend", nargs="*", metavar="ID", help="test ids that failed there (self-reported)")
     fu = sub.add_parser("followup", help="park work that is outside the agreed scope, for the user to decide")

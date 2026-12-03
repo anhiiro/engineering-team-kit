@@ -60,7 +60,9 @@ etk run authorize --action deploy --target staging --source prompt \
 - Feature or gitflow model: create the branch from `branches.base` with `branches.name_pattern`
   before the first commit. If the user has uncommitted work on that base, ask before switching.
 - Hooks must pass. Never `--no-verify`: fix the cause and commit again.
-- Record each commit: `etk run act --action commit --ref <sha> --exit 0`.
+- Record each commit: `etk run act --action commit --ref <sha> --exit 0`. For a multi-repo
+  release use one ledger per repository (recommended); from one ledger, add `--repo DIR` for a
+  commit or `run baseline record` in another repository.
 
 ## 3. Push and integrate
 

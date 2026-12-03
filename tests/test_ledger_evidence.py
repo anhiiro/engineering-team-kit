@@ -102,7 +102,7 @@ class BaselineTests(Base):
         r = self.ok("baseline", "record", "--ref", "HEAD", "--cmd", "touch ran.txt", "--failed", "t.a", "t.b")
         self.assertIn("self-reported", r.stdout)
         self.assertFalse((self.dir / "ran.txt").exists())
-        base = self.ledger()["baseline"]
+        [base] = self.ledger()["baselines"]
         self.assertEqual((base["ref"], base["cmd"], base["failed"]), (self.sha(), "touch ran.txt", ["t.a", "t.b"]))
         self.assertIn("not a commit", self.refused("baseline", "record", "--ref", "nope", "--cmd", "npm test"))
 
@@ -151,7 +151,7 @@ class BaselineTests(Base):
         self.assertEqual(r.returncode, 1)
         self.assertIn("baseline", r.stdout)
         # without a recorded baseline, or on an older ledger, the prose proof still counts
-        for drop in ("baseline", "ledger_version"):
+        for drop in ("baselines", "ledger_version"):
             led = self.ledger()
             kept = led.pop(drop)
             self.write(led)

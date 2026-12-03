@@ -31,6 +31,207 @@ def head(repo: Path) -> str:
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+class OtherRepoCommitTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.other = make_repo(self)
+        self.settled()
+        self.ok("authorize", "--action", "commit", "--source", "prompt", "--quote", "commit it")
+
+    def commit(self, *extra, code="0"):
+        return self.etk("act", "--action", "commit", "--exit", code, *extra)
+
+    def test_a_commit_in_another_repository_is_recorded_with_its_path(self):
+        self.assertIn("not a commit", self.refused("act", "--action", "commit", "--exit", "0", "--ref", head(self.other)))
+        (self.other / "sub").mkdir()
+        r = self.commit("--repo", str(self.other / "sub"), "--ref", head(self.other)[:10])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ac = self.ledger()["actions"][-1]
+        self.assertEqual((ac["repo"], ac["ref"], ac["target"]), (str(self.other), head(self.other), "other-main"))
+        self.assertIn(f"in {self.other}", self.ok("render").stdout)
+        self.assertIn("not a commit", self.refused("act", "--action", "commit", "--exit", "0", "--repo", str(self.other),
+                                                   "--ref", self.sha()))
+        self.ok("check")
+
+    def test_the_ledgers_own_repository_is_not_stored(self):
+        self.assertEqual(self.commit("--repo", str(self.dir), "--ref", "HEAD").returncode, 0)
+        self.assertNotIn("repo", self.ledger()["actions"][-1])
+
+    def test_repo_must_be_a_git_work_tree(self):
+        plain = tempfile.TemporaryDirectory()
+        self.addCleanup(plain.cleanup)
+        bare = Path(plain.name) / "bare.git"
+        git(Path(plain.name), "init", "-q", "--bare", str(bare))
+        for bad in ("", plain.name, str(bare), str(self.other / ".git"), str(self.other / "lib.py"),
+                    str(self.other / "missing")):
+            for code in ("0", "1"):
+                err = self.refused("act", "--action", "commit", "--exit", code, "--repo", bad, "--ref", "HEAD",
+                                   "--force-record")
+                self.assertIn("not a git work tree", err, bad)
+
+    def test_repo_is_for_commits_only(self):
+        for action in ("push", "pr", "merge", "tag"):
+            self.assertIn("--repo", self.refused("act", "--action", action, "--exit", "0", "--repo", str(self.other)))
+
+    def test_git_location_variables_do_not_override_repo(self):
+        r = subprocess.run([sys.executable, str(ETK), "act", "--action", "commit", "--exit", "0", "--repo",
+                            str(self.other), "--ref", head(self.other)], cwd=self.dir, capture_output=True, text=True,
+                           env={**os.environ, "GIT_DIR": str(self.dir / ".git")}, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ledger()["actions"][-1]["target"], "other-main")
+
+    def test_a_hostile_repository_config_runs_nothing(self):
+        marker = self.other / "program-ran"
+        hook = self.other / "evil.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        hooks = self.other / "hooks"
+        hooks.mkdir()
+        for name in ("post-index-change", "reference-transaction"):
+            (hooks / name).write_text(hook.read_text())
+            (hooks / name).chmod(0o755)
+        sha = head(self.other)
+        for key, value in (("core.fsmonitor", str(hook)), ("core.hooksPath", str(hooks)), ("core.pager", str(hook)),
+                           ("pager.rev-parse", str(hook)), ("pager.branch", str(hook)), ("core.sshCommand", str(hook)),
+                           ("core.repositoryformatversion", "1"), ("extensions.partialClone", "evil"),
+                           ("remote.evil.url", f"ext::{hook}"), ("remote.evil.promisor", "true"),
+                           ("protocol.ext.allow", "always")):
+            git(self.other, "config", key, value)
+        marker.unlink(missing_ok=True)  # setting up may run a configured program
+        for ref, code in ((sha, 0), ("f" * 40, 2), (":lib.py", 2)):
+            r = self.commit("--repo", str(self.other), "--ref", ref)
+            self.assertEqual(r.returncode, code, (ref, r.stdout + r.stderr))
+            r = self.etk("baseline", "record", "--repo", str(self.other), "--ref", ref, "--cmd", "npm test")
+            self.assertEqual(r.returncode, code, (ref, r.stdout + r.stderr))
+        self.assertFalse(marker.exists())
+
+    def test_a_targeted_authorization_does_not_cover_a_detached_commit_elsewhere(self):
+        led = self.ledger()
+        led["authorizations"] = []
+        self.write(led)
+        self.ok("authorize", "--action", "commit", "--source", "prompt", "--quote", "commit to main", "--target", "main")
+        git(self.other, "checkout", "-q", "--detach")
+        self.refused("act", "--action", "commit", "--exit", "0", "--repo", str(self.other), "--ref", "HEAD")
+        self.ok("act", "--action", "commit", "--exit", "0", "--repo", str(self.other), "--ref", "HEAD", "--force-record")
+        self.assertIn("no authorization", self.etk("check").stdout)
+
+    def test_a_success_in_one_repository_does_not_settle_a_failure_in_another(self):
+        self.assertEqual(self.commit("--repo", str(self.other), "--target", "x", code="1").returncode, 0)
+        self.assertEqual(self.commit("--target", "x", "--ref", "HEAD").returncode, 0)
+        self.gate("G7")
+        self.assertIn("exited 1", self.refused("close", "--outcome", "COMPLETE"))
+        self.assertEqual(self.commit("--repo", str(self.other), "--target", "x", "--ref", "HEAD").returncode, 0)
+        self.ok("close", "--outcome", "COMPLETE")
+
+
+class SeveralBaselineTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.other = make_repo(self)
+        self.init()
+
+    def record(self, cmd, *failed, repo=None, ref="HEAD"):
+        return self.ok("baseline", "record", "--ref", ref, "--cmd", cmd,
+                       *(["--repo", str(repo)] if repo else []), *(["--failed", *failed] if failed else []))
+
+    def red(self, cmd, *failed, repo=None):
+        self.ok("command", "add", "G4", "--type", "test", "--cmd", cmd, "--exit", "1", "--tail", "1 failed, 2 passed")
+        n = len(self.ledger()["gates"]["G4"]["commands"])
+        self.ok("command", "baseline", "G4", "--index", str(n), "--failed", *failed,
+                *(["--repo", str(repo)] if repo else []))
+
+    def pass_g4(self):
+        return self.etk("gate", "set", "G4", "--status", "PASS", "--evidence", "only the baseline failures remain")
+
+    def test_record_in_another_repository(self):
+        self.assertIn("not a commit", self.refused("baseline", "record", "--ref", head(self.other), "--cmd", "t"))
+        self.record("npm test", "t.a", repo=self.other, ref=head(self.other))
+        base = self.ledger()["baselines"][0]
+        self.assertEqual((base["repo"], base["ref"]), (str(self.other), head(self.other)))
+        self.assertIn(f"in {self.other}", self.ok("render").stdout)
+        self.assertIn("not a git work tree",
+                      self.refused("baseline", "record", "--ref", "HEAD", "--cmd", "t", "--repo", str(self.other / "no")))
+
+    def test_each_command_is_matched_to_its_own_baseline(self):
+        self.record("npm test", "t.a")
+        self.record("pytest", "p.a")
+        self.assertEqual([b["cmd"] for b in self.ledger()["baselines"]], ["npm test", "pytest"])
+        self.red("npm test", "t.a")
+        self.red("pytest", "p.a")
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok("check")
+
+    def test_a_baseline_never_excuses_a_different_command(self):
+        self.record("npm test", "t.a")
+        self.record("pytest", "p.a")
+        self.red("pytest", "t.a")  # known to fail, but under the other command
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("t.a", r.stderr)
+        self.red("make test", "p.a")
+        led = self.ledger()
+        led["gates"]["G4"]["commands"].pop(0)
+        self.write(led)
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("another command line", r.stderr)
+
+    def test_the_same_command_in_two_repositories_is_told_apart_by_repo(self):
+        self.record("npm test", "own.a")
+        self.record("npm test", "other.a", repo=self.other)
+        self.assertEqual(len(self.ledger()["baselines"]), 2)
+        self.red("npm test", "other.a")  # not said to have run in the other repository
+        self.assertIn("other.a", self.pass_g4().stderr)
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "other.a", "--repo", str(self.other))
+        self.assertEqual(self.ledger()["gates"]["G4"]["commands"][0]["repo"], str(self.other))
+        self.red("npm test", "own.a")
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"in {self.other}", self.ok("render").stdout)
+
+    def test_a_baseline_from_another_repository_does_not_excuse_this_one(self):
+        self.record("npm test", "t.a", repo=self.other)
+        self.red("npm test", "t.a")
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--repo", r.stderr)
+
+    def test_re_recording_the_same_command_and_repository_replaces_it(self):
+        self.record("npm test", "t.a")
+        self.record("npm test", "t.o", repo=self.other)
+        self.record("npm  test", "t.b")
+        self.record("npm test", "t.p", repo=self.other)
+        self.assertEqual([(b.get("repo", ""), b["failed"]) for b in self.ledger()["baselines"]],
+                         [("", ["t.b"]), (str(self.other), ["t.p"])])
+
+    def test_the_single_baseline_shape_checks_as_before_and_is_kept_when_another_is_added(self):
+        self.red_line_ledger()
+        r = self.pass_g4()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.ok("check")
+        self.record("pytest", "p.a")
+        led = self.ledger()
+        self.assertNotIn("baseline", led)
+        self.assertEqual([b["cmd"] for b in led["baselines"]], [RED_LINE, "pytest"])
+        self.ok("check")
+
+    def red_line_ledger(self):
+        self.assertEqual(self.run_exec("G4", RED).returncode, 1)
+        self.edit(lambda led: led.update(baseline={"ref": self.sha(), "cmd": RED_LINE, "failed": ["t.a"], "at": "x"}))
+        self.ok("command", "baseline", "G4", "--index", "1", "--failed", "t.a")
+
+    def test_a_malformed_baseline_list_excuses_nothing(self):
+        for bad in ("x", ["x"], [{"cmd": "npm test"}], [{"cmd": "npm test", "failed": ["t.a"], "repo": 3}]):
+            self.init()
+            self.red("npm test", "t.a")
+            self.edit(lambda led: led.update(baselines=bad))
+            r = self.pass_g4()
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertIn("malformed", r.stderr)
+            self.assertNotIn("Traceback", self.etk("render").stderr)
+
+
 class Release(Base):
     def setUp(self):
         super().setUp()

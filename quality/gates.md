@@ -82,7 +82,8 @@ or docs.
 - PASS: full or wide suite + lint/typecheck ran green, or failures are proven pre-existing and
   unrelated. Any failure not proven so is a regression: G4 is `FAIL`.
 - Record that proof with `run baseline record --ref <base sha> --cmd "<cmd>" --failed <id>...`,
-  then `run command baseline G4 --index N --failed <id>...`
+  then `run command baseline G4 --index N --failed <id>...`; one baseline per command and
+  repository (`--repo DIR` on both for another repository)
   ([rules](../docs/release-ledger.md#version-2-ledgers)).
 
 ## G5: UI/UX & accessibility
