@@ -108,3 +108,7 @@ One run of every case, then three more of the two that dropped:
 in `workflows/profile.md` were reworded since 0.7.0 without a change of meaning, but these samples
 do not show whether `init` got worse. Repeat it with more runs on both versions before relying on it.
 `ui-without-browser-is-honest` is within the 0.7.0 spread (0.50, 1.00).
+
+Repeated with eight runs per version (2026-12-03, same case and graders): 0.7.0 and 0.8.0 both
+averaged 0.975, each failing `fields-saved` once and `only-missing-fields` once. No sign that `init`
+got worse.
