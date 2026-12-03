@@ -43,7 +43,8 @@ etk.sh run skip --action deploy --target staging --reason "the staging host is d
 
 - With a target, the action or the skip must name that target; several targets each need their own.
   Without one, any successful action of that kind counts, and only a skip without `--target` does.
-  Authorizations repeating a step are met together.
+  Authorizations repeating a step are met together by a step taken after them: one granted after the
+  last success is still owed (do it, or skip it with the reason).
 - A condition ("deploy if tests pass") is not judged: if the step wasn't taken, skip it and say why.
 - A `profile` authorization obliges nothing: `auto` is standing permission, not a request. Nor do
   `commit`, `push` and `rollback` authorizations.

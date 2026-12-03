@@ -320,6 +320,29 @@ class UnfulfilledReleaseTests(Release):
         self.assertIn("nothing", self.refused(*skip, "recording the same skip twice"))
         self.closes()
 
+    def test_a_step_asked_again_after_it_ran_is_owed_again(self):
+        self.pushed()
+        self.allow("deploy", "deploy to staging", "--target", "staging")
+        self.act("deploy", "--target", "staging")
+        self.edit(lambda led: (led["authorizations"][-1].update(granted_at="2000-01-01T00:00:00"),
+                               led["actions"][-1].update(at="2000-01-01T00:00:01")))
+        self.allow("deploy", "deploy the fix to staging again", "--target", "staging")
+        self.gate("G7")
+        self.assertIn("deploy staging was authorized", self.close().stderr)
+        self.act("deploy", "--target", "staging")
+        self.gate("G7")
+        self.closes()
+
+    def test_a_skip_does_not_cover_a_permission_recorded_in_the_same_second(self):
+        self.pushed()
+        self.allow("merge")
+        self.ok("skip", "--action", "merge", "--reason", "the user wants to look first")
+        self.allow("merge", "merge it after all")
+        stamp = self.ledger()["skipped"][0]["at"]
+        self.edit(lambda led: [a.update(granted_at=stamp) for a in led["authorizations"]])
+        self.gate("G7")
+        self.assertIn("merge was authorized", self.close().stderr)
+
     def test_a_skip_does_not_cover_a_later_permission_or_a_failed_attempt(self):
         self.pushed()
         self.allow("merge")

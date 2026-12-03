@@ -971,20 +971,23 @@ def default_push_problem(led: dict, raw_data: str | None) -> str | None:
 
 def unfulfilled_steps(auths: list, acts: list, skips: list) -> list[tuple[str, str, dict]]:
     """(action, target, authorization) for each pr, merge, tag or deploy the user's own words authorized that
-    neither succeeded nor was skipped since. A permission without a target is met by any target's success, but
-    only by a skip without one. A profile's `auto` is standing permission, not a request, so it obliges nothing."""
-    out = {}
+    neither succeeded nor was skipped since it was granted. A permission without a target is met by any target's
+    success, but only by a skip without one. A profile's `auto` is standing permission, not a request, so it obliges nothing."""
+    out, seen = {}, Counter()
     for au in auths:
         action, target = au.get("action"), _text(au.get("target"))
+        nth = seen[str(action)]  # a skip records how many it saw: timestamps only resolve to a second
+        seen[str(action)] += 1
         if action not in OWED_ACTIONS or au.get("source") == "profile":
             continue
+        granted = _ts(au.get("granted_at"))
+        since = lambda x: not (granted and _ts(x.get("at")) and granted > _ts(x.get("at")))  # not older than this ask
         done = any(x.get("action") == action and type(x.get("exit")) is int and x["exit"] == 0
                    and (not target or _text(x.get("target")) != "" and same_target(target, _text(x["target"]), action))
-                   for x in acts)
-        granted = _ts(au.get("granted_at"))
+                   and since(x) for x in acts)
         skipped = any(x.get("action") == action and bool(_text(x.get("target"))) == bool(target)
                       and (not target or same_target(target, _text(x.get("target")), action))
-                      and not (granted and _ts(x.get("at")) and granted > _ts(x.get("at"))) for x in skips)
+                      and since(x) and not (type(x.get("seen")) is int and nth >= x["seen"]) for x in skips)
         if not done and not skipped:
             out.setdefault((action, target.lower()), (action, target, au))
     return list(out.values())
@@ -1866,7 +1869,8 @@ def cmd_skip(a) -> int:
             refuse(f"nothing to skip: no unfulfilled {a.action} authorization "
                    + (f"for {target!r}" if target else "without a target")
                    + (f" (unfulfilled: {waiting})" if waiting else ""))
-        ledger_list(led, "skipped").append({"action": a.action, "target": target, "reason": reason, "at": now_iso()})
+        ledger_list(led, "skipped").append({"action": a.action, "target": target, "reason": reason, "at": now_iso(),
+                                            "seen": sum(1 for x in auths if x.get("action") == a.action)})
         return f"skipped {a.action}{' ' + target if target else ''}: {reason[:80]}"
     return update_ledger(a.path, change)
 

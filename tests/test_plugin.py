@@ -137,12 +137,12 @@ class PluginStructure(unittest.TestCase):
         must not claim more than the guard does: it blocks a developer's push, not its commit."""
         rule = ("Subagents never push, merge or deploy; a worktree developer commits only on its own worktree "
                 "branch, and only when the brief says so.")
-        docs = [*PROSE, *(ROOT / "docs").glob("*.md"), ROOT / "README.md"]
+        docs = [*PROSE, *(ROOT / "docs").glob("*.md"), ROOT / "README.md", *(ROOT / "evals").glob("*/graders/*.md")]
         for doc in docs:
             text = " ".join(doc.read_text().split())
             with self.subTest(doc=str(doc.relative_to(ROOT))):
                 self.assertNotRegex(text, r"(?i)\bsubagents? (?:never|do not|don't|must not|may not|can't|cannot)(?: \w+,)* commit")
-                self.assertNotRegex(text, r"(?i)\bonly the lead commits\b")
+                self.assertNotRegex(text, r"(?i)\bonly the lead(?: \([^)]*\))? commits\b")
         for name in ("workflows/core.md", "skills/team/SKILL.md", "docs/limitations.md", "docs/workflow.md"):
             self.assertIn(rule, " ".join((ROOT / name).read_text().split()), name)
         developer = " ".join((ROOT / "agents" / "developer.md").read_text().split())
