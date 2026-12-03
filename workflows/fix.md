@@ -1,7 +1,6 @@
 # Fix (run by `team`)
 
-You are the **Lead**. Same team, same rules as `build.md`, but for
-fixing a defect.
+You are the **Lead**. Same team and rules as `build.md`, for fixing a defect.
 
 If the bug report is empty, ask for the symptom (what happens, what was expected,
 how to trigger it) and stop.
@@ -22,9 +21,9 @@ how to trigger it) and stop.
    hide it.
    Check whether the same mistake exists in sibling code paths, and mention them, but only
    fix them if they're clearly the same bug.
-4. **Size.** Per `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a tiny, obvious fix you do
+4. **Size** per `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a tiny, obvious fix you do
    yourself; otherwise a developer fixes and a fresh reviewer checks. A security-sensitive or
-   data-corrupting bug carries a risk tag (full mode); `team` set it when it opened the ledger.
+   data-corrupting bug carries a risk tag (full mode).
 5. **Fix** minimally. Run the reproduction test (now green) and the module suite.
 6. **Review loop** (every fix but a tiny one): `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`. Ask the
    reviewer specifically: does the fix address the root cause, and could it break other
@@ -32,19 +31,13 @@ how to trigger it) and stop.
 7. **Regression (G4):** run the wider suite + lint/typecheck. If tests were already failing
    before you started, prove they're pre-existing (run them on a temporary worktree of the
    base commit). Don't hide or delete them.
-8. **Make it stick.** Ask whether a lint rule, type, or test at a higher layer would have
-   caught this class of bug, and put the proposal in the report (see
-   `${CLAUDE_PLUGIN_ROOT}/quality/hardening.md`). Don't add it unasked.
-9. **Gates + report:** fill G1–G6 (`${CLAUDE_PLUGIN_ROOT}/quality/gates.md`; record test
-   commands with `etk.sh exec G3 --type test -- <cmd>` where you can), run
-   `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check`, report with
-   `${CLAUDE_PLUGIN_ROOT}/quality/report-template.md`. Include the root cause in one or
-   two sentences and the reproduction test name.
+8. **Make it stick.** Ask whether a lint rule, type or higher-layer test would have caught this
+   class of bug, and put the proposal in the report
+   (`${CLAUDE_PLUGIN_ROOT}/quality/hardening.md`). Don't add it unasked.
+9. **Gates + report:** fill G1–G6 (`${CLAUDE_PLUGIN_ROOT}/quality/gates.md`), run
+   `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check`, and report with
+   `${CLAUDE_PLUGIN_ROOT}/quality/report-template.md`, including the root cause in one or two
+   sentences and the reproduction test name.
 
-## Safety
-
-Same as build. Only the Lead commits, pushes, merges or deploys, following your workflow
-profile and the permission you gave in this conversation; subagents never do. If the run
-passes and shipping was asked for (or the profile says auto), continue with
-`${CLAUDE_PLUGIN_ROOT}/workflows/ship.md`. Never discard the user's uncommitted changes,
-no secrets, no `PASS` without evidence from this session.
+If the run passes and shipping was asked for (or the profile says auto), continue with
+`${CLAUDE_PLUGIN_ROOT}/workflows/ship.md`. The safety rules in `core.md` apply throughout.

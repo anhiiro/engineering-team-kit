@@ -119,8 +119,8 @@ schema doesn't allow, and two graders could pass without the agent doing anythin
   skill's `allowed-tools`. A and H were re-run in default permission mode after the fix
   (the numbers above for A and H are from those re-runs).
 - **The Lead had to read `etk_run.py` source to learn the stricter AC format** in G, because
-  the checker changed mid-run. The format is now spelled out in `workflows/build.md` and
-  `quality/gates.md`, and the checker's messages say what's expected.
+  the checker changed mid-run. The format is now spelled out in `docs/release-ledger.md`
+  ("Ledger files and gate fields"), and the checker's messages say what's expected.
 
 ## 0.4.0 ship flow
 

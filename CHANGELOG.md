@@ -5,6 +5,7 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ## Unreleased
 
+- Prompts: shorter instructions for the Lead; rules stated once, and ledger reference detail moved to `docs/release-ledger.md`. No behaviour change.
 - Prompts: check the tree on resume; state matrix for repeating findings; per-stream test DB/port/cache; external assumptions and a full-mode checklist in briefs.
 - Prompts: tests go through the real entry point; planner decisions are recorded; the reviewer checks docs against behaviour and lists dropped tests.
 - Release authorization: `authorize --source prompt|answer` for push, pr, merge, tag, deploy or

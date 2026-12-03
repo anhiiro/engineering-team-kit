@@ -1,7 +1,40 @@
-# Release ledger reference (G7)
+# Ledger reference (release steps and records)
 
 Commands, ledger fields and the rules `check`, `ready`, `preflight` and `act` enforce. The Lead's
 procedure is in `workflows/ship.md`; the gate semantics are in `quality/gates.md`.
+
+## Ledger files and gate fields
+
+The ledger is `.etk/runs/<id>/gates.json`; `scripts/etk_run.py check` refuses an inconsistent one.
+Without a path, `check`/`render`/`exec`/`latest` use the newest run this session could have
+made: never a symlink, a future-dated run name, or a ledger git tracks. If `.etk` or
+`.etk/runs` is a symlink, or git tracks anything under `.etk/`, `init` and the no-path
+commands refuse (exit 2). An explicit path must lie inside the repo's real `.etk/runs/`.
+
+Each acceptance criterion is an object:
+`{"id": "AC-1", "text": "…", "status": "open | partial | met | unmet", "evidence": "test `…`"}`.
+`check` refuses `COMPLETE` unless every one is `met`.
+
+`check` warns about G3/G4 `PASS` commands that were not recorded by `exec` (a warning, so older
+ledgers still validate). `exec` is deliberately not in any skill's `allowed-tools`: it runs
+arbitrary commands, so pre-approving it would skip the permission prompt. Ledgers from before G7
+may lack that gate.
+
+A G4 command entry with failures proven pre-existing, when no baseline is recorded:
+
+```json
+{"cmd": "npm test", "exit_code": 1,
+ "pre_existing_failures": ["formats refunds (negative cents)"],
+ "baseline_evidence": "same test fails on base commit abc123 in a temp worktree: exit 1, 1 failure"}
+```
+
+## What `COMPLETE` also requires of releases and decisions
+
+No release action exited non-zero without a later successful retry (same action and target), and
+no L4 decision is `pending`. `check` also rejects an L4 decision that is `autonomous`, or
+`approved` without the user's words in `answer_quote`.
+
+## Release steps
 
 `ready` (and so `preflight` and `act`) also refuses a G3 or G4 `PASS` resting on commands
 added with `run command add`: a release needs each of those commands recorded by `exec` too.
@@ -112,8 +145,10 @@ production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr
 create`: it exits 0 only when `ready` holds, a push/pr authorization is recorded, and a
-profile-authorized one still matches the checkout, the origin and push URLs and the git settings
-that decide where a push goes. Otherwise it exits 1 and lists why, before anything is sent.
+profile-authorized one still matches the checkout, the origin and push URLs (the profile hashes
+every push URL of `origin`) and the git settings that decide where a push goes, including that a
+plain push goes to `origin`. Otherwise it exits 1 and lists why, before anything is sent. Tests run
+repo code between authorization and push, which is why the check runs again right before the push.
 `--data` is needed when the profile authorized the step. Nothing enforces or records that it
 ran. `act --action push|pr` repeats the binding check and stores `binding_ok` on the action
 (also with `--force-record`); a push/pr whose authorization comes from the profile needs
