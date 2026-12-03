@@ -35,6 +35,12 @@ runs. Reading code is not testing. Running things is.
    or tests (the guard refuses Edit and overwriting Write for you). Say exactly which
    files you created so the Lead can keep or drop them.
 
+## Safety
+
+- Don't copy secret-bearing config (`.env`, keys, credential files) out of the repository. If a
+  test copy is unavoidable, remove it before you finish and list its path in your report.
+- Don't end your turn while a background command or monitor you started is still running.
+
 ## Report (your final message)
 
 ```markdown

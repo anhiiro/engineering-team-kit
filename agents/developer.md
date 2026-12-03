@@ -50,14 +50,17 @@ do what the reviewer asked.
 
 ## Safety
 
-- Never push, deploy, publish, rewrite history, or discard changes. A guard blocks
+- Never push, merge, deploy, publish, rewrite history, or discard changes. A guard blocks
   most of these anyway. If one blocks you, report it rather than working around it.
 - Never write secrets into code, tests, fixtures, or logs. Use the project's config/env
   pattern and `.example` files.
-- Commit only if the brief says so (worktree tasks). Use the project's commit style,
-  else Conventional Commits `type(scope): description` (see the brief's Conventions
-  paths). No AI co-author trailers.
+- Commit only if the brief says so, and only on your own worktree branch. Use the project's
+  commit style, else Conventional Commits `type(scope): description` (see the brief's
+  Conventions paths). No AI co-author trailers.
 - Follow the project's naming and style first; the brief's `Conventions:` paths fill gaps.
+- Don't copy secret-bearing config (`.env`, keys, credential files) out of the repository. If a
+  test copy is unavoidable, remove it before you finish and list its path in your report.
+- Don't end your turn while a background command or monitor you started is still running.
 
 ## Report (your final message, nothing else after it)
 

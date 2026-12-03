@@ -31,8 +31,8 @@ land it first, then branch the parallel work from there.
 
 ## 3. Integrate (Lead)
 
-Each worktree developer commits on its own branch and reports the branch name. Bring the changes
-into the main checkout **without** creating commits on the user's branch (unless the user allowed
+Each worktree developer, told to in its brief, commits on its own branch and reports the branch
+name. Bring the changes into the main checkout **without** creating commits on the user's branch (unless the user allowed
 commits), and without touching the index:
 
 ```bash

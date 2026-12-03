@@ -199,10 +199,13 @@ it, and plain prompts for trivial edits.
 
 ## Scope
 
-- Only the Lead commits, pushes, merges or deploys, following your workflow profile and
-  the permission you gave in this conversation; subagents never do. Merge and deploy always
-  need your words, and production must be named. Bitbucket PRs are link-only (no CLI),
-  and SVN gets commit only. ETK doesn't talk to issue trackers.
+- The Lead releases, following your workflow profile and the permission you gave in this
+  conversation. Subagents never push, merge or deploy; a worktree developer commits only on
+  its own worktree branch, and only when the brief says so. The guard blocks a subagent's push,
+  PR merge and deploy, but not a developer's `git commit` or local `git merge`: those limits are
+  instructions. Merge and deploy always need your words, and production must be named.
+  Bitbucket PRs are link-only (no CLI), and SVN gets commit only. ETK doesn't talk to issue
+  trackers.
 - The Lead decides the task size. It can be wrong in either direction. Tell it ("treat this
   as large", "no review needed") and it will follow you.
 - Project memory (`docs/agent/`) is only as good as what gets written there. Agents are told

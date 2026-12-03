@@ -30,9 +30,27 @@ A G4 command entry with failures proven pre-existing, when no baseline is record
 
 ## What `COMPLETE` also requires of releases and decisions
 
-No release action exited non-zero without a later successful retry (same action and target), and
-no L4 decision is `pending`. `check` also rejects an L4 decision that is `autonomous`, or
+No release action exited non-zero without a later successful retry (same action, target and
+repository), and no L4 decision is `pending`. `check` also rejects an L4 decision that is `autonomous`, or
 `approved` without the user's words in `answer_quote`.
+
+In a version 2 ledger, each `pr`, `merge`, `tag` or `deploy` authorization from the user's words
+(`prompt` or `answer`) also needs a successful (exit 0) action, or a skip record:
+
+```sh
+etk.sh run skip --action deploy --target staging --reason "the staging host is down today"
+```
+
+- With a target, the action or the skip must name that target; several targets each need their own.
+  Without one, any successful action of that kind counts, and only a skip without `--target` does.
+  Authorizations repeating a step are met together by a step taken after them: one granted after the
+  last success is still owed (do it, or skip it with the reason).
+- A condition ("deploy if tests pass") is not judged: if the step wasn't taken, skip it and say why.
+- A `profile` authorization obliges nothing: `auto` is standing permission, not a request. Nor do
+  `commit`, `push` and `rollback` authorizations.
+- A report-only run (`review`, `test`) can't release, so there a skip is the only way.
+- A skip covers authorizations granted up to then, never a later one. It grants nothing and doesn't
+  settle a failed action. `run skip` refuses when no such step is outstanding.
 
 ## Release steps
 
@@ -51,6 +69,7 @@ etk.sh run authorize --action push --source answer --quote "do all of it yoursel
 etk.sh run authorize --action push --source answer --question "Push main to origin?" --quote "ok" --target main
 etk.sh run preflight --action push|pr --data "${CLAUDE_PLUGIN_DATA}"   # right before git push / gh pr create
 etk.sh run act --action merge --target main --ref abc123 --url <pr> --command "gh pr merge 12" --exit 0
+etk.sh run act --action commit --repo ../billing --ref abc123 --exit 0   # a commit in another repository
 etk.sh run act --action deploy --target web-eu --production --data "${CLAUDE_PLUGIN_DATA}" --exit 0
 etk.sh run decide --id D1 --level L4 --question "Drop the legacy table?" --options "yes|no" --recommended no \
                   [--status pending|approved|autonomous|superseded] [--answer-quote "no, keep it"]
@@ -63,18 +82,21 @@ etk.sh run decide --id D1 --status approved --answer-quote "no, keep it"   # upd
 pass or fail `check` as before.
 
 ```sh
-etk.sh run baseline record --ref <sha> --cmd "npm test" [--failed ID...]       # records, runs nothing
-etk.sh run command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--run DIR]
+etk.sh run baseline record --ref <sha> --cmd "npm test" [--failed ID...] [--repo DIR]   # records, runs nothing
+etk.sh run command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--repo DIR] [--run DIR]
 etk.sh run ac set --id AC-1 --entry-point "POST /orders"
 etk.sh exec G3 --type runtime --weak -- ./deploy.sh --dry-run                  # also on `run command add`
 etk.sh run gate set G2 G6 --status PASS --ref S1 --evidence "…"
 ```
 
-- Baseline (`baseline`: `ref`, `cmd`, `failed`, `at`). With one recorded, a G4 `PASS` with a non-zero
-  command needs that command's `failed_ids` within the baseline's `failed` plus its `flaky` ids (with
-  `flaky_reason`), and the same command line; `pre_existing_failures` no longer excuses it. All ids
-  are self-reported: etk neither runs the base commit nor parses test output. Recording the baseline
-  again warns about criteria already `met`.
+- Baselines (`baselines`: a list of `ref`, `cmd`, `failed`, `at`, optional `repo`; older ledgers
+  have a single `baseline`, read the same way). With any recorded, a G4 `PASS` with a non-zero
+  command needs a baseline for the same command line and the same repository (`repo` on both, or on
+  neither), and that command's `failed_ids` within its `failed` plus the command's `flaky` ids (with
+  `flaky_reason`); `pre_existing_failures` no longer excuses it. `command baseline --repo DIR` says
+  a command ran in another repository. All ids are self-reported: etk neither runs the base commit
+  nor parses test output. Recording the same command and repository again replaces that baseline and
+  warns about criteria already `met`.
 - Weak records (`weak: true`) are dry runs, fakes or inner calls. A `--dry-run` command without `--weak`
   gets a warning. They don't count as runtime verification, and a G3 `PASS` needs a command that is
   neither weak nor appended by a command during `exec` (`nested-exec`). `entry_point` on a criterion is
@@ -85,6 +107,16 @@ etk.sh run gate set G2 G6 --status PASS --ref S1 --evidence "…"
   approved it. A `spawn` recorded while an `exec` was running is discarded like other edits (the
   command could have forged it); record it again.
 - `render` counts fixed medium findings that nothing has verified; they don't block.
+
+## Several repositories
+
+One ledger per repository is the recommended way for a multi-repo release; per-gate state is shared
+by the whole run. From one ledger, `--repo DIR` (on `act --action commit`, `baseline record` and
+`command baseline`) resolves the ref in that git work tree and stores its top-level path as `repo`,
+which `render` shows; anything that isn't a work tree is refused, and the ledger's own is not
+stored. A commit there without `--target` records that repository's branch. Git runs offline, with
+hooks and fsmonitor off. Push and PR have no `--repo`: their profile binding checks the current
+work tree only.
 
 ## Records that are not release steps
 
@@ -103,14 +135,15 @@ a location path that doesn't exist or a `--cycle` past the ledger's `cycles`. `s
 (`id`, `role`, `model`, `cycle`, `resumed`, `agent_id`, `at`); `phase_history` entries carry `cycle`.
 `status`, `render` and `check` read the cycle limit as `max_cycles` raised by approved extensions.
 
-`act --action commit --exit 0` needs a `--ref` that `git rev-parse` resolves to a commit here (the
-full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--force-record` records
+`act --action commit --exit 0` needs a `--ref` that `git rev-parse` resolves to a commit here, or
+in `--repo DIR` (the full hash is stored). `act --action pr --exit 0` needs `--url` and `--base`. `--force-record` records
 a past event without them. These rules, like the finding rules, apply at write time only.
 
 Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `phase`, `phase_history`,
 `authorizations` (`action`, `target`, `source`, `quote`, `condition`, `granted_at`, optional `quote_scope`, `question`),
 `actions` (`action`, `target`, `ref`, `url`, `command`, `exit`, `production`, `at`,
-`gates_ok`, and for push/pr `binding_ok`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
+`gates_ok`, for push/pr `binding_ok`, and optional `repo`), `skipped` (`action`, `target`, `reason`,
+`at`), `decisions` (upserted by `id`) and `profile_hash` (sha256 of the profile file a
 `--source profile` authorization was checked against). Actions:
 `commit|push|pr|merge|tag|deploy|rollback`. Sources: `prompt` / `answer` (the user's verbatim
 words in `quote`) or `profile` (the workflow profile; only for commit, push, pr).
@@ -140,7 +173,8 @@ negating it or be a plain yes (`ok`, `okay`, `oke`, `yes`, `y`, `yep`, `sure`, `
 "ok but not main") is refused.
 
 A `--target` that is only a prefix (`origin/`, `refs/heads/`) or blank is refused for every source
-and action. It applies when the record is written; `check` doesn't judge stored quotes, and the
+and action, and so is one holding a comma, semicolon or whitespace (record one authorization per
+target) unless it is spelled exactly as a deploy target name in the profile given with `--data`. It applies when the record is written; `check` doesn't judge stored quotes, and the
 production deploy rule below is unchanged by it.
 
 `run preflight --action push|pr --data DIR [RUN]` runs right before `git push` / `gh pr

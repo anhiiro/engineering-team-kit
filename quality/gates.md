@@ -82,7 +82,8 @@ or docs.
 - PASS: full or wide suite + lint/typecheck ran green, or failures are proven pre-existing and
   unrelated. Any failure not proven so is a regression: G4 is `FAIL`.
 - Record that proof with `run baseline record --ref <base sha> --cmd "<cmd>" --failed <id>...`,
-  then `run command baseline G4 --index N --failed <id>...`
+  then `run command baseline G4 --index N --failed <id>...`; one baseline per command and
+  repository (`--repo DIR` on both for another repository)
   ([rules](../docs/release-ledger.md#version-2-ledgers)).
 
 ## G5: UI/UX & accessibility
@@ -132,7 +133,8 @@ Only a `ship` run (implement + review + test + release) owns G7; other kinds may
    as long as the report lists them. `invalid` findings (with a `resolution`) never block.
 4. `accepted_risk` or `wont_fix` on a critical/high finding has `accepted_by_user: true`: the
    user actually said so in this conversation. The Lead cannot accept risk for the user.
-5. No release action is left failed (G7), and every L4 decision is settled in the user's words.
+5. No release action is left failed (G7), every pr, merge, tag or deploy the user authorized
+   succeeded or was recorded with `run skip`, and every L4 decision is settled in the user's words.
 
 Otherwise end it with `run close --outcome INCOMPLETE|BLOCKED --reason "..."` (`INCOMPLETE`:
 work remains; `BLOCKED`: needs the user), and the report says exactly what is missing.

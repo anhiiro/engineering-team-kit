@@ -20,7 +20,7 @@ You never need all of it. Start from the table.
 **The process, short** (`${CLAUDE_PLUGIN_ROOT}/workflows/core.md` is the whole rulebook, about one page):
 lean by default (implement, one independent review, real tests, report); full only for auth, money,
 DB migration, security or user data. Scope is the user's words; anything else becomes a followup.
-Ask once, early. Test in tiers. Only the Lead commits, pushes or deploys, and only with permission.
+Ask once, early. Test in tiers. Only the Lead pushes, merges or deploys, and only with permission.
 
 **Conventions** (`${CLAUDE_PLUGIN_ROOT}/conventions/`; the project's own rules win over them):
 `git.md` branches and commits · `naming.md` · `style.md` · `testing-errors.md` · `api.md` ·
