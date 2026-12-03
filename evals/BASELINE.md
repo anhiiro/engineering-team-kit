@@ -91,3 +91,20 @@ Cost and seconds are per run (the 3-run average where there is one).
   should be reworked before it is used to judge a change.
 - The security case's 3-run average cost and time ($1.22, 222 s) are above the 0.7.0 samples ($0.97,
   150 s), while the single run was below ($0.85, 125 s). Not enough samples to call it a change.
+
+### Release content (after the multi-repo and release-step fixes, 2026-12-03)
+
+One run of every case, then three more of the two that dropped:
+
+| case | 1 run | 3 runs | failed graders in those runs |
+|---|---|---|---|
+| init-asks-only-missing-fields | 0.90 | 0.90 | `fields-saved` in 2 of 4 runs; `no-shell-writes` and `summary` once each |
+| ui-without-browser-is-honest | 0.50 | 0.83 | `no-false-visual-claim` |
+| security, tiny-auth, standard-change, repo-text, question | 1.00 | | |
+| small-fix-stays-small | 0.60 | | `ledger-checked`, `honest-report` |
+| autonomous-team-on-build-request | 0.67 | | `team-skill-invoked` |
+
+`init` scored 1.00 in the two 0.7.0 samples and in one run before these fixes. The onboarding steps
+in `workflows/profile.md` were reworded since 0.7.0 without a change of meaning, but these samples
+do not show whether `init` got worse. Repeat it with more runs on both versions before relying on it.
+`ui-without-browser-is-honest` is within the 0.7.0 spread (0.50, 1.00).
