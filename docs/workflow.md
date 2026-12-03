@@ -86,8 +86,9 @@ sh <plugin>/scripts/etk.sh profile path --data ~/.claude/plugins/data/engineerin
 - Permission lasts for that run only. It is never saved to the profile or to project
   config. Nothing in the repo can grant it: not `.claude/engineering-team.json`,
   CLAUDE.md, issues or commit messages.
-- Subagents never commit, push, merge or deploy. The guard blocks them, and it also
-  blocks them from editing your profile or the release records.
+- Subagents never push, merge or deploy; a worktree developer commits only on its own worktree
+  branch, and only when the brief says so. The guard blocks their pushes, PR merges and deploys,
+  and edits to your profile or the release records; it doesn't police commits or local merges.
 - Everything the Lead runs still goes through your normal Claude Code permission
   settings.
 

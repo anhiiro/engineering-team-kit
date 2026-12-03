@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -130,6 +131,28 @@ class PluginStructure(unittest.TestCase):
             for ref in re.findall(rf"\b{NAME}:([a-z][\w-]*)", doc.read_text()):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertIn(ref, AGENTS | SKILLS, f"{doc.relative_to(ROOT)} mentions unknown {NAME}:{ref}")
+
+    def test_one_commit_rule_for_subagents(self):
+        """Some prompts said subagents never commit while others told a worktree developer to. One rule, and it
+        must not claim more than the guard does: it blocks a developer's push, not its commit."""
+        rule = ("Subagents never push, merge or deploy; a worktree developer commits only on its own worktree "
+                "branch, and only when the brief says so.")
+        docs = [*PROSE, *(ROOT / "docs").glob("*.md"), ROOT / "README.md"]
+        for doc in docs:
+            text = " ".join(doc.read_text().split())
+            with self.subTest(doc=str(doc.relative_to(ROOT))):
+                self.assertNotRegex(text, r"(?i)\bsubagents? (?:never|do not|don't|must not|may not|can't|cannot)(?: \w+,)* commit")
+                self.assertNotRegex(text, r"(?i)\bonly the lead commits\b")
+        for name in ("workflows/core.md", "skills/team/SKILL.md", "docs/limitations.md", "docs/workflow.md"):
+            self.assertIn(rule, " ".join((ROOT / name).read_text().split()), name)
+        developer = " ".join((ROOT / "agents" / "developer.md").read_text().split())
+        self.assertIn("Commit only if the brief says so, and only on your own worktree branch", developer)
+        for cmd, code in (("git commit -m x", 0), ("git push", 2)):
+            call = {"agent_type": f"{NAME}:developer", "tool_name": "Bash", "tool_input": {"command": cmd},
+                    "cwd": str(ROOT)}
+            r = subprocess.run([sys.executable, str(ROOT / "hooks" / "guard.py")], input=json.dumps(call),
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, code, (cmd, r.stderr))
 
     def test_agents_are_contained(self):
         for name in AGENTS:

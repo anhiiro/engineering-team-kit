@@ -36,6 +36,10 @@ etk run authorize --action deploy --target staging --source prompt \
 | commit, push, pr | the profile says `auto` (`--source profile --data …`; a PR needs `integrate: pr` plus `push: auto`), or the user's words |
 | merge, tag, deploy, rollback | the user's words only: this prompt (`prompt`) or an answer to your question (`answer`) |
 
+- One authorization per target.
+- A deploy host the user names that `deploy.targets` doesn't list, or contradicts: ask once, and
+  add it there with its `production` value (`profile set`, then `profile confirm`:
+  `workflows/profile.md`) before authorizing. Never record it as another target.
 - Quote the user verbatim. "once review finds nothing and tests pass, deploy to staging" is
   permission to deploy staging, on the condition that the run passes.
 - Except for commit, the quote must name the action or the target. When you ask, name both in
@@ -107,6 +111,10 @@ etk run authorize --action deploy --target staging --source prompt \
   production.
 
 ## 5. Close
+
+Record failed release attempts too, with their real `--exit <code>`. Each pr, merge, tag or deploy
+the user authorized needs a successful `act`, or, if deliberately not done,
+`etk run skip --action <step> [--target <its target>] --reason "<why>"`.
 
 Set G7 (PASS, FAIL, or NOT_APPLICABLE with the reason), run `etk run check`, and report with
 `quality/report-template.md`. Its "Left for you" section lists only the steps not done, and why:
