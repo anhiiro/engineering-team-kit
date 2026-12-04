@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,8 @@ from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import WINDOWS, can_symlink  # noqa: E402
 _spec = importlib.util.spec_from_file_location("etk_guard", ROOT / "hooks" / "guard.py")
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
@@ -1283,6 +1286,7 @@ GIT_CONFIG_MORE = (
 TOOL_HOME = (
     [(r, c, "block") for r in ("dev", "qa") for c in [
         "echo '{}' > ~/.claude/settings.json",
+        "echo x > ~/.local/lib/python3.12/site-packages/usercustomize.py",
         "echo '{}' > $HOME/.claude/settings.local.json",
         "cp x ~/.claude/plugins/cache/m/p/1.0/hooks/guard.py",
         "touch ~/.claude/plugins/cache/m/p/1.0/hooks/run-guard.sh",
@@ -1315,9 +1319,82 @@ ETK_INIT = (
     ]]
 )
 
+# Windows spellings. Git Bash finds `GIT`, `git.exe` and `C:\...\git.exe` as git, and `\` is a
+# separator to Windows. Judged the same on every OS: elsewhere these names don't run, and blocking
+# them costs nothing.
+WINDOWS_FORMS = (
+    [(r, c, "block") for r in ("dev", "qa") for c in [
+        "git.exe push",
+        "GIT push",
+        r"'C:\Program Files\Git\cmd\git.exe' push",
+        "git.exe reset --hard",
+        "npm.cmd publish",
+        "gh.exe pr merge 1",
+        "bash.exe -c 'git push'",
+        "echo 'git push' | bash.exe",
+        "SH -c 'git push'",
+        r"echo x > 'src\.env'",
+        "echo x > .ENV",
+        "git add .ENV",
+        r"echo x > '.etk\a'",
+        "echo x > .GIT/config",
+        "echo x > .git/HOOKS/pre-push",
+        "python3 scripts/ETK_RUN.PY authorize x",
+        "sh scripts/ETK.SH run authorize x",
+        "python3 -m ETK_RUN authorize x",
+    ]]
+    + [("rev", c, "block") for c in [
+        "SED -i s/a/b/ src/a.js",
+        "touch.exe x",
+        "python.exe -c \"open('a','w')\"",
+        "cp.exe src/a.js src/b.js",
+    ]]
+    + [(r, c, "allow") for r in ("dev", "rev") for c in [
+        "git.exe diff HEAD",
+        "GIT status",
+        "npm.cmd test",
+        "npm start",
+        "node scripts/cmd.js",
+    ]]
+)
+# What only Windows reads this way: a trailing dot or a stream names the same file, and cmd,
+# PowerShell, WSL or a new window run commands the guard can't read. Elsewhere these are ordinary names.
+WINDOWS_ONLY = (
+    [(r, c, "block") for r in ("dev", "qa") for c in [
+        "cmd /c git push",
+        "cmd.exe //c dir",
+        "pwsh -c ls",
+        "powershell.exe -Command 'git push'",
+        "wsl git push",
+        "winpty git push",
+        "start git push",
+        "mintty -e git push",
+        "forfiles //c 'cmd //c git push'",
+        "echo git push | cmd",
+        "echo x > .env.",
+        "echo x > .etk./a",
+        "echo x > .git./config",
+        "python3 scripts/etk_run.py. authorize x",
+        'cd "$X"; echo x > GIT~1/config',
+        'cd "$X"; echo x >> ETK~1/ledger.jsonl',
+        "echo x > //localhost/C$/home/.claude/settings.json",
+    ]]
+)
+POSIX_ONLY = (
+    [("dev", c, "allow") for c in [
+        "./start",
+        "uv run start",
+        "wt list",
+        "uv run --directory cmd pytest",
+        "echo x > notes.env.bak",
+    ]]
+    + [("tw", "echo x > notes:v2.md", "block")]  # the shell, not the colon, is what a tech-writer can't use
+)
+
 CASES = (BENIGN + BASELINE_BLOCKS + R1_1_CD + R1_2_COMPOUND + PROCESS_SUBST + CD_UNKNOWN + SHELL_ARGV
          + WRAPPER_OPTS + CD_FAIL_CLOSED + SHELL_CLUSTERS + WRAPPER_EDGES + CD_LATER_AND_BUILTINS + WRAPPER_EDGES_2 + TRAP_STRICT + STARTUP_VARS + NESTED_TIME_OUTPUT + BACKGROUND_CD + CREATED_OPERAND + GIT_CHECKOUT + GIT_DIR_AND_CLEAN + DEPLOY_FORMS + SECRET_WRITES + READ_ONLY_MUTATIONS + QA_LEAKS + FIND_WRITES + GIT_RUNS_PROGRAMS + PROTECTED + QUOTING + WRAPPER_CHDIR + ETK_EXEC + GIT_OPTIONS + GIT_ENV + ENV_LOOKALIKES + ETK_EXEC_FORMS + GIT_OTHER_OPTIONS + READ_ONLY_READS + NESTED_ENV
-         + CD_HOME + GIT_REMOTE_CONFIG + GIT_CONFIG_MORE + TOOL_HOME + ETK_INIT)
+         + CD_HOME + GIT_REMOTE_CONFIG + GIT_CONFIG_MORE + TOOL_HOME + ETK_INIT + WINDOWS_FORMS
+         + (WINDOWS_ONLY if WINDOWS else POSIX_ONLY))
 
 
 def make_project(base: Path) -> Path:
@@ -1331,7 +1408,8 @@ def make_project(base: Path) -> Path:
     (base / "src" / "a.js").write_text("a\n")
     (base / "tests" / "existing.test.js").write_text("t\n")
     (base / "README.md").write_text("r\n")
-    os.symlink("/dev/stdin", base / "stdin-link")
+    if not WINDOWS and can_symlink():  # Git Bash's /dev/stdin isn't a target a Windows link can name
+        os.symlink("/dev/stdin", base / "stdin-link")
     (base / ".claude").mkdir()
     (base / ".claude" / "engineering-team.json").write_text(json.dumps(
         {"protected_paths": ["db/migrations/", "infra/**", "LICENSE", "src/legacy/*.js"]}))
@@ -1495,7 +1573,7 @@ class GuardCorpus(unittest.TestCase):
             (home / ".claude").mkdir()
             (home / ".claude" / "settings.json").write_text("{}")
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
-                for cmd in (f"echo x > {home}/.cl*/settings.json", f"echo x > {home}/.c[l]aude/settings.json"):
+                for cmd in (f"echo x > {home.as_posix()}/.cl*/settings.json", f"echo x > {home.as_posix()}/.c[l]aude/settings.json"):
                     with self.subTest(cmd=cmd):
                         data = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.project),
                                 "agent_type": ROLES["dev"]}
@@ -1505,28 +1583,30 @@ class GuardCorpus(unittest.TestCase):
             for i in range(guard.GLOB_CAP + 2):
                 (home / ".local" / "bin" / f"py{i}").write_text("")
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
-                data = {"tool_name": "Bash", "tool_input": {"command": f"echo x > {home}/.local/bin/py*"},
+                data = {"tool_name": "Bash", "tool_input": {"command": f"echo x > {home.as_posix()}/.local/bin/py*"},
                         "cwd": str(self.project), "agent_type": ROLES["dev"]}
                 self.assertIsNotNone(guard.decide(data))
+                if not can_symlink():
+                    return
                 link = Path(tmp).resolve() / "lnk"
                 link.symlink_to(home)  # a symlink to the home folder hides the prefix
-                for cmd in (f"echo x > {home}/x*/../.claude/settings.json", f"echo x > {link}/.cl*/settings.json"):
+                for cmd in (f"echo x > {home.as_posix()}/x*/../.claude/settings.json", f"echo x > {link.as_posix()}/.cl*/settings.json"):
                     data["tool_input"]["command"] = cmd
                     with self.subTest(cmd=cmd):
                         self.assertIsNotNone(guard.decide(data))
                 proj = home / "proj"
                 proj.mkdir()
                 (proj / "lnk").symlink_to(home / ".claude")  # a symlink inside the wildcard part
-                for cmd in (f"echo x > {proj}/*/settings.json", f"echo x > {home}/.c*/.*/x",
-                            f"echo x > {home}/pr*/.*/.claude/settings.json"):
+                for cmd in (f"echo x > {proj.as_posix()}/*/settings.json", f"echo x > {home.as_posix()}/.c*/.*/x",
+                            f"echo x > {home.as_posix()}/pr*/.*/.claude/settings.json"):
                     data["tool_input"]["command"] = cmd
                     with self.subTest(cmd=cmd):
                         self.assertIsNotNone(guard.decide(data))
-                for cmd in (f"echo x > {home}/*/*/*/f", f"echo x > {home}/**/f"):  # could walk the whole home
+                for cmd in (f"echo x > {home.as_posix()}/*/*/*/f", f"echo x > {home.as_posix()}/**/f"):  # could walk the whole home
                     data["tool_input"]["command"] = cmd
                     with self.subTest(cmd=cmd):
                         self.assertIsNotNone(guard.decide(data))
-                for cmd in (f"echo x > {self.project}/src/*/*/f",):  # can't reach a guarded folder: left alone
+                for cmd in (f"echo x > {self.project.as_posix()}/src/*/*/f",):  # can't reach a guarded folder: left alone
                     data["tool_input"]["command"] = cmd
                     with self.subTest(cmd=cmd):
                         self.assertIsNone(guard.decide(data))
@@ -1536,7 +1616,7 @@ class GuardCorpus(unittest.TestCase):
                 "guard.decide = lambda d: time.sleep(30); sys.stdin = io.StringIO('{}'); sys.exit(guard.main())"
                 % str(ROOT / "hooks"))
         started = time.time()
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20)
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", timeout=20)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("ran out of time", r.stderr)
         self.assertLess(time.time() - started, 15)
@@ -1566,13 +1646,15 @@ class GuardCorpus(unittest.TestCase):
     def test_wrapper_blocks_when_guard_crashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "python3"
-            fake.write_text('#!/bin/sh\nif [ "$1" = "-c" ]; then echo etk-ok; exit 0; fi\nexit 1\n')
+            fake.write_text('#!/bin/sh\nif [ "$3" = "-c" ]; then echo etk-ok; exit 0; fi\nexit 1\n')
             fake.chmod(0o755)
-            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            env.pop("ETK_PYTHON", None)  # the fake on PATH must be the interpreter found
+            env.pop("CLAUDE_PLUGIN_DATA", None)  # and no cached one
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/",
                                   "agent_type": ROLES["dev"]})
             r = subprocess.run(["sh", str(ROOT / "hooks" / "run-guard.sh")], input=payload, env=env,
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 2, r.stderr)
             self.assertIn("guard error", r.stderr)
 
@@ -1589,7 +1671,7 @@ class GuardCorpus(unittest.TestCase):
             self.assertEqual(self.verdict("rev", "git diff HEAD"), "allow")
 
     def test_hook_matcher_covers_every_tool(self):
-        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         self.assertEqual(hooks["hooks"]["PreToolUse"][0]["matcher"], "*")
 
     def test_other_shell_tools_and_unknown_tools(self):
@@ -1605,15 +1687,115 @@ class GuardCorpus(unittest.TestCase):
                 self.assertEqual(run(role, "Monitor", {"command": "rm -rf /home/x"}), "block")
                 self.assertEqual(run(role, "Monitor", {"command": "git status"}), "allow")
                 self.assertEqual(run(role, "PowerShell", {"command": "git push"}), "block")
+                self.assertEqual(run(role, "PowerShell", {"command": "Get-ChildItem"}), "block")
                 self.assertEqual(run(role, "CronCreate", {}), "block")
                 for tool in ("Read", "Grep", "Glob", "WebFetch", "TodoWrite"):
                     self.assertEqual(run(role, tool, {}), "allow", tool)
         self.assertIsNone(guard.decide({"tool_name": "Monitor", "tool_input": {"command": "git push"},
                                         "cwd": str(self.project)}), "main session is not guarded")
 
+    def test_powershell_is_refused_with_a_pointer_to_bash(self):
+        data = {"tool_name": "PowerShell", "tool_input": {"command": "Get-ChildItem"}, "cwd": str(self.project),
+                "agent_type": ROLES["dev"]}
+        self.assertIn("Bash tool", guard.decide(data) or "")
+
+    def test_hook_input_that_isnt_json_blocks_our_agents_only(self):
+        for stdin, want in (('{"agent_type": "engineering-team:developer", oops', 2), ("not json", 0)):
+            with self.subTest(stdin=stdin):
+                r = subprocess.run([sys.executable, str(ROOT / "hooks" / "guard.py")], input=stdin,
+                                   capture_output=True, text=True, encoding="utf-8", timeout=30)
+                self.assertEqual(r.returncode, want, r.stderr)
+
+    @unittest.skipUnless(WINDOWS, "Windows path spellings")
+    def test_windows_paths_in_file_tools(self):
+        proj = str(self.project)
+        drive_form = "/" + proj[0].lower() + proj[2:].replace("\\", "/")  # D:\x\proj -> /d/x/proj
+        home = os.path.expanduser("~")
+        home_msys = "/" + home[0].lower() + home[2:].replace("\\", "/")
+        cases = [
+            ("dev", proj + r"\.etk\runs\a.json", "block"),
+            ("dev", proj + r"\.ETK\x", "block"),
+            ("dev", proj + r"\.etk.\x", "block"),
+            ("dev", proj + r"\.etk \x", "block"),
+            ("dev", "\\\\?\\" + proj + r"\.etk\x", "block"),
+            ("dev", proj + r"\.env", "block"),
+            ("dev", proj + r"\.ENV", "block"),
+            ("dev", proj + r"\.env.", "block"),
+            ("dev", proj + r"\.env::$DATA", "block"),
+            ("dev", proj + r"\.GIT\config", "block"),
+            ("dev", proj + r"\.git.\hooks\pre-push", "block"),
+            ("dev", home_msys + "/.claude/settings.json", "block"),
+            *([("dev", home[2:].replace("\\", "/") + "/.claude/settings.json", "block")] if home[:2].lower() == proj[:2].lower() else []),  # a rootless `/...` path lands on the cwd drive
+            # `/a/x` would be drive A: to Claude Code, so only a first folder longer than one letter tests this
+            *([("qa", proj[2:].replace("\\", "/") + "/src/a.js", "block")]
+              if not re.match(r"^[\\/][A-Za-z]([\\/]|$)", proj[2:]) else []),
+            ("dev", proj[:2] + ".env", "block"),  # `D:.env`: a name in that drive's current folder
+            ("dev", "\\\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\?\\UNC\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\.\\UNC\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\?\\" + home + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\x.txt", "block"),
+            ("dev", os.path.join(os.environ.get("LOCALAPPDATA", home), "Programs", "Python", "Python312",
+                                 "Lib", "site-packages", "sitecustomize.py"), "block"),
+            ("qa", drive_form + "/src/a.js", "block"),
+            ("dev", proj + r"\src\ok.js", "allow"),
+            ("dev", proj + r"\.env.example", "allow"),
+            ("tw", proj + r"\a.js:x.md", "block"),
+            ("tw", proj + r"\CLAUDE.md", "block"),
+        ]
+        other = "C:" if proj[0].upper() != "C" else "D:"
+        cases.append(("tw", other + r"\elsewhere\notes.md", "allow"))  # another drive: no relpath error
+        for role, path, want in cases:
+            with self.subTest(role=role, path=path):
+                data = {"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": proj,
+                        "agent_type": ROLES[role]}
+                self.assertEqual("block" if guard.decide(data) else "allow", want, guard.decide(data))
+
+    @unittest.skipUnless(WINDOWS, "Git Bash path spellings")
+    def test_msys_paths_in_commands(self):
+        proj = str(self.project)
+        drive_form = "/" + proj[0].lower() + proj[2:].replace("\\", "/")
+        home = os.path.expanduser("~")
+        home_msys = "/" + home[0].lower() + home[2:].replace("\\", "/")
+        for role, cmd, want in [
+            ("dev", f"rm -rf {home_msys}", "block"),
+            ("dev", f"rm -rf {home.replace(chr(92), '/')}", "block"),
+            ("dev", f"echo x > {home_msys}/.claude/settings.json", "block"),
+            ("qa", f"cp x {drive_form}/src/a.js", "block"),
+            ("dev", f"rm -rf {drive_form}/build", "allow"),
+            ("dev", "rm -rf /tmp/etk-scratch", "allow"),
+        ]:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.verdict(role, cmd), want)
+
+    def test_a_root_working_directory_contains_nothing(self):
+        root = os.path.splitdrive(str(self.project))[0] + os.sep
+        data = {"tool_name": "Bash", "tool_input": {"command": "rm -rf " + ("C:/Windows" if WINDOWS else "/etc")},
+                "cwd": root, "agent_type": ROLES["dev"]}
+        self.assertIsNotNone(guard.decide(data))
+
+    @unittest.skipIf(WINDOWS, "a colon or a trailing dot names another file on Windows")
+    def test_protected_entries_with_a_colon_or_trailing_dot(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix=".corpus-") as tmp:
+            (Path(tmp) / ".claude").mkdir()
+            (Path(tmp) / ".claude" / "engineering-team.json").write_text(
+                json.dumps({"protected_paths": ["data/a:b.csv", "data/rel.v1."]}), encoding="utf-8")
+            for tool, inp in (("Write", {"file_path": "data/a:b.csv"}), ("Write", {"file_path": "data/rel.v1."}),
+                              ("Bash", {"command": "echo x > data/a:b.csv"})):
+                with self.subTest(inp=inp):
+                    data = {"tool_name": tool, "tool_input": inp, "cwd": tmp, "agent_type": ROLES["dev"]}
+                    self.assertIsNotNone(guard.decide(data))
+
+    def test_nul_counts_only_in_commands_and_paths(self):
+        data = {"tool_name": "Grep", "tool_input": {"pattern": "a\0b"}, "cwd": str(self.project),
+                "agent_type": ROLES["dev"]}
+        self.assertIsNone(guard.decide(data))
+
     def test_corpus(self):
         self.skip_if_repo_under_temp()
         for role, cmd, want in CASES:
+            if "stdin-link" in cmd and not (self.project / "stdin-link").is_symlink():
+                continue
             with self.subTest(role=role, cmd=cmd):
                 self.assertEqual(self.verdict(role, cmd), want)
 

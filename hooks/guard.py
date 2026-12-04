@@ -45,6 +45,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any
 
 # The parts live in guardlib/: rules.py (data tables), shell.py (tokenizer and parser) and
@@ -54,6 +55,16 @@ from guardlib.rules import *  # noqa: E402,F401,F403
 from guardlib.shell import *  # noqa: E402,F401,F403
 from guardlib.checks import *  # noqa: E402,F401,F403
 from guardlib.checks import check_bash, check_mcp  # noqa: E402,F401  (decide uses these)
+
+
+def has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\0" in value
+    if isinstance(value, dict):
+        return any(has_nul(v) for v in value.values())
+    if isinstance(value, list):
+        return any(has_nul(v) for v in value)
+    return False
 
 
 def decide(data: dict) -> str | None:
@@ -68,23 +79,35 @@ def decide(data: dict) -> str | None:
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
     try:
+        if has_nul([inp.get(k) for k in ("command", "file_path", "notebook_path")] if isinstance(inp, dict) else inp):
+            raise ValueError("embedded null byte")  # POSIX refuses such a path; Windows Python may not
         if tool in SHELL_TOOLS:
             check_bash(str(inp.get("command", "")), cwd, role)
         elif isinstance(tool, str) and tool.startswith("mcp__"):
             check_mcp(tool)
         elif tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
-            path = str(inp.get("file_path") or inp.get("notebook_path") or "")
+            path = tool_path(str(inp.get("file_path") or inp.get("notebook_path") or ""), cwd)
             check_protected(path, cwd, cwd)
             if is_secret(path):
                 raise Blocked(f"writing `{path}` (looks like a secrets file); edit the .example version instead")
-            if role in DOCS_ONLY_ROLES and not path.lower().endswith((".md", ".mdx")):
+            if role in DOCS_ONLY_ROLES and not all(v.lower().endswith((".md", ".mdx")) for v in (path, fs_spelling(path))):
                 raise Blocked(f"{role} writes Markdown only; `{path}` is not a .md file")
-            if role in DOCS_ONLY_ROLES and INSTRUCTION_MD.search(os.path.relpath(os.path.join(cwd, path), cwd).replace(os.sep, "/")):
+            full = absjoin(path, cwd) or path
+            rels = []
+            for spelled in (full, os.path.realpath(full)):  # realpath: links and short names (`CLAUDE~1`)
+                try:
+                    rels.append(os.path.relpath(spelled, os.path.realpath(cwd) if spelled != full else cwd))
+                except ValueError:  # another drive on Windows
+                    rels.append(spelled)
+            if role in DOCS_ONLY_ROLES and any(INSTRUCTION_MD.search(v) for r in rels for v in (slashes(r), fs_spelling(r))):
                 raise Blocked(f"{role} doesn't edit agent instructions or config (`{path}`); ask the Lead")
             if role in READ_ONLY_ROLES:
                 raise Blocked(f"{role} is read-only")
-            if role == "qa-engineer" and (tool != "Write" or os.path.exists(path)):
+            if role == "qa-engineer" and (tool != "Write" or os.path.exists(full)):
                 raise Blocked("qa-engineer may only create new test files, not change existing ones")
+        elif tool == "PowerShell":
+            raise Blocked("the guard checks shell commands in the Bash tool only; on Windows that is Git Bash, "
+                          "so run the same command with the Bash tool")
         elif tool not in SAFE_TOOLS:
             raise Blocked(f"the guard doesn't know the `{tool}` tool, so it can't check it; "
                           f"use Bash or the file tools")
@@ -119,13 +142,24 @@ def verdict(code: int) -> int:
 def main() -> int:
     if os.environ.get("ETK_GUARD_ACK") and sys.version_info < (3, 12):
         return 3  # a shim that now picks an older Python: the wrapper searches again
+    # Claude Code sends UTF-8; the locale (cp1252 on Windows) would garble a non-ASCII path.
+    stdin = getattr(sys.stdin, "buffer", None)
+    raw = stdin.read().decode("utf-8", errors="replace") if stdin is not None else sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(raw)
     except ValueError:
+        if PREFIX in raw:  # one of our agents, in a form we can't read: don't let it through
+            print("[engineering-team guard] blocked: the hook input isn't valid JSON, so the call can't be "
+                  "checked. Report it to the Lead.", file=sys.stderr)
+            return verdict(2)
         return verdict(0)
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _out_of_time)
         signal.alarm(BUDGET_SECONDS)
+    else:  # Windows: no SIGALRM, so a watchdog thread ends the process instead
+        watchdog = threading.Timer(BUDGET_SECONDS, _out_of_time, args=(None, None))
+        watchdog.daemon = True
+        watchdog.start()
     reason = decide(data)
     if reason is not None:
         print(f"[engineering-team guard] blocked: {reason}. If this is really needed, stop and report it "

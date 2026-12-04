@@ -3,6 +3,47 @@
 All notable changes to this plugin. Versions follow semver; the version in
 `.claude-plugin/plugin.json` is what installed copies pin to.
 
+## 0.9.0
+
+### Behaviour changes to check when upgrading
+
+- The guard compares paths and program names without case and reads `\` as a separator, on every
+  OS. So `.ENV`, `.GIT/config`, `ETK.SH`, `git.exe push` and `GIT push` are blocked like their
+  usual spellings. On Linux and macOS this only blocks a few more odd names.
+- On Windows it also reads `.env.`, `.env::$DATA` and a name with a trailing space as `.env`, resolves short names such
+  as `GIT~1`, and blocks `cmd`, `powershell`, `pwsh`, `wsl`, `winpty`, `start`, `mintty` and similar
+  launchers in Bash, since it can't read what they run.
+- The hook's Python runs with `-I -S`, so a `sitecustomize.py` or `.pth` file can't run code inside
+  the guard. Python install folders on Windows are guarded like the Linux ones.
+- Hook input that isn't valid JSON but names one of the plugin's agents is blocked, not allowed.
+
+### Added
+
+- Native Windows support through Git Bash, the shell Claude Code runs hooks with there. The
+  launchers find Python through `py`, the python.org, pyenv-win and uv folders, and accept
+  `ETK_PYTHON=C:\...`; the scripts read and print UTF-8 whatever the code page; `etk.sh exec`
+  finds `npm` (a `.cmd`), runs shebang scripts through `sh` and uses Git's `bash`, not WSL's.
+- CI runs the tests on Windows too.
+
+### Guard
+
+- Without `SIGALRM` (Windows) a watchdog thread keeps the 8 s limit, so a slow check still blocks
+  before the hook times out.
+- Git Bash paths (`/c/Users/...`, `/tmp`) and Windows paths (`C:\...`, `\\?\C:\...`) resolve to the
+  same file. A file-tool path like `/Users/...` resolves on the working directory's drive, as
+  Claude Code does. A path on another drive no longer turns into a guard error.
+- The PowerShell tool is still blocked for subagents; the message now says to use the Bash tool.
+
+### Fixes
+
+- `profile set|unset|confirm|remember` no longer crash on Windows (no `os.fchmod` on 3.12), and
+  the binding key is kept there instead of being rejected on every read.
+- `run status` no longer sends Ctrl+C to check whether an `exec` is still running on Windows.
+- The ledger lock works on Windows (`msvcrt`), and replacing the ledger retries while a reader
+  has it open.
+- Text files check out with LF everywhere (`.gitattributes`). With `core.autocrlf=true` the
+  `team` skill's frontmatter didn't parse on Windows, so the skill loaded without its metadata.
+
 ## 0.8.0
 
 ### Behaviour changes to check when upgrading

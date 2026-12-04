@@ -26,6 +26,6 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: Plugin version, `claude --version`, `python3 --version`, OS.
+      description: Plugin version, `claude --version`, `python3 --version` (or `python --version`), OS. On Windows, say whether it runs in Git Bash or WSL.
     validations:
       required: true

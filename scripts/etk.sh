@@ -27,8 +27,10 @@ if [ "$1" != exec ]; then
   shift
 fi
 . "$dir/find-python.sh"
+# UTF-8 mode: on Windows the default would be the ANSI code page, which can't print the
+# ledger's arrows or a task written in another language.
 if etk_find_python; then
-  exec "$ETK_PY" "$script" "$@"
+  exec "$ETK_PY" -X utf8 "$script" "$@"
 fi
 echo "engineering-team: $(etk_python_hint)" >&2
 exit 127

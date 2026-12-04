@@ -5,7 +5,11 @@ installer script and never edits your settings files by hand. The `claude plugin
 commands add entries to your settings without overwriting what's there.
 
 Requirements: Claude Code with plugin support (built and tested on 2.1.329), `git`, and
-Python 3.12+ (the scripts and hook use the standard library only). It is found on `PATH` (`python3`, `python3.13`, `python3.12`, `python`), in the usual system folders, in `~/.local/bin/python3.12`, or in the folders pyenv, uv, asdf and mise install to. If yours lives somewhere else, set `ETK_PYTHON=/path/to/python3.12`. Without one, the plugin's subagents are blocked by the guard until you install Python or disable the plugin, and the error message says how.
+Python 3.12+ (the scripts and hook use the standard library only). It is found on `PATH` (`python3`, `python3.13`, `python3.12`, `python`), in the usual system folders, in `~/.local/bin/python3.12`, or in the folders pyenv, uv, asdf and mise install to. On Windows it also tries the `py` launcher and the folders the python.org installer, pyenv-win and uv use. If yours lives somewhere else, set `ETK_PYTHON=/path/to/python3.12`. Without one, the plugin's subagents are blocked by the guard until you install Python or disable the plugin, and the error message says how.
+
+Linux, macOS and Windows work the same way. On Windows the plugin runs in Git Bash, which
+Claude Code already needs there ([Git for Windows](https://git-scm.com/downloads/win)); WSL
+isn't required.
 
 ## If Python 3.12+ is not found
 
@@ -18,13 +22,17 @@ The plugin needs it for its scripts and for the guard hook. Without it:
 Fix it in one of these ways:
 
 1. **Install it.** `brew install python@3.12`, `sudo apt install python3.12`,
-   `uv python install 3.12` or `pyenv install 3.12`. Restart Claude Code.
+   `winget install Python.Python.3.12`, `uv python install 3.12` or `pyenv install 3.12`.
+   Restart Claude Code.
 2. **Point to it.** If it is installed somewhere the plugin does not look, add this to
    `~/.claude/settings.json` and restart:
 
    ```json
    { "env": { "ETK_PYTHON": "/full/path/to/python3.12" } }
    ```
+
+   On Windows a Windows path works too, with the backslashes doubled for JSON:
+   `"C:\\Users\\<you>\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"`.
 
    A path that doesn't run, or is older than 3.12, is skipped. The plugin then falls
    back to its normal search.
@@ -33,11 +41,12 @@ Fix it in one of these ways:
 Limits:
 
 - It looks only at `PATH`, the system folders, `$ETK_PYTHON`, `~/.local/bin/python3.12` and
-  the pyenv, uv, asdf and mise folders under your home. `ETK_PYTHON`, `PYENV_ROOT` and
-  `UV_PYTHON_INSTALL_DIR` count only as absolute paths. A candidate must report that it is
-  3.12+ itself, not just exit 0. conda or a custom location needs `ETK_PYTHON`.
+  the pyenv, uv, asdf and mise folders under your home (on Windows also `py` and the
+  python.org, pyenv-win and uv folders under your profile). `ETK_PYTHON`, `PYENV_ROOT` and
+  `UV_PYTHON_INSTALL_DIR` count only as absolute paths (`C:\...` counts on Windows). A
+  candidate must report that it is 3.12+ itself, not just exit 0, so the Microsoft Store
+  `python3` stub is skipped. conda or a custom location needs `ETK_PYTHON`.
 - It never downloads or installs Python, and never searches the project folder.
-- Native Windows isn't supported (the launchers are `sh`); use WSL.
 - If you can't install 3.12, there is no reduced mode. The guard is what lets subagents
   run safely, so the plugin stays off rather than run without it.
 
@@ -162,8 +171,10 @@ any `docs/agent/*.md` files the Lead created.
 
 ## Environment notes
 
-- **Windows**: the hook runs `python3 …`. If your Python is only on `PATH` as `python` or
-  `py`, add a `python3` alias or shim. Not tested on native Windows yet; WSL works like Linux.
+- **Windows**: hooks and skill commands run in Git Bash, as Claude Code does there. The
+  plugin's subagents use the Bash tool; their PowerShell tool calls, and `cmd`, `powershell`,
+  `pwsh` or `wsl` inside Bash, are blocked because the guard can't read those languages. The
+  main session can use PowerShell as usual. WSL also works, and behaves like Linux.
 - **No git**: works, but there is no worktree isolation (parallel workstreams run sequentially) and
   no diff-based review of uncommitted changes. The Lead will say so.
 - **Headless (`claude -p`)**: works (the end-to-end tests run this way). Browser tools are

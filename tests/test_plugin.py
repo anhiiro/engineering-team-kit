@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
-MARKET = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
+PLUGIN = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+MARKET = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
 NAME = PLUGIN["name"]
 AGENTS = {p.stem for p in (ROOT / "agents").glob("*.md")}
 SKILLS = {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
@@ -22,7 +22,7 @@ PROSE = [p for d in ("skills", "agents", "workflows", "quality", "conventions") 
 
 
 def frontmatter(path: Path) -> dict[str, str]:
-    m = re.match(r"^---\n(.*?)\n---\n", path.read_text(), re.S)
+    m = re.match(r"^---\n(.*?)\n---\n", path.read_text(encoding="utf-8"), re.S)
     assert m, f"{path} has no frontmatter"
     out = {}
     for line in m.group(1).splitlines():
@@ -41,29 +41,29 @@ class Conventions(unittest.TestCase):
     def test_topic_files_match_the_index(self):
         files = {p.stem for p in (ROOT / "conventions").glob("*.md")} - {"README"}
         self.assertEqual(files, TOPICS)
-        index = (ROOT / "conventions" / "README.md").read_text()
+        index = (ROOT / "conventions" / "README.md").read_text(encoding="utf-8")
         for t in TOPICS:
             self.assertIn(f"`{t}.md`", index, t)
 
     def test_budgets(self):
         index = ROOT / "conventions" / "README.md"
-        self.assertLessEqual(len(index.read_text().splitlines()), 40)
+        self.assertLessEqual(len(index.read_text(encoding="utf-8").splitlines()), 40)
         self.assertLessEqual(index.stat().st_size, 2500)
         for t in TOPICS:
             path = ROOT / "conventions" / f"{t}.md"
             with self.subTest(topic=t):
-                self.assertLessEqual(len(path.read_text().splitlines()), 60)
+                self.assertLessEqual(len(path.read_text(encoding="utf-8").splitlines()), 60)
                 self.assertLessEqual(path.stat().st_size, 4000)
-                self.assertIn("Sources:", path.read_text())
+                self.assertIn("Sources:", path.read_text(encoding="utf-8"))
 
     def test_git_lists_every_commit_type(self):
-        text = (ROOT / "conventions" / "git.md").read_text()
+        text = (ROOT / "conventions" / "git.md").read_text(encoding="utf-8")
         for t in ("feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"):
             self.assertIn(f"`{t}`", text, t)
 
     def test_topics_only_point_at_existing_topics(self):
         for path in (ROOT / "conventions").glob("*.md"):
-            for ref in re.findall(r"(?<![\w/.-])([a-z][a-z-]*)\.md\b", path.read_text()):
+            for ref in re.findall(r"(?<![\w/.-])([a-z][a-z-]*)\.md\b", path.read_text(encoding="utf-8")):
                 with self.subTest(doc=path.name, ref=ref):
                     self.assertIn(ref, TOPICS, f"{path.name} → {ref}.md")
 
@@ -84,14 +84,14 @@ class PluginStructure(unittest.TestCase):
 
     def test_plugin_root_references_resolve(self):
         for doc in PROSE:
-            for ref in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", doc.read_text()):
+            for ref in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", doc.read_text(encoding="utf-8")):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertTrue((ROOT / ref).exists(), f"{doc.relative_to(ROOT)} → missing {ref}")
 
     def test_bare_workflow_and_quality_references_resolve(self):
         # `workflows/x.md` and `quality/x.md` written without ${CLAUDE_PLUGIN_ROOT}/ must exist too.
         for doc in PROSE:
-            for ref in re.findall(r"(?<![\w./-])((?:workflows|quality|conventions|templates)/[\w./-]+\.(?:md|json))", doc.read_text()):
+            for ref in re.findall(r"(?<![\w./-])((?:workflows|quality|conventions|templates)/[\w./-]+\.(?:md|json))", doc.read_text(encoding="utf-8")):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertTrue((ROOT / ref).exists(), f"{doc.relative_to(ROOT)} -> missing {ref}")
 
@@ -99,7 +99,7 @@ class PluginStructure(unittest.TestCase):
         # `--run` takes a run directory; written bare before `--` the command fails to parse.
         for doc in PROSE:
             with self.subTest(doc=doc.name):
-                self.assertNotRegex(doc.read_text(), r"--run --(?![\w-])")
+                self.assertNotRegex(doc.read_text(encoding="utf-8"), r"--run --(?![\w-])")
 
     def test_newest_run_is_the_same_in_discover_and_the_ledger(self):
         # discover.py:previous_run and etk_run.py:latest_run each pick "the newest real run" and must agree.
@@ -128,7 +128,7 @@ class PluginStructure(unittest.TestCase):
         for doc in PROSE + [ROOT / "README.md"]:
             if not doc.exists():
                 continue
-            for ref in re.findall(rf"\b{NAME}:([a-z][\w-]*)", doc.read_text()):
+            for ref in re.findall(rf"\b{NAME}:([a-z][\w-]*)", doc.read_text(encoding="utf-8")):
                 with self.subTest(doc=doc.name, ref=ref):
                     self.assertIn(ref, AGENTS | SKILLS, f"{doc.relative_to(ROOT)} mentions unknown {NAME}:{ref}")
 
@@ -139,19 +139,19 @@ class PluginStructure(unittest.TestCase):
                 "branch, and only when the brief says so.")
         docs = [*PROSE, *(ROOT / "docs").glob("*.md"), ROOT / "README.md", *(ROOT / "evals").glob("*/graders/*.md")]
         for doc in docs:
-            text = " ".join(doc.read_text().split())
+            text = " ".join(doc.read_text(encoding="utf-8").split())
             with self.subTest(doc=str(doc.relative_to(ROOT))):
                 self.assertNotRegex(text, r"(?i)\bsubagents? (?:never|do not|don't|must not|may not|can't|cannot)(?: \w+,)* commit")
                 self.assertNotRegex(text, r"(?i)\bonly the lead(?: \([^)]*\))? commits\b")
         for name in ("workflows/core.md", "skills/team/SKILL.md", "docs/limitations.md", "docs/workflow.md"):
-            self.assertIn(rule, " ".join((ROOT / name).read_text().split()), name)
-        developer = " ".join((ROOT / "agents" / "developer.md").read_text().split())
+            self.assertIn(rule, " ".join((ROOT / name).read_text(encoding="utf-8").split()), name)
+        developer = " ".join((ROOT / "agents" / "developer.md").read_text(encoding="utf-8").split())
         self.assertIn("Commit only if the brief says so, and only on your own worktree branch", developer)
         for cmd, code in (("git commit -m x", 0), ("git push", 2)):
             call = {"agent_type": f"{NAME}:developer", "tool_name": "Bash", "tool_input": {"command": cmd},
                     "cwd": str(ROOT)}
             r = subprocess.run([sys.executable, str(ROOT / "hooks" / "guard.py")], input=json.dumps(call),
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, encoding="utf-8", timeout=20)
             self.assertEqual(r.returncode, code, (cmd, r.stderr))
 
     def test_agents_are_contained(self):
@@ -198,7 +198,7 @@ class PluginStructure(unittest.TestCase):
         self.assertEqual(allowed, ["discover", "profile"], "init may only run discover and profile")
         self.assertEqual(fm["allowed-tools"].count("Bash("), 3)
         self.assertIn("Bash(git remote get-url --push --all origin)", fm["allowed-tools"])  # the one read-only git call
-        text = " ".join(path.read_text().split())
+        text = " ".join(path.read_text(encoding="utf-8").split())
         for phrase in ("workflows/profile.md", "profile detect", "profile missing", "profile show --brief",
                        "profile confirm", "profile path", "Subagents never", "Never write into the repository",
                        "no hook or check enforces them", "(Recommended)"):
@@ -208,11 +208,11 @@ class PluginStructure(unittest.TestCase):
             self.assertIn(sub, {"detect", "missing", "show", "set", "unset", "remember", "confirm", "path"}, sub)
 
     def test_team_reads_the_notes_and_init_saves_fields_before_notes(self):
-        team = " ".join((ROOT / "skills" / "team" / "SKILL.md").read_text().split())
+        team = " ".join((ROOT / "skills" / "team" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("If a profile exists", team)
         self.assertIn('profile show --json --data "${CLAUDE_PLUGIN_DATA}"', team)
         self.assertIn("A note is not a permission", team)
-        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
+        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertLess(init.index("**Save the fields.**"), init.index("**Project-start notes.**"))
         self.assertLess(init.index("**Project-start notes.**"), init.index("**Confirm.**"))
         self.assertIn("even though the user said keep", init)
@@ -221,7 +221,7 @@ class PluginStructure(unittest.TestCase):
             self.assertIn(mapping, init, mapping)
 
     def test_init_does_not_save_a_guessed_style_or_overwrite_user_values(self):
-        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
+        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("`commit_style` to `commit.style` when it is `conventional` or `commit_tools` is not empty", init)
         self.assertIn("ask the commit style (Conventional Commits first, `(Recommended)`)", init)
         self.assertIn("Whether or not `profile missing` lists them, save each mapped, non-null detected fact", init)
@@ -230,14 +230,14 @@ class PluginStructure(unittest.TestCase):
         self.assertIn("never overwrite a value the user set", init)
         reset = init[init.index("If the argument is `reset`"):init.index("If a profile exists")]
         self.assertLess(reset.index("`profile unset`"), reset.index("`profile missing"))
-        self.assertIn("Build and fix don't onboard", " ".join((ROOT / "workflows" / "profile.md").read_text().split()))
-        team = " ".join((ROOT / "skills" / "team" / "SKILL.md").read_text().split())
+        self.assertIn("Build and fix don't onboard", " ".join((ROOT / "workflows" / "profile.md").read_text(encoding="utf-8").split()))
+        team = " ".join((ROOT / "skills" / "team" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("If a profile exists (the block doesn't say `missing`), run", team)
-        usage = " ".join((ROOT / "docs" / "usage.md").read_text().split())
+        usage = " ".join((ROOT / "docs" / "usage.md").read_text(encoding="utf-8").split())
         self.assertNotIn("the language for commit messages and docs", usage)
 
     def test_init_save_step_and_reconfirm_branch(self):
-        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
+        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn("for each detected fact that step 3 cleared for saving. On the change path of a complete profile bound to this checkout, write only the chosen field", init)
         self.assertIn("is the re-confirm line", init)
         self.assertIn("Name those push URLs (cleaned as above) in the release.push question", init)
@@ -252,13 +252,13 @@ class PluginStructure(unittest.TestCase):
         import sys
         sys.path.insert(0, str(ROOT / "scripts"))
         import etk_profile
-        ship = " ".join((ROOT / "workflows" / "ship.md").read_text().split())
+        ship = " ".join((ROOT / "workflows" / "ship.md").read_text(encoding="utf-8").split())
         pushes = re.findall(r"`git push [^`]*?\b(\w+) <branch>`", ship)
         self.assertEqual(pushes, [etk_profile.BOUND_REMOTE])
-        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text().split())
+        init = " ".join((ROOT / "skills" / "init" / "SKILL.md").read_text(encoding="utf-8").split())
         self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", init)
         self.assertIn("workflows/profile.md` §Stale profile", ship)
-        sections = (ROOT / "workflows" / "profile.md").read_text().split("\n## ")
+        sections = (ROOT / "workflows" / "profile.md").read_text(encoding="utf-8").split("\n## ")
         stale = " ".join(next(s for s in sections if s.startswith("Stale profile")).split())
         self.assertIn(f"git remote get-url --push --all {etk_profile.BOUND_REMOTE}", stale)
         for text in (init, stale):
@@ -268,7 +268,7 @@ class PluginStructure(unittest.TestCase):
     def test_instructions_name_only_real_command_operations(self):
         for part in ("skills", "workflows", "quality", "agents"):
             for doc in (ROOT / part).rglob("*.md"):
-                for op in re.findall(r"\brun command ([a-z]+)", doc.read_text()):
+                for op in re.findall(r"\brun command ([a-z]+)", doc.read_text(encoding="utf-8")):
                     self.assertIn(op, {"add", "supersede", "baseline"}, doc.name)
 
     def test_eval_runner_patches_every_snapshot_line(self):
@@ -276,15 +276,15 @@ class PluginStructure(unittest.TestCase):
         import shutil
         import sys
         import tempfile
-        script = (ROOT / "evals" / "run.sh").read_text()
+        script = (ROOT / "evals" / "run.sh").read_text(encoding="utf-8")
         code = re.search(r'"\$ETK_PY" - "\$tmp" <<\'EOF\'\n(.*?)\nEOF\n', script, re.S).group(1)
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(ROOT / "skills", Path(tmp) / "skills")
-            r = subprocess.run([sys.executable, "-I", "-c", code, tmp], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-I", "-c", code, tmp], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stderr)
             for name in SKILLS:
-                original = (ROOT / "skills" / name / "SKILL.md").read_text()
-                patched = (Path(tmp) / "skills" / name / "SKILL.md").read_text()
+                original = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+                patched = (Path(tmp) / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
                 with self.subTest(skill=name):
                     self.assertNotRegex(patched, r"(?m)^!`")
                     if re.search(r"(?m)^!`", original):
@@ -297,50 +297,50 @@ class PluginStructure(unittest.TestCase):
 
     def test_workflow_doc_counts_the_step_commands(self):
         words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
-        text = (ROOT / "docs" / "workflow.md").read_text()
+        text = (ROOT / "docs" / "workflow.md").read_text(encoding="utf-8")
         self.assertIn(f"The {words[len(SKILLS) - 1]} step commands", text)
 
     def test_profile_question_list_has_one_source_and_init_is_the_entry(self):
-        profile = " ".join((ROOT / "workflows" / "profile.md").read_text().split())
+        profile = " ".join((ROOT / "workflows" / "profile.md").read_text(encoding="utf-8").split())
         self.assertIn("/engineering-team:init", profile)
         self.assertIn("Run /engineering-team:init next time to set this up in one go.", profile)
-        self.assertIn("/engineering-team:init", (ROOT / "skills" / "team" / "SKILL.md").read_text())
+        self.assertIn("/engineering-team:init", (ROOT / "skills" / "team" / "SKILL.md").read_text(encoding="utf-8"))
         for name in SKILLS - {"init"}:
-            text = (ROOT / "skills" / name / "SKILL.md").read_text()
+            text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
             self.assertNotIn("release.integrate", text, f"{name} duplicates the profile question list")
 
     def test_parallel_reviewers_get_distinct_id_prefixes(self):
-        reviewer = (ROOT / "agents" / "code-reviewer.md").read_text()
-        briefs = (ROOT / "workflows" / "briefs.md").read_text()
-        findings = (ROOT / "quality" / "findings.md").read_text()
+        reviewer = (ROOT / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
+        briefs = (ROOT / "workflows" / "briefs.md").read_text(encoding="utf-8")
+        findings = (ROOT / "quality" / "findings.md").read_text(encoding="utf-8")
         self.assertIn("ID prefix", briefs)
         self.assertIn("S<cycle>-<n>", reviewer)
         self.assertIn("`S` security pass", " ".join(findings.split()))
 
     def test_small_diff_self_review_has_a_security_exception(self):
-        review = " ".join((ROOT / "workflows" / "review.md").read_text().split())
+        review = " ".join((ROOT / "workflows" / "review.md").read_text(encoding="utf-8").split())
         self.assertIn("not security-sensitive", review)
         self.assertIn("always get an independent reviewer", review)
 
     def test_improve_ui_sizing_and_g2_follow_routing_and_gates(self):
-        text = " ".join((ROOT / "workflows" / "improve-ui.md").read_text().split())
+        text = " ".join((ROOT / "workflows" / "improve-ui.md").read_text(encoding="utf-8").split())
         self.assertIn("workflows/routing.md", text)
         self.assertIn("quality/gates.md", text)
         self.assertIn("it fills G5", text)
 
     def test_gates_doc_matches_checker_on_open_mediums(self):
-        gates = " ".join((ROOT / "quality" / "gates.md").read_text().split())
+        gates = " ".join((ROOT / "quality" / "gates.md").read_text(encoding="utf-8").split())
         self.assertIn("report-only `review` run, which may finish with open mediums", gates)
 
     def test_readme_links_new_docs_and_keeps_vietnamese_low_profile(self):
-        readme = (ROOT / "README.md").read_text()
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for doc in ("docs/workflow.md", "docs/conventions.md", "CONTRIBUTING.md", "SECURITY.md"):
             self.assertIn(f"]({doc})", readme, doc)
         self.assertNotIn("README.vi.md", "\n".join(readme.splitlines()[:60]))
 
     def test_every_skill_is_in_the_changelog_or_docs_usage(self):
-        usage = (ROOT / "docs" / "usage.md").read_text()
-        changelog = (ROOT / "CHANGELOG.md").read_text()
+        usage = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         for name in SKILLS - {"team"}:
             with self.subTest(skill=name):
                 self.assertIn(f"## {name}", usage)
@@ -348,14 +348,14 @@ class PluginStructure(unittest.TestCase):
 
     def test_readme_diagrams_stay_narrow(self):
         """Mermaid on a phone: top-down, or a short left-to-right chain."""
-        readme = (ROOT / "README.md").read_text()
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for block in re.findall(r"```mermaid\n(.*?)```", readme, flags=re.S):
             self.assertRegex(block.splitlines()[0], r"flowchart (TD|TB)")
 
     def test_old_never_push_wording_is_gone(self):
         for path in [ROOT / "README.md", ROOT / "docs" / "configuration.md", ROOT / "docs" / "limitations.md",
                      ROOT / "quality" / "report-template.md", *(ROOT / "skills").glob("*/SKILL.md")]:
-            text = " ".join(path.read_text().split())
+            text = " ".join(path.read_text(encoding="utf-8").split())
             for phrase in ("never push)", "not pushed)", "Commit, push, and PR stay with you",
                            "no commits unless asked, never push/deploy"):
                 with self.subTest(doc=path.name, phrase=phrase):
@@ -363,18 +363,18 @@ class PluginStructure(unittest.TestCase):
 
     def test_progress_log_counts_match_the_repo(self):
         words = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
-        progress = (ROOT / "docs" / "PROGRESS.md").read_text()
+        progress = (ROOT / "docs" / "PROGRESS.md").read_text(encoding="utf-8")
         self.assertIn(f"{len(AGENTS)} subagents", progress)
         self.assertIn(f"all {words[len(SKILLS) - 1]} step skills", progress)
         self.assertNotIn("couldn't execute", progress)
-        self.assertIn(f"the {words[len(SKILLS)]} commands", (ROOT / "docs" / "install.md").read_text())
+        self.assertIn(f"the {words[len(SKILLS)]} commands", (ROOT / "docs" / "install.md").read_text(encoding="utf-8"))
 
     def test_session_start_hook_hands_over_the_intro_skill(self):
         import json as _json
         import subprocess as _sp
-        hooks = _json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+        hooks = _json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         self.assertIn("SessionStart", hooks)
-        out = _sp.run(["sh", str(ROOT / "hooks" / "session-start.sh")], capture_output=True, text=True, timeout=10)
+        out = _sp.run(["sh", str(ROOT / "hooks" / "session-start.sh")], capture_output=True, text=True, encoding="utf-8", timeout=10)
         self.assertEqual(out.returncode, 0, out.stderr)
         ctx = _json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
         for word in ("etk", "engineering-team", "/engineering-team:team", "conventions"):
@@ -391,39 +391,41 @@ class PluginStructure(unittest.TestCase):
                 self.assertNotIn("etk_run.py", allowed)
 
     def test_ci_matches_the_supported_platforms_and_tools(self):
-        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn('python-version: "3.12"', ci)
         self.assertIn("ubuntu-latest", ci)
         self.assertIn("macos-latest", ci)
+        self.assertIn("windows-latest", ci)
+        self.assertIn("shell: bash", ci)  # Git Bash on Windows, as Claude Code uses there
         for wrapper in ("scripts/etk.sh", "hooks/run-guard.sh", "evals/run.sh"):
             self.assertIn(f"sh -n {wrapper}", ci)
-        built_on = re.search(r"built and tested on (\d+\.\d+\.\d+)", (ROOT / "README.md").read_text())
+        built_on = re.search(r"built and tested on (\d+\.\d+\.\d+)", (ROOT / "README.md").read_text(encoding="utf-8"))
         self.assertTrue(built_on, "README must say which Claude Code version it was built on")
         self.assertIn(f"@anthropic-ai/claude-code@{built_on.group(1)}", ci)
 
     def test_docs_state_the_python_minimum_and_the_selftest_command(self):
         for name in ("README.md", "docs/install.md", "docs/limitations.md"):
-            text = (ROOT / name).read_text()
+            text = (ROOT / name).read_text(encoding="utf-8")
             with self.subTest(doc=name):
                 self.assertNotIn("3.8", text)
                 self.assertRegex(text, r"3\.12\+|≥ 3\.12")
-        readme = (ROOT / "README.md").read_text()
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("bash scripts/selftest.sh", readme)
         self.assertNotIn("./scripts/selftest.sh", readme)
 
     def test_limitations_mention_exec_guard_caveat(self):
-        text = " ".join((ROOT / "docs" / "limitations.md").read_text().split())
+        text = " ".join((ROOT / "docs" / "limitations.md").read_text(encoding="utf-8").split())
         self.assertIn("`etk.sh exec` is only as guarded as the guard's wrapper handling", text)
 
     def test_versions_agree(self):
         entry = next(p for p in MARKET["plugins"] if p["name"] == NAME)
         self.assertEqual(entry.get("version"), PLUGIN["version"])
         self.assertEqual(entry["source"], "./")
-        changelog = (ROOT / "CHANGELOG.md").read_text()
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn(f"## {PLUGIN['version']}", changelog, "CHANGELOG needs an entry for the current version")
 
     def test_hooks_use_plugin_root(self):
-        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         for groups in hooks["hooks"].values():
             for g in groups:
                 for h in g["hooks"]:
@@ -432,7 +434,7 @@ class PluginStructure(unittest.TestCase):
 
     def test_no_absolute_user_paths_anywhere(self):
         listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
-                                capture_output=True, text=True).stdout.split()
+                                capture_output=True, text=True, encoding="utf-8").stdout.split()
         for p in (ROOT / f for f in listed):
             if p.is_file() and p.suffix in {".md", ".json", ".py", ".sh"}:
                 if p.name == "test_plugin.py":
@@ -449,7 +451,7 @@ class InitEvalGraders(unittest.TestCase):
     D = ROOT / "evals" / "init-asks-only-missing-fields" / "graders"
 
     def pattern(self, name):
-        m = re.search(r"^input_match: '(.*)'$", (self.D / name).read_text(), re.M)
+        m = re.search(r"^input_match: '(.*)'$", (self.D / name).read_text(encoding="utf-8"), re.M)
         self.assertIsNotNone(m, name)
         return re.compile(m.group(1))
 

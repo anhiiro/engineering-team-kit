@@ -44,7 +44,7 @@ def run(cmd: list[str], cwd: Path, timeout: int = 10) -> str:
 def run_checked(cmd: list[str], cwd: Path, timeout: int = 10) -> str | None:
     """stdout on success, None if the command failed or timed out (unknown != empty)."""
     try:
-        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return out.stdout.strip() if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -76,7 +76,7 @@ def git_files(root: Path) -> list[str] | None:
     """Tracked + untracked-not-ignored paths, or None when this isn't a git work tree."""
     try:
         out = subprocess.run((safe_git(root) or GIT) + ["ls-files", "-co", "--exclude-standard", "-z"], cwd=root,
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:
@@ -413,7 +413,7 @@ def main() -> int:
             if re.search(r"test|lint|type|check|build|e2e|format", k):
                 cmds.append(f"`{pm} run {clean(k)}` → {clean(v, 70)}")
     if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists() or (root / "setup.py").exists():
-        py = (root / "pyproject.toml").read_text(errors="replace") if (root / "pyproject.toml").exists() else ""
+        py = (root / "pyproject.toml").read_text(encoding="utf-8", errors="replace") if (root / "pyproject.toml").exists() else ""
         stack.append("python" + (" (django)" if "django" in py.lower() or (root / "manage.py").exists() else ""))
         if "pytest" in py or (root / "pytest.ini").exists() or (root / "conftest.py").exists():
             cmds.append("`pytest`")
@@ -437,7 +437,7 @@ def main() -> int:
             if re.search(r"test|lint|stan|check", k):
                 cmds.append(f"`composer {clean(k)}`")
     if (root / "Makefile").exists():
-        targets = re.findall(r"^([a-zA-Z0-9_-]+):", (root / "Makefile").read_text(errors="replace"), re.M)
+        targets = re.findall(r"^([a-zA-Z0-9_-]+):", (root / "Makefile").read_text(encoding="utf-8", errors="replace"), re.M)
         useful = [t for t in targets if re.search(r"test|lint|check|build|e2e", t)]
         cmds.extend(f"`make {t}`" for t in useful[:6])
 
@@ -489,6 +489,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    etk_profile.utf8_stdio()
     try:
         sys.exit(main())
     except Exception as exc:  # never break the skill that injects us
