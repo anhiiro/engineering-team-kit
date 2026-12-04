@@ -64,6 +64,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -74,8 +75,12 @@ from pathlib import Path
 
 try:
     import fcntl
-except ImportError:  # not POSIX: no lock, the atomic replace still holds
+except ImportError:  # Windows: msvcrt locks a byte of the lock file instead
     fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import etk_profile  # noqa: E402  (same directory)
@@ -215,7 +220,7 @@ LEDGER_DOC = Path(__file__).resolve().parent.parent / "docs" / "release-ledger.m
 
 def git_root() -> Path:
     try:
-        out = subprocess.run([*etk_profile.GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
+        out = subprocess.run([*etk_profile.GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         if out.returncode == 0:
             return Path(out.stdout.strip())
     except OSError:
@@ -230,7 +235,7 @@ def git_in(repo: str, *args: str) -> str | None:
         env.pop(name, None)
     try:
         out = subprocess.run([*etk_profile.GIT, "--no-pager", *args], cwd=repo or git_root(), capture_output=True,
-                             text=True, timeout=5, env=env)
+                             text=True, encoding="utf-8", errors="replace", timeout=5, env=env)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return out.stdout.rstrip("\n") if out.returncode == 0 else None
@@ -303,7 +308,7 @@ def exclude_from_git(root: Path) -> None:
     """Keep run files out of `git status` without touching the tracked .gitignore."""
     try:
         out = subprocess.run([*etk_profile.GIT, "rev-parse", "--git-common-dir"], cwd=root,
-                             capture_output=True, text=True, timeout=5)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
     except OSError:
         return
     if out.returncode != 0:  # not a git repo
@@ -312,9 +317,9 @@ def exclude_from_git(root: Path) -> None:
     excl = (common if common.is_absolute() else root / common) / "info" / "exclude"
     try:
         excl.parent.mkdir(parents=True, exist_ok=True)
-        text = excl.read_text() if excl.exists() else ""
+        text = excl.read_text(encoding="utf-8") if excl.exists() else ""
         if ".etk/" not in text.split():
-            excl.write_text(text + ("" if text.endswith("\n") or not text else "\n") + ".etk/\n")
+            excl.write_text(text + ("" if text.endswith("\n") or not text else "\n") + ".etk/\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -326,7 +331,7 @@ def slug(s: str) -> str:
 
 def project_config(root: Path) -> dict:
     try:
-        cfg = json.loads((root / ".claude" / "engineering-team.json").read_text())
+        cfg = json.loads((root / ".claude" / "engineering-team.json").read_text(encoding="utf-8"))
         return cfg if isinstance(cfg, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -400,7 +405,7 @@ def cmd_init(a) -> int:
     }
     if a.timebox:
         ledger["timebox_minutes"] = parse_timebox(a.timebox)
-    (run / "gates.json").write_text(json.dumps(ledger, indent=2) + "\n")
+    (run / "gates.json").write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(run)
     return 0
 
@@ -468,7 +473,7 @@ def warn_other_live_runs() -> None:
         if g.parent == newest or g.is_symlink() or g.parent.is_symlink():
             continue
         try:
-            led = json.loads(g.read_text())
+            led = json.loads(g.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if isinstance(led, dict) and led.get("outcome") == "IN_PROGRESS":
@@ -1185,7 +1190,7 @@ def same_command(cmd) -> str:
 
 def load(p: Path) -> dict:
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         sys.exit(f"not found: {p}")
     except ValueError as e:
@@ -1217,10 +1222,21 @@ def is_superseded(c) -> bool:
     return isinstance(c, dict) and c.get("superseded") is True
 
 
+def program_name(word: str) -> str:
+    """The program a command word names. On Windows `C:\\Git\\bin\\BASH.exe` and `bash` are one program."""
+    name = re.split(r"[\\/]", word)[-1]
+    if os.name == "nt":
+        name = name.lower()
+        stem, ext = os.path.splitext(name)
+        if ext in (".exe", ".com", ".cmd", ".bat"):
+            name = stem
+    return name
+
+
 def with_pipefail(cmd: list[str]) -> list[str]:
     """`sh|bash|zsh -c '<script>'` runs with pipefail, so `a | tail -1` reports a's failure, not tail's."""
-    if len(cmd) >= 3 and Path(cmd[0]).name in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
-        if Path(cmd[0]).name in ("bash", "zsh"):
+    if len(cmd) >= 3 and program_name(cmd[0]) in ("sh", "bash", "zsh", "dash") and cmd[1] == "-c":
+        if program_name(cmd[0]) in ("bash", "zsh"):
             pre = "set -o pipefail; "
         else:
             pre = "(set -o pipefail) 2>/dev/null && set -o pipefail; "
@@ -1238,7 +1254,7 @@ def write_marker(marker: Path, data: dict) -> None:
         return
     try:
         fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(data))
     except OSError:
         pass
@@ -1256,25 +1272,65 @@ def read_marker(marker: Path) -> dict | None:
     if not isinstance(data, dict) or data.get("gate") not in GATES or _ts(data.get("started")) is None:
         return None
     pid = data.get("pid")
-    if type(pid) is int:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return None
-        except OSError:
-            pass
+    if type(pid) is int and not pid_alive(pid):
+        return None
     data["cmd"] = re.sub(r"[\x00-\x1f\x7f]", " ", str(data.get("cmd", "")))[:200]
     return data
 
 
+def pid_alive(pid: int) -> bool:
+    """Whether a process with this pid exists. On Windows `os.kill(pid, 0)` would send Ctrl+C instead."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass  # exists, owned by someone else
+        return True
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() == 5  # access denied: it exists
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def windows_argv(cmd: list[str]) -> list[str]:
+    """The command as Windows can start it. Windows looks a bare name up in System32 before PATH (so `bash`
+    would be WSL's) and only tries `.exe` (so `npm`, a `.cmd`, isn't found); a shebang script such as
+    `./gradlew` can't be started at all. Resolve the name through PATH and PATHEXT the way the shell
+    did, and hand a script to sh. Elsewhere the command is returned unchanged."""
+    if os.name != "nt" or not cmd:
+        return cmd
+    found = shutil.which(cmd[0])
+    if found is None:
+        return cmd
+    if os.path.splitext(found)[1].lower() in (".exe", ".com", ".cmd", ".bat"):
+        return [found, *cmd[1:]]
+    try:
+        with open(found, "rb") as f:
+            shebang = f.read(2) == b"#!"
+    except OSError:
+        shebang = False
+    sh = shutil.which("sh") if shebang else None
+    return [sh, found, *cmd[1:]] if sh else cmd
+
+
 def pipeline_masks_exit(cmd: list[str]) -> bool:
     """True for `sh -c '<a | b>'` where this sh has no pipefail, so b's exit code stands for the whole line."""
-    if len(cmd) < 3 or Path(cmd[0]).name not in ("sh", "dash") or cmd[1] != "-c":
+    if len(cmd) < 3 or program_name(cmd[0]) not in ("sh", "dash") or cmd[1] != "-c":
         return False
     if not re.search(r"(?<!\|)\|(?!\|)", cmd[2]):
         return False
     try:
-        return subprocess.run([cmd[0], "-c", "set -o pipefail"], capture_output=True).returncode != 0
+        return subprocess.run([*windows_argv(cmd[:1]), "-c", "set -o pipefail"], capture_output=True).returncode != 0
     except OSError:
         return False
 
@@ -1312,7 +1368,7 @@ def cmd_exec(a) -> int:
     marker = p.parent / ".exec.running"
     write_marker(marker, {"gate": a.gate, "cmd": shlex.join(cmd)[:200], "started": now_iso(), "pid": os.getpid()})
     try:
-        proc = subprocess.Popen(with_pipefail(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        proc = subprocess.Popen(windows_argv(with_pipefail(cmd)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="replace")
         for line in proc.stdout:
             sys.stdout.write(line)
@@ -1361,14 +1417,14 @@ def cmd_exec(a) -> int:
 
 def read_raw(p: Path) -> str | None:
     try:
-        return p.read_text()
+        return p.read_text(encoding="utf-8")
     except OSError:
         return None
 
 
 def read_after(p: Path):
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -1406,28 +1462,36 @@ def merge_exec(before: dict, after, gate_name: str, ignore: tuple = ()) -> tuple
 @contextlib.contextmanager
 def ledger_lock(p: Path):
     """Serialize read-modify-write of one ledger across etk processes; held for a moment, never during `exec`."""
-    if fcntl is None:
+    if fcntl is None and msvcrt is None:
         yield
         return
     fd = os.open(p.parent / ".gates.lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    locked = False
     try:
         for _ in range(100):  # up to ~10 s: a command that holds the lock must not hang etk forever
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                locked = True
                 break
-            except BlockingIOError:
+            except OSError:  # BlockingIOError from flock, PermissionError from msvcrt
                 time.sleep(0.1)
         else:
             refuse(f"{p.parent / '.gates.lock'} is held by another process; try again")
         yield
     finally:
-        os.close(fd)  # closing releases the lock
+        if locked and fcntl is None:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.close(fd)  # closing releases a flock
 
 
 def etk_writes(p: Path) -> set[str]:
     """Digests of the ledger versions etk wrote (newest 50), kept beside the ledger."""
     try:
-        return set((p.parent / ".gates.writes").read_text().split())
+        return set((p.parent / ".gates.writes").read_text(encoding="utf-8").split())
     except OSError:
         return set()
 
@@ -1446,15 +1510,26 @@ def update_ledger(path: str | None, change) -> int:
     return 0
 
 
+def replace_file(src: str, dst: Path) -> None:
+    """os.replace, retried for a moment on Windows, where a reader that has `dst` open makes it fail."""
+    for _ in range(20 if os.name == "nt" else 0):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(src, dst)
+
+
 def write_ledger(p: Path, led: dict) -> None:
     """Replace the ledger atomically; a symlink planted at gates.json is replaced, never followed."""
     led["last_seen"] = now_iso()  # the heartbeat: every etk write says the run is alive
     text = json.dumps(led, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        os.replace(tmp, p)
+        replace_file(tmp, p)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -1463,12 +1538,12 @@ def write_ledger(p: Path, led: dict) -> None:
         raise
     try:
         log = p.parent / ".gates.writes"
-        digests = (log.read_text().split() if log.is_file() and not log.is_symlink() else [])[-49:]
+        digests = (log.read_text(encoding="utf-8").split() if log.is_file() and not log.is_symlink() else [])[-49:]
         digests.append(hashlib.sha256(text.encode()).hexdigest())
         fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(digests) + "\n")
-        os.replace(tmp, log)  # replaces a planted symlink instead of writing through it
+        replace_file(tmp, log)  # replaces a planted symlink instead of writing through it
     except OSError:
         pass
 
@@ -1746,7 +1821,7 @@ def push_elsewhere(command: str | None) -> str | None:
         words = shlex.split(command)
     except ValueError:
         return None
-    if not words or Path(words[0]).name != "git":
+    if not words or program_name(words[0]) != "git":
         return None
     i = 1
     while i < len(words) and words[i].startswith("-"):  # options before the subcommand
@@ -2236,7 +2311,7 @@ def need_v2(led: dict) -> None:
 def test_ids(flag: str, values: list | None) -> list[str]:
     ids = list(dict.fromkeys(v.strip() for v in values or [] if v.strip()))
     for v in ids:
-        if re.search(r"\.etk/runs/[^/\s]+/?$", v) and (Path(v) / "gates.json").is_file():
+        if re.search(r"\.etk/runs/[^/\s]+/?$", v.replace("\\", "/")) and (Path(v) / "gates.json").is_file():
             refuse(f"{flag} took the run directory {v!r} as a test id: pass it as `--run {v}`")
     return ids
 
@@ -2632,7 +2707,7 @@ def cmd_stats(a) -> int:
     runs, warns = [], []
     for p in paths:
         try:
-            led = json.loads(p.read_text())
+            led = json.loads(p.read_text(encoding="utf-8"))
             if not isinstance(led, dict):
                 raise ValueError("not an object")
             runs.append(clean_run(led))
@@ -2906,4 +2981,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    etk_profile.utf8_stdio()
     sys.exit(main())
