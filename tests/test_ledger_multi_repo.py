@@ -75,7 +75,7 @@ class OtherRepoCommitTests(Base):
 
     def test_git_location_variables_do_not_override_repo(self):
         r = subprocess.run([sys.executable, str(ETK), "act", "--action", "commit", "--exit", "0", "--repo",
-                            str(self.other), "--ref", head(self.other)], cwd=self.dir, capture_output=True, text=True,
+                            str(self.other), "--ref", head(self.other)], cwd=self.dir, capture_output=True, text=True, encoding="utf-8",
                            env={**os.environ, "GIT_DIR": str(self.dir / ".git")}, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ledger()["actions"][-1]["target"], "other-main")
@@ -88,7 +88,7 @@ class OtherRepoCommitTests(Base):
         hooks = self.other / "hooks"
         hooks.mkdir()
         for name in ("post-index-change", "reference-transaction"):
-            (hooks / name).write_text(hook.read_text())
+            (hooks / name).write_text(hook.read_text(encoding="utf-8"))
             (hooks / name).chmod(0o755)
         sha = head(self.other)
         for key, value in (("core.fsmonitor", str(hook)), ("core.hooksPath", str(hooks)), ("core.pager", str(hook)),

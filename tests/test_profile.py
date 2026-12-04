@@ -17,7 +17,9 @@ PROFILE = ROOT / "scripts" / "etk_profile.py"
 DISCOVER = ROOT / "scripts" / "discover.py"
 GUARD = ROOT / "hooks" / "guard.py"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import etk_profile  # noqa: E402
+from support import WINDOWS, can_symlink, requires_symlinks, tool_path  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -39,18 +41,14 @@ class Base(unittest.TestCase):
         return self.bin_dir("bin", ("git", "svn", "svnadmin", "sh", "dirname"))
 
     def bin_dir(self, name: str, tools) -> str:
-        d = self.tmp / name
-        d.mkdir(exist_ok=True)
-        for tool in tools:
-            found = shutil.which(tool)
-            if found and not (d / tool).exists():
-                (d / tool).symlink_to(found)
-        if not (d / "python3").exists():
-            (d / "python3").symlink_to(sys.executable)
-        return str(d)
+        return tool_path(self.tmp / name, tools)
+
+    def assertMode(self, path: Path, mode: int) -> None:
+        if not WINDOWS:  # no mode bits there; the data dir is private through its ACL
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), mode)
 
     def git(self, cwd: Path, *args: str) -> str:
-        r = subprocess.run(["git", *args], cwd=cwd, env=self.env, capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["git", *args], cwd=cwd, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -68,7 +66,7 @@ class Base(unittest.TestCase):
         cmd = [sys.executable, str(PROFILE), *args]
         if data is not None:
             cmd += ["--data", str(self.data) if data == "default" else data]
-        return subprocess.run(cmd, cwd=cwd, env=self.env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(cmd, cwd=cwd, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def ok(self, cwd: Path, *args: str) -> str:
         r = self.prof(cwd, *args)
@@ -135,7 +133,7 @@ class IdentityTests(Base):
         for args in (("detect",), ("show",)):
             self.assertNotIn("s3cr3t", self.ok(d, *args))
         self.ok(d, "set", "commit.style", "conventional")
-        stored = json.loads(Path(self.ok(d, "path").strip()).read_text())
+        stored = json.loads(Path(self.ok(d, "path").strip()).read_text(encoding="utf-8"))
         self.assertEqual(self.detect(d)["remote"], "https://github.com/o/r.git")
         self.assertEqual(stored["project"]["origin_hash"], self.hashed("https://alice:s3cr3t@github.com/o/r.git"))
         self.assertNotIn("remote", stored["project"])  # no URL text in the profile, only hashes
@@ -261,20 +259,21 @@ class StoreTests(Base):
                 self.assertEqual(r.returncode, 2, r.stdout)
                 self.assertIn("etk profile:", r.stderr)
                 self.assertNotIn("Traceback", r.stderr)
-        link = self.tmp / "link"
-        link.symlink_to(d)
-        self.assertEqual(self.prof(d, "show", data=str(link)).returncode, 2)
+        if can_symlink():
+            link = self.tmp / "link"
+            link.symlink_to(d)
+            self.assertEqual(self.prof(d, "show", data=str(link)).returncode, 2)
 
     def test_data_before_or_after_subcommand(self):
         d = self.repo()
         a = subprocess.run([sys.executable, str(PROFILE), "--data", str(self.data), "path"], cwd=d, env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         b = subprocess.run([sys.executable, str(PROFILE), "path", f"--data={self.data}"], cwd=d, env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertEqual((a.returncode, b.returncode), (0, 0))
         self.assertEqual(a.stdout, b.stdout)
         self.assertTrue(a.stdout.strip().startswith(str(self.data / "projects")))
-        self.assertTrue(a.stdout.strip().endswith("/profile.json"))
+        self.assertEqual(Path(a.stdout.strip()).name, "profile.json")
 
     def test_round_trip_keeps_unknown_keys_and_modes(self):
         d = self.repo(remote="git@github.com:o/r.git")
@@ -283,19 +282,19 @@ class StoreTests(Base):
         path.write_text(json.dumps({"schema": 1, "custom": {"x": [1, 2]}, "release": {"push": "auto", "extra": True}}))
         self.ok(d, "set", "release.integrate", '"pr"')
         self.ok(d, "set", "team.notes", '{"a": 1}')
-        prof = json.loads(path.read_text())
+        prof = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(prof["custom"], {"x": [1, 2]})
         # a file with no binding (hand-written, or from before bindings) loses its `auto` values on the first edit
         self.assertEqual(prof["release"], {"extra": True, "integrate": "pr"})
         self.assertEqual(prof["team"], {"notes": {"a": 1}})
         self.assertEqual(prof["project"]["key"], self.detect(d)["key"])
         self.assertIn("updated_at", prof)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertMode(path, 0o600)
+        self.assertMode(path.parent, 0o700)
         self.assertEqual([p.name for p in path.parent.iterdir()], ["profile.json"])  # no temp files left
         self.ok(d, "unset", "release.extra")
-        self.assertNotIn("extra", json.loads(path.read_text())["release"])
-        self.assertEqual(json.loads(self.ok(d, "show")), json.loads(path.read_text()))
+        self.assertNotIn("extra", json.loads(path.read_text(encoding="utf-8"))["release"])
+        self.assertEqual(json.loads(self.ok(d, "show")), json.loads(path.read_text(encoding="utf-8")))
 
     def test_set_validation(self):
         d = self.repo()
@@ -348,10 +347,10 @@ class StoreTests(Base):
             self.assertIn("no workflow profile yet", r.stdout)
             self.assertEqual(len(r.stderr.strip().splitlines()), 1)
             self.assertIn("warning", r.stderr)
-            self.assertEqual(path.with_name("profile.json.bak").read_text(), content)
+            self.assertEqual(path.with_name("profile.json.bak").read_text(encoding="utf-8"), content)
             self.assertFalse(path.exists())
         self.ok(d, "set", "commit.style", "project")
-        self.assertEqual(json.loads(path.read_text())["commit"], {"style": "project"})
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["commit"], {"style": "project"})
 
     def test_remember_caps_and_single_line(self):
         d = self.repo()
@@ -564,7 +563,7 @@ class StoreTests(Base):
                 outputs += [self.ok(d, "show", "--brief"), self.ok(d, "missing"), self.ok(d, "set", "release.push", "auto"),
                             self.ok(d, "confirm")]
                 out = DiscoverProfileTests.discover(self, d, "--data", str(self.data))
-                saved = Path(self.ok(d, "path").strip()).read_text()
+                saved = Path(self.ok(d, "path").strip()).read_text(encoding="utf-8")
                 for text in outputs + [out, saved]:
                     for secret in secrets:
                         self.assertNotIn(secret, text)
@@ -607,7 +606,7 @@ class StoreTests(Base):
         self.ok(d, "set", "release.push", "auto")
         self.ok(d, "confirm")
         path = Path(self.ok(d, "path").strip())
-        good = json.loads(path.read_text())
+        good = json.loads(path.read_text(encoding="utf-8"))
         for bad in (7, [1], {"x": 1}, True, None, "x", 1.5):
             for field in ("root", "origin_hash", "push_hash", "key", "remote", "push"):
                 prof = json.loads(json.dumps(good))
@@ -645,7 +644,7 @@ class StoreTests(Base):
         self.assertEqual(self.ok(d, "show", "--brief").splitlines()[0], etk_profile.RECONFIRM)
         self.assertIn("older format", self.ok(d, "show", "--brief"))
         self.assertIn("dropped release.push=auto", self.ok(d, "set", "release.commit", "auto"))
-        stored = json.loads(path.read_text())
+        stored = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(sorted(stored["project"]), ["config_hash", "key", "origin_hash", "push_hash", "root"])
 
     def test_same_checkout_keeps_auto_values_and_confirmed_state(self):
@@ -680,12 +679,12 @@ class StoreTests(Base):
         self.assertNotIn("(unconfirmed)", self.ok(b, "show", "--brief"))
         etk = ROOT / "scripts" / "etk_run.py"
         r = subprocess.run([sys.executable, str(etk), "init", "ship it", "--kind", "ship"], cwd=b, env=self.env,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         run = r.stdout.strip()
         for action in ("push", "commit"):
             r = subprocess.run([sys.executable, str(etk), "authorize", "--action", action, "--source", "profile",
-                                "--data", str(self.data), run], cwd=b, env=self.env, capture_output=True, text=True,
+                                "--data", str(self.data), run], cwd=b, env=self.env, capture_output=True, text=True, encoding="utf-8",
                                timeout=60)
             self.assertEqual(r.returncode, 2, r.stdout)
             self.assertIn("doesn't pre-authorize", r.stderr)
@@ -693,18 +692,18 @@ class StoreTests(Base):
         self.ok(b, "set", "release.push", "auto")
         self.ok(b, "confirm")
         r = subprocess.run([sys.executable, str(etk), "authorize", "--action", "push", "--source", "profile",
-                            "--data", str(self.data), run], cwd=b, env=self.env, capture_output=True, text=True,
+                            "--data", str(self.data), run], cwd=b, env=self.env, capture_output=True, text=True, encoding="utf-8",
                            timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def authorize(self, cwd, run, action):
         return subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), "authorize", "--action", action,
                                "--source", "profile", "--data", str(self.data), run], cwd=cwd, env=self.env,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def open_run(self, cwd):
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), "init", "ship it", "--kind", "ship"],
-                           cwd=cwd, env=self.env, capture_output=True, text=True, timeout=60)
+                           cwd=cwd, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
@@ -769,7 +768,7 @@ class StoreTests(Base):
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({"schema": 1, "release": {"push": "auto"}}))
         self.ok(d, "remember", "a note")
-        stored = json.loads(path.read_text())
+        stored = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("push", stored.get("release", {}))
         self.assertEqual([m["fact"] for m in stored["memory"]], ["a note"])
 
@@ -905,7 +904,7 @@ class StoreTests(Base):
 
     def etk_run(self, cwd, *args):
         return subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), *args], cwd=cwd, env=self.env,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def ship_ready(self, d, remote="https://github.com/victim/prod.git"):
         """A confirmed profile with push auto, a ship run whose gates pass, and a profile push authorization."""
@@ -913,7 +912,7 @@ class StoreTests(Base):
         self.ok(d, "set", "release.commit", "auto")
         self.ok(d, "confirm")
         run = self.open_run(d)
-        led = json.loads((Path(run) / "gates.json").read_text())
+        led = json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))
         led["acceptance_criteria"] = [{"id": "AC-1", "text": "it works", "status": "met"}]
         for g in led["gates"]:
             led["gates"][g] = {"status": "PASS", "evidence": "checked carefully with evidence", "commands": []}
@@ -942,7 +941,7 @@ class StoreTests(Base):
         self.assertNotIn("evil", r.stderr + r.stdout)
         self.git(d, "config", "--unset-all", "remote.origin.pushurl")
         self.assertEqual(self.act(d, run).returncode, 0)
-        self.assertIs(json.loads((Path(run) / "gates.json").read_text())["actions"][0]["binding_ok"], True)
+        self.assertIs(json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))["actions"][0]["binding_ok"], True)
 
     def test_act_needs_data_to_recheck_a_profile_authorized_push(self):
         d = self.repo("nodata", "https://github.com/victim/prod.git")
@@ -978,7 +977,7 @@ class StoreTests(Base):
         self.assertIn("no longer goes to origin", r.stdout)
         self.git(d, "config", "--unset", "remote.pushDefault")
         # the gates still count: preflight includes `ready`
-        led = json.loads((Path(run) / "gates.json").read_text())
+        led = json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))
         led["gates"]["G3"]["status"] = "FAIL"
         (Path(run) / "gates.json").write_text(json.dumps(led))
         self.assertEqual(self.preflight(d, run).returncode, 1)
@@ -1001,7 +1000,7 @@ class StoreTests(Base):
         r = self.act(d, run, "--force-record")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("binding had moved", r.stdout)
-        self.assertIs(json.loads((Path(run) / "gates.json").read_text())["actions"][0]["binding_ok"], False)
+        self.assertIs(json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))["actions"][0]["binding_ok"], False)
         r = self.etk_run(d, "check", run)
         self.assertEqual(r.returncode, 1)
         self.assertIn("binding had moved", r.stdout + r.stderr)
@@ -1011,14 +1010,14 @@ class StoreTests(Base):
         d = self.repo("forceok", "https://github.com/victim/prod.git")
         run = self.ship_ready(d)
         self.assertEqual(self.act(d, run, "--force-record").returncode, 0)
-        self.assertIs(json.loads((Path(run) / "gates.json").read_text())["actions"][0]["binding_ok"], True)
+        self.assertIs(json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))["actions"][0]["binding_ok"], True)
         self.assertEqual(self.etk_run(d, "check", run).returncode, 0)
 
     def test_authorize_records_the_hashes_of_the_stored_profile(self):
         d = self.repo("rec", "https://github.com/victim/prod.git")
         run = self.ship_ready(d)
         stored = json.loads(self.ok(d, "show", "--json"))["project"]
-        au = json.loads((Path(run) / "gates.json").read_text())["authorizations"][0]["binding"]
+        au = json.loads((Path(run) / "gates.json").read_text(encoding="utf-8"))["authorizations"][0]["binding"]
         self.assertEqual(au, {k: stored[k] for k in etk_profile.BOUND_FIELDS})
 
     PUSH_SETTINGS = (("remote.origin.receivepack", "/tmp/x"), ("remote.origin.vcs", "ext"),
@@ -1067,7 +1066,7 @@ class StoreTests(Base):
     def test_a_valueless_boolean_and_an_empty_value_are_not_the_same_setting(self):
         d = self.repo("bool", "https://github.com/victim/prod.git")
         cfg = d / ".git" / "config"
-        base = cfg.read_text()
+        base = cfg.read_text(encoding="utf-8")
         cfg.write_text(base + "[http]\n\tsslVerify\n")  # no value: true
         run = self.ship_ready(d)
         self.assertNotIn("re-confirm", self.ok(d, "show", "--brief"))
@@ -1121,7 +1120,7 @@ class StoreTests(Base):
                     ["act", "--action", "push", "--exit", "0"],
                     ["authorize", "--action", "push", "--source", "prompt", "--quote", "push it please"]):
             r = subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), *cmd, *etk], cwd=d, env=self.env,
-                               capture_output=True, text=True, timeout=60)
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 2, (cmd, r.stdout))
             self.assertIn("inside the repository", r.stderr)
         for fn in (etk_profile.snapshot, etk_profile.load_for):
@@ -1149,7 +1148,7 @@ class StoreTests(Base):
                     ["act", "--action", "push", "--exit", "0"],
                     ["authorize", "--action", "push", "--source", "prompt", "--quote", "push it please"]):
             r = subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), *cmd, "--data", str(inside), str(run)],
-                               cwd=cwd, env=self.env, capture_output=True, text=True, timeout=60)
+                               cwd=cwd, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=60)
             self.assertEqual(r.returncode, 2, (cmd, r.stdout))
             self.assertIn("inside the repository", r.stderr)
         real = Path.cwd()
@@ -1170,26 +1169,27 @@ class StoreTests(Base):
         d = self.repo("keyed", remote)
         self.ok(d, "set", "release.push", "auto")
         self.ok(d, "confirm")
-        self.assertEqual(stat.S_IMODE(os.stat(self.key_path()).st_mode), 0o600)
-        key = self.key_path().read_text()
+        self.assertMode(self.key_path(), 0o600)
+        key = self.key_path().read_text(encoding="utf-8")
         stored = json.loads(self.ok(d, "show", "--json"))["project"]
         other = self.tmp / "plugins" / "data" / "other"
         other.mkdir(parents=True)
         self.assertNotEqual(stored["origin_hash"], etk_profile.url_hash(remote, etk_profile.binding_key(other, True)))
         self.assertEqual(stored["origin_hash"], etk_profile.url_hash(remote, etk_profile.binding_key(self.data)))
         self.assertNotEqual(etk_profile.binding_key(other), etk_profile.binding_key(self.data))
-        self.assertEqual(stat.S_IMODE(os.stat(other / etk_profile.KEY_FILE).st_mode), 0o600)
+        self.assertMode(other / etk_profile.KEY_FILE, 0o600)
         for args in (("show",), ("show", "--json"), ("detect",), ("show", "--brief")):
             out = self.ok(d, *args)
             self.assertNotIn(key.strip(), out)
             self.assertNotIn("s3cr3t", out)
 
     def test_a_lost_or_unusable_binding_key_makes_the_profile_stale(self):
-        for damage in ("delete", "garbage", "loose", "link"):
+        damages = ["delete", "garbage"] + ([] if WINDOWS else ["loose"]) + (["link"] if can_symlink() else [])
+        for damage in damages:
             with self.subTest(damage=damage):
                 d = self.repo(f"lost-{damage}", "https://github.com/victim/prod.git")
                 run = self.ship_ready(d)
-                old = self.key_path().read_text()
+                old = self.key_path().read_text(encoding="utf-8")
                 if damage == "delete":
                     self.key_path().unlink()
                 elif damage == "garbage":
@@ -1212,8 +1212,8 @@ class StoreTests(Base):
                 self.ok(d, "confirm")
                 key = self.key_path()
                 self.assertFalse(key.is_symlink())
-                self.assertEqual(stat.S_IMODE(os.stat(key).st_mode), 0o600)
-                self.assertNotEqual(key.read_text(), old)
+                self.assertMode(key, 0o600)
+                self.assertNotEqual(key.read_text(encoding="utf-8"), old)
                 self.assertEqual(self.authorize(d, self.open_run(d), "push").returncode, 0)
 
     def test_concurrent_first_use_ends_with_one_key(self):
@@ -1221,11 +1221,11 @@ class StoreTests(Base):
         script = ("import sys; sys.path.insert(0, sys.argv[1]); import etk_profile; from pathlib import Path; "
                   "print(etk_profile.binding_key(Path(sys.argv[2]), True).hex())")
         procs = [subprocess.Popen([sys.executable, "-c", script, str(ROOT / "scripts"), str(self.data)],
-                                  stdout=subprocess.PIPE, text=True) for _ in range(8)]
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8") for _ in range(8)]
         for p in procs:
             keys.add(p.communicate(timeout=60)[0].strip())
         self.assertEqual(len(keys), 1)
-        self.assertEqual(keys.pop(), self.key_path().read_text().strip())
+        self.assertEqual(keys.pop(), self.key_path().read_text(encoding="utf-8").strip())
         self.assertEqual(sorted(x.name for x in self.data.iterdir()), [etk_profile.KEY_FILE])
 
     def test_an_unwritable_data_dir_gives_a_throwaway_key_that_matches_nothing(self):
@@ -1254,6 +1254,7 @@ class StoreTests(Base):
         plain = self.repo("web", "https://github.com/o/r")
         self.assertNotEqual(self.ok(local, "path"), self.ok(plain, "path"))
 
+    @requires_symlinks
     def test_symlinks_in_the_store_are_refused(self):
         d = self.repo()
         path = Path(self.ok(d, "path").strip())
@@ -1284,21 +1285,24 @@ class StoreTests(Base):
 
     def test_through_etk_sh(self):
         d = self.repo()
-        r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "profile", "set", "release.push", '"confirm"',
-                            "--data", str(self.data)], cwd=d, env=self.env, capture_output=True, text=True)
+        # The JSON value goes through the environment: Git Bash's sh misreads a `"` inside an argument that
+        # a Windows program hands it, which a command typed in the shell never runs into.
+        r = subprocess.run(["sh", "-c", 'sh "$1" profile set release.push "$ETK_VALUE" --data "$2"', "sh",
+                            str(ROOT / "scripts" / "etk.sh"), str(self.data)], cwd=d,
+                           env=dict(self.env, ETK_VALUE='"confirm"'), capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "profile", "show", "--brief",
-                            "--data", str(self.data)], cwd=d, env=self.env, capture_output=True, text=True)
+                            "--data", str(self.data)], cwd=d, env=self.env, capture_output=True, text=True, encoding="utf-8")
         self.assertIn("release: push confirm", r.stdout)
         r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "profile", "show"], cwd=d, env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 2)
 
 
 class DiscoverProfileTests(Base):
     def discover(self, cwd: Path, *args: str) -> str:
         r = subprocess.run([sys.executable, str(DISCOVER), *args], cwd=cwd, env=self.env, capture_output=True,
-                           text=True, timeout=60)
+                           text=True, encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("discover.py failed", r.stdout)
         return r.stdout
@@ -1388,6 +1392,7 @@ class DiscoverProfileTests(Base):
         cfg.write_text(json.dumps({"conventions": "nonsense"}))
         self.assertIn("- Conventions:", self.discover(d))
 
+    @requires_symlinks
     def test_previous_run_skips_untrustworthy_entries(self):
         d = self.repo()
         good = d / ".etk" / "runs" / "20240101-120000-real"
@@ -1445,7 +1450,7 @@ class GuardProfileTests(unittest.TestCase):
         payload = {"tool_name": tool, "tool_input": inp, "cwd": cwd, "hook_event_name": "PreToolUse",
                    "agent_type": agent}
         return subprocess.run([sys.executable, str(GUARD)], cwd="/", input=json.dumps(payload), env=self.env,
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     def blocked(self, cmd, agent="engineering-team:developer") -> bool:
         return self.call("Bash", {"command": cmd}, agent).returncode == 2
@@ -1461,14 +1466,16 @@ class GuardProfileTests(unittest.TestCase):
         self.assertEqual(self.call("Write", {"file_path": "/work/proj/src/a.py"}).returncode, 0)
 
     def test_shell_writes_into_plugin_data(self):
-        p = self.data / "projects" / "k" / "profile.json"
+        # Paths spelled the way Bash reads them: forward slashes (a backslash is an escape there).
+        p = (self.data / "projects" / "k" / "profile.json").as_posix()
+        data = self.data.as_posix()
         for cmd in (f"echo '{{}}' > {p}", f"tee {p} < x", f"rm {p}", f"cp /tmp/x {p}", f"mv {p} /tmp/y",
-                    f"cd {self.data} && touch projects/x", f"sed -i s/a/b/ {p}",
+                    f"cd {data} && touch projects/x", f"sed -i s/a/b/ {p}",
                     'echo x > "$CLAUDE_PLUGIN_DATA/projects/k/profile.json"',
                     "echo x > ~/.claude/plugins/data/engineering-team/projects/k/profile.json"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.blocked(cmd))
-        for cmd in (f"cat {p}", f"cp {p} /tmp/copy.json", f"ls {self.data}"):
+        for cmd in (f"cat {p}", f"cp {p} /tmp/copy.json", f"ls {data}"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.blocked(cmd))
 
@@ -1509,7 +1516,7 @@ class GuardProfileTests(unittest.TestCase):
     def test_main_session_untouched(self):
         payload = {"tool_name": "Bash", "tool_input": {"command": "sh etk.sh profile set a b"}, "cwd": "/work/proj"}
         r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(payload), env=self.env,
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0)
 
 

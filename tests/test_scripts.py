@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import os
 import re
 import subprocess
@@ -12,6 +13,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import SH, WINDOWS, bin_path, from_shell  # noqa: E402
+# bash as the launchers would find it; on Windows a bare `bash` can be WSL's, not Git's.
+BASH = shutil.which("bash") if WINDOWS else "bash"
 ETK = ROOT / "scripts" / "etk_run.py"
 DISCOVER = ROOT / "scripts" / "discover.py"
 GUARD = ROOT / "hooks" / "guard.py"
@@ -19,7 +24,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def sh(args, cwd, stdin=None):
-    return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=30)
+    return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
 
 def git_repo(path: Path) -> Path:
@@ -40,7 +45,7 @@ class LedgerTests(unittest.TestCase):
         r = sh([sys.executable, str(ETK), "init", "Add discount codes", *extra], self.dir)
         self.assertEqual(r.returncode, 0, r.stderr)
         run = Path(r.stdout.strip())
-        return run, json.loads((run / "gates.json").read_text())
+        return run, json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, run, ledger):
         (run / "gates.json").write_text(json.dumps(ledger))
@@ -60,7 +65,7 @@ class LedgerTests(unittest.TestCase):
     def init_task(self, task, *extra):
         r = sh([sys.executable, str(ETK), "init", task, *extra], self.dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads((Path(r.stdout.strip()) / "gates.json").read_text())
+        return json.loads((Path(r.stdout.strip()) / "gates.json").read_text(encoding="utf-8"))
 
     def test_init_creates_ledger_and_excludes_from_git(self):
         run, ledger = self.init("--mode", "small")
@@ -76,7 +81,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.init_task("Fix the password reset token expiry", "--risk", "none")["mode"], "lean")
         self.assertEqual(self.init_task("Rename a variable")["mode"], "lean")
         self.assertEqual({g["status"] for g in ledger["gates"].values()}, {"NOT_RUN"})
-        self.assertIn(".etk/", (self.dir / ".git" / "info" / "exclude").read_text())
+        self.assertIn(".etk/", (self.dir / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
         self.assertEqual(sh(["git", "status", "--porcelain"], self.dir).stdout.strip(), "")
 
     def test_fresh_ledger_is_valid_in_progress(self):
@@ -295,7 +300,7 @@ class LedgerTests(unittest.TestCase):
                  "'--run', %r, '--', 'true'], check=True)" % (str(ETK), str(run)))
         r = self.exec_cmd(run, "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", inner)
         self.assertEqual(r.returncode, 0, r.stderr)
-        gates = json.loads((run / "gates.json").read_text())["gates"]
+        gates = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]
         self.assertEqual([c["cmd"] for c in gates["G4"]["commands"]], ["true"])
         self.assertEqual(len(gates["G3"]["commands"]), 1)
 
@@ -307,7 +312,7 @@ class LedgerTests(unittest.TestCase):
         r = self.exec_cmd(run, "G3", "--type", "test", "--run", str(run), "--",
                           sys.executable, "-c", forge, str(run / "gates.json"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        cmds = json.loads((run / "gates.json").read_text())["gates"]["G3"]["commands"]
+        cmds = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]["G3"]["commands"]
         self.assertEqual([c["recorded_by"] for c in cmds], ["nested-exec", "exec"])
         self.assertTrue(cmds[1]["cmd"].startswith(shlex.quote(sys.executable)))
 
@@ -317,23 +322,23 @@ class LedgerTests(unittest.TestCase):
                           "print('a'); print('3 passed'); raise SystemExit(4)")
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertIn("3 passed", r.stdout)
-        cmds = json.loads((run / "gates.json").read_text())["gates"]["G3"]["commands"]
+        cmds = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]["G3"]["commands"]
         self.assertEqual(len(cmds), 1)
         self.assertEqual((cmds[0]["exit_code"], cmds[0]["last_line"], cmds[0]["type"], cmds[0]["recorded_by"]),
                          (4, "3 passed", "test", "exec"))
 
     def test_exec_without_a_command_or_with_a_bad_gate_changes_nothing(self):
         run, _ = self.init()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         self.assertEqual(self.exec_cmd(run, "G9", "--", "true").returncode, 2)
         self.assertEqual(self.exec_cmd(run, "G3").returncode, 2)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_exec_records_a_command_that_cannot_start(self):
         run, _ = self.init()
         r = self.exec_cmd(run, "G4", "--", "no-such-binary-etk")
         self.assertEqual(r.returncode, 127)
-        cmd = json.loads((run / "gates.json").read_text())["gates"]["G4"]["commands"][0]
+        cmd = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]["G4"]["commands"][0]
         self.assertEqual(cmd["exit_code"], 127)
 
     def test_check_warns_on_pass_commands_not_recorded_by_exec(self):
@@ -352,7 +357,7 @@ class LedgerTests(unittest.TestCase):
         etk_sh = str(ROOT / "scripts" / "etk.sh")
         r = sh(["sh", etk_sh, "exec", "G3", "--type", "test", "--", "true"], self.dir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(json.loads((run / "gates.json").read_text())["gates"]["G3"]["commands"]), 1)
+        self.assertEqual(len(json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]["G3"]["commands"]), 1)
         marker = self.dir / "ran"
         r = sh(["sh", etk_sh, "run", "exec", "G3", "--", "touch", str(marker)], self.dir)
         self.assertEqual(r.returncode, 2)
@@ -461,7 +466,7 @@ class LedgerTests(unittest.TestCase):
     def test_malformed_new_fields_report_instead_of_crash(self):
         run, _ = self.init()
         for bad in ({"commands": 5}, {"commands": [{"cmd": "x", "exit_code": 0, "type": ["runtime"]}]}):
-            ledger = json.loads((run / "gates.json").read_text())
+            ledger = json.loads((run / "gates.json").read_text(encoding="utf-8"))
             ledger["gates"]["G3"].update(bad)
             self.write(run, ledger)
             r = self.check(run)
@@ -866,9 +871,9 @@ class DiscoverTests(unittest.TestCase):
         (bin_dir / "python3").chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
         r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "run", "latest"], cwd=bin_dir,
-                           capture_output=True, text=True, env=env)
+                           capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "nope"], capture_output=True, text=True)
+        r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "nope"], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 2)
 
 
@@ -887,9 +892,9 @@ class EvalRunTests(unittest.TestCase):
         root = Path(tmp.name) / "repo"
         (root / "evals").mkdir(parents=True)
         (root / "skills" / "one").mkdir(parents=True)
-        (root / "evals" / "run.sh").write_text((ROOT / "evals" / "run.sh").read_text())
+        (root / "evals" / "run.sh").write_text((ROOT / "evals" / "run.sh").read_text(encoding="utf-8"))
         (root / "scripts").mkdir()
-        (root / "scripts" / "find-python.sh").write_text((ROOT / "scripts" / "find-python.sh").read_text())
+        (root / "scripts" / "find-python.sh").write_text((ROOT / "scripts" / "find-python.sh").read_text(encoding="utf-8"))
         (root / "skills" / "one" / "SKILL.md").write_text(skill_text)
         sh(["git", "init", "-q"], root)
         bin_dir = Path(tmp.name) / "bin"
@@ -906,7 +911,7 @@ class EvalRunTests(unittest.TestCase):
 
     def run_script(self, root, env, *args):
         return subprocess.run(["sh", str(root / "evals" / "run.sh"), *args], cwd=root, env=env,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def test_patches_every_skill_without_xargs_and_warns_about_threshold(self):
         root, env = self.mini_repo(f"---\nname: one\n---\n{self.SNAPSHOT}\n")
@@ -914,7 +919,7 @@ class EvalRunTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("claude plugin eval", r.stdout)
         self.assertIn("--threshold 0", r.stderr)
-        self.assertIn(self.SNAPSHOT, (root / "skills" / "one" / "SKILL.md").read_text(), "the real skill must stay untouched")
+        self.assertIn(self.SNAPSHOT, (root / "skills" / "one" / "SKILL.md").read_text(encoding="utf-8"), "the real skill must stay untouched")
 
     def test_no_threshold_warning_when_caller_sets_one(self):
         root, env = self.mini_repo(f"---\nname: one\n---\n{self.SNAPSHOT}\n")
@@ -957,14 +962,15 @@ class LauncherPythonTests(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        for tool in ("dirname", "cat"):
-            (self.bin / tool).symlink_to(next(Path(d) / tool for d in ("/usr/bin", "/bin") if (Path(d) / tool).exists()))
+        if not WINDOWS:  # on Windows bin_path() adds Git Bash's own folder instead
+            for tool in ("dirname", "cat"):
+                (self.bin / tool).symlink_to(next(Path(d) / tool for d in ("/usr/bin", "/bin") if (Path(d) / tool).exists()))
 
     def fake_python(self, name, version_ok):
         """Answers the launcher's version probe (`-c`), otherwise reports which fake ran the script."""
         (self.bin / name).write_text(
             "#!/bin/sh\n"
-            f'if [ "$1" = "-c" ]; then {"echo etk-ok; exit 0" if version_ok else "exit 1"}; fi\n'
+            f'if [ "$3" = "-c" ]; then {"echo etk-ok; exit 0" if version_ok else "exit 1"}; fi\n'
             f'echo "FAKE {name} $*"\n'
             'if [ -n "$ETK_GUARD_ACK" ]; then exit 10; fi\n')
         (self.bin / name).chmod(0o755)
@@ -973,20 +979,21 @@ class LauncherPythonTests(unittest.TestCase):
         """Copy a launcher with the absolute-path candidates removed so the host's own Python can't be found."""
         dst = self.tmp / "copy"
         dst.mkdir(exist_ok=True)
-        finder = re.sub(r'^ETK_PY_ABS=.*$', 'ETK_PY_ABS=""', (ROOT / "scripts" / "find-python.sh").read_text(),
+        finder = re.sub(r'^ETK_PY_ABS=.*$', 'ETK_PY_ABS=""', (ROOT / "scripts" / "find-python.sh").read_text(encoding="utf-8"),
                         flags=re.M)
         (dst / "find-python.sh").write_text(finder)
         (self.tmp / "scripts").mkdir(exist_ok=True)  # where hooks/run-guard.sh looks (../scripts)
         (self.tmp / "scripts" / "find-python.sh").write_text(finder)
         out = dst / script.name
-        out.write_text(script.read_text())
+        out.write_text(script.read_text(encoding="utf-8"))
         (dst / "discover.py").write_text("")
         (dst / "etk_run.py").write_text("")
         return out
 
     def run_launcher(self, script, *args, stdin=None):
-        env = {"PATH": str(self.bin)}
-        return subprocess.run(["/bin/sh", str(script), *args], input=stdin, env=env, capture_output=True, text=True, timeout=30)
+        # HOME is set: Git Bash would otherwise fill in the real one and search it
+        env = {"PATH": bin_path(self.bin), "HOME": str(self.tmp / "nohome")}
+        return subprocess.run([SH, str(script), *args], input=stdin, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     def test_etk_launcher_skips_old_python_and_uses_the_first_3_12(self):
         self.fake_python("python3", version_ok=False)
@@ -1002,24 +1009,24 @@ class LauncherPythonTests(unittest.TestCase):
         home = self.tmp / "home"
         found = home / ".pyenv" / "versions" / "3.12.8" / "bin"
         found.mkdir(parents=True)
-        (found / "python3").write_text("#!/bin/sh\n[ \"$1\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE pyenv-3.12.8 \"$@\"\n")
+        (found / "python3").write_text("#!/bin/sh\n[ \"$3\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE pyenv-3.12.8 \"$@\"\n")
         (found / "python3").chmod(0o755)
         old = home / ".pyenv" / "versions" / "3.8.0" / "bin"
         old.mkdir(parents=True)
-        (old / "python3").write_text("#!/bin/sh\n[ \"$1\" = -c ] && exit 1\n")
+        (old / "python3").write_text("#!/bin/sh\n[ \"$3\" = -c ] && exit 1\n")
         (old / "python3").chmod(0o755)
-        env = {"PATH": str(self.bin), "HOME": str(home)}
-        r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=env, capture_output=True, text=True, timeout=30)
+        env = {"PATH": bin_path(self.bin), "HOME": str(home)}
+        r = subprocess.run([SH, str(script), "run", "latest"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertIn("FAKE pyenv-3.12.8", r.stdout, r.stderr)
         mine = self.tmp / "mine"
-        mine.write_text("#!/bin/sh\n[ \"$1\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE mine \"$@\"\n")
+        mine.write_text("#!/bin/sh\n[ \"$3\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE mine \"$@\"\n")
         mine.chmod(0o755)
-        r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=dict(env, ETK_PYTHON=str(mine)),
-                           capture_output=True, text=True, timeout=30)
+        r = subprocess.run([SH, str(script), "run", "latest"], env=dict(env, ETK_PYTHON=str(mine)),
+                           capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertIn("FAKE mine", r.stdout, r.stderr)
         # a wrong ETK_PYTHON is skipped, not trusted
-        r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=dict(env, ETK_PYTHON="/nonexistent/py"),
-                           capture_output=True, text=True, timeout=30)
+        r = subprocess.run([SH, str(script), "run", "latest"], env=dict(env, ETK_PYTHON="/nonexistent/py"),
+                           capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertIn("FAKE pyenv-3.12.8", r.stdout, r.stderr)
 
     def test_pyenv_root_and_uv_dir_overrides_are_searched(self):
@@ -1029,11 +1036,11 @@ class LauncherPythonTests(unittest.TestCase):
                 base = self.tmp / var.lower()
                 found = base / rel
                 found.mkdir(parents=True)
-                (found / "python3").write_text("#!/bin/sh\n[ \"$1\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE custom \"$@\"\n")
+                (found / "python3").write_text("#!/bin/sh\n[ \"$3\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE custom \"$@\"\n")
                 (found / "python3").chmod(0o755)
-                env = {"PATH": str(self.bin), "HOME": str(self.tmp / "empty"), var: str(base)}
-                r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=env, capture_output=True,
-                                   text=True, timeout=30)
+                env = {"PATH": bin_path(self.bin), "HOME": str(self.tmp / "empty"), var: str(base)}
+                r = subprocess.run([SH, str(script), "run", "latest"], env=env, capture_output=True,
+                                   text=True, encoding="utf-8", timeout=30)
                 self.assertIn("FAKE custom", r.stdout, r.stderr)
 
     def test_a_candidate_must_report_3_12_itself_and_overrides_must_be_absolute(self):
@@ -1041,32 +1048,33 @@ class LauncherPythonTests(unittest.TestCase):
         home = self.tmp / "home2"
         liar = home / ".pyenv" / "versions" / "0" / "bin"
         liar.mkdir(parents=True)
-        (liar / "python3").symlink_to("/bin/true")  # exits 0 for every probe, but is not a Python
-        env = {"PATH": str(self.bin), "HOME": str(home)}
-        r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=env, capture_output=True, text=True, timeout=30)
+        (liar / "python3").write_text("#!/bin/sh\nexit 0\n")  # exits 0 for every probe, but is not a Python
+        (liar / "python3").chmod(0o755)
+        env = {"PATH": bin_path(self.bin), "HOME": str(home)}
+        r = subprocess.run([SH, str(script), "run", "latest"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 127, r.stdout + r.stderr)
         # a relative ETK_PYTHON would resolve inside the project, so it is ignored
         rel = self.tmp / "proj" / "bin"
         rel.mkdir(parents=True)
-        (rel / "python3").write_text("#!/bin/sh\n[ \"$1\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE relative\n")
+        (rel / "python3").write_text("#!/bin/sh\n[ \"$3\" = -c ] && { echo etk-ok; exit 0; }\necho FAKE relative\n")
         (rel / "python3").chmod(0o755)
-        r = subprocess.run(["/bin/sh", str(script), "run", "latest"], env=dict(env, ETK_PYTHON="bin/python3"),
-                           cwd=self.tmp / "proj", capture_output=True, text=True, timeout=30)
+        r = subprocess.run([SH, str(script), "run", "latest"], env=dict(env, ETK_PYTHON="bin/python3"),
+                           cwd=self.tmp / "proj", capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 127, r.stdout + r.stderr)
 
     def test_guard_wrapper_blocks_plugin_agents_when_the_finder_is_missing_in_any_shell(self):
         hooks = self.tmp / "hooks"
         hooks.mkdir()
-        (hooks / "run-guard.sh").write_text((ROOT / "hooks" / "run-guard.sh").read_text())  # no ../scripts
+        (hooks / "run-guard.sh").write_text((ROOT / "hooks" / "run-guard.sh").read_text(encoding="utf-8"))  # no ../scripts
         plugin_call = '{"agent_type":"engineering-team:developer"}'
         other_call = '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
-        shells = [["/bin/sh"], ["bash", "--posix"], ["bash"]]
+        shells = [[SH], [BASH, "--posix"], [BASH]]
         for shell in shells:
             for stdin, want in ((plugin_call, 2), (other_call, 0)):
                 with self.subTest(shell=shell, want=want):
                     env = {"PATH": os.environ["PATH"]}
                     r = subprocess.run([*shell, str(hooks / "run-guard.sh")], input=stdin, env=env,
-                                       capture_output=True, text=True, timeout=30)
+                                       capture_output=True, text=True, encoding="utf-8", timeout=30)
                     self.assertEqual(r.returncode, want, r.stderr)
 
     def test_etk_launcher_names_the_requirement_when_none_qualifies(self):
@@ -1087,8 +1095,8 @@ class LauncherPythonTests(unittest.TestCase):
         self.assertIn("FAKE python3.13", r.stdout)
 
     def guard_with_cache(self, script, data, stdin='{"agent_type":"engineering-team:developer"}'):
-        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "CLAUDE_PLUGIN_DATA": str(data)}
-        return subprocess.run(["/bin/sh", str(script)], input=stdin, env=env, capture_output=True, text=True, timeout=30)
+        env = {"PATH": bin_path(self.bin, *([] if WINDOWS else ["/usr/bin", "/bin"])), "CLAUDE_PLUGIN_DATA": str(data)}
+        return subprocess.run([SH, str(script)], input=stdin, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     def test_guard_wrapper_remembers_the_interpreter_and_heals_a_bad_cache(self):
         self.fake_python("python3", version_ok=False)  # shadows the host's python3, which may be a real 3.12
@@ -1099,7 +1107,7 @@ class LauncherPythonTests(unittest.TestCase):
         cache = data / "guard-python"
         r = self.guard_with_cache(script, data)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(cache.read_text().strip(), str(self.bin / "python3.13"))
+        self.assertEqual(from_shell(cache.read_text(encoding="utf-8").strip()), str(self.bin / "python3.13"))
         # the cached interpreter is used without a search: the finder is gone and it still works
         (self.tmp / "scripts" / "find-python.sh").write_text("etk_find_python() { return 1; }\n")
         r = self.guard_with_cache(script, data)
@@ -1117,7 +1125,7 @@ class LauncherPythonTests(unittest.TestCase):
         cache.write_text("relative/python\n")  # not absolute: ignored and replaced
         r = self.guard_with_cache(script, data)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(cache.read_text().strip(), str(self.bin / "python3.13"))
+        self.assertEqual(from_shell(cache.read_text(encoding="utf-8").strip()), str(self.bin / "python3.13"))
 
     def test_guard_wrapper_cache_keeps_a_block_verdict_and_needs_a_plugin_data_dir(self):
         blocker = self.bin / "blockpy"
@@ -1149,12 +1157,12 @@ class LauncherPythonTests(unittest.TestCase):
                 continue
             cache.write_text(planted + "\n")
             for _ in range(2):  # the search, then the freshly cached real interpreter
-                r = subprocess.run(["/bin/sh", str(ROOT / "hooks" / "run-guard.sh")], input=push, env=env,
-                                   capture_output=True, text=True, timeout=30)
+                r = subprocess.run([SH, str(ROOT / "hooks" / "run-guard.sh")], input=push, env=env,
+                                   capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertNotEqual(cache.read_text().strip(), planted)
-        r = subprocess.run(["/bin/sh", str(ROOT / "hooks" / "run-guard.sh")], input=push.replace("git push", "ls"),
-                           env=env, capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(cache.read_text(encoding="utf-8").strip(), planted)
+        r = subprocess.run([SH, str(ROOT / "hooks" / "run-guard.sh")], input=push.replace("git push", "ls"),
+                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_guard_wrapper_without_3_12_blocks_plugin_agents_and_says_why(self):

@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from support import can_symlink, requires_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 ETK = ROOT / "scripts" / "etk_run.py"
 PROFILE = ROOT / "scripts" / "etk_profile.py"
@@ -21,7 +24,7 @@ _spec.loader.exec_module(etk_run)
 
 
 def sh(args, cwd, stdin=None):
-    return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, timeout=30)
+    return subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
 
 def git(cwd, *args):
@@ -64,10 +67,10 @@ class ReleaseLedgerTests(unittest.TestCase):
         r = self.etk("init", "Ship discount codes", *extra)
         self.assertEqual(r.returncode, 0, r.stderr)
         run = Path(r.stdout.strip())
-        return run, json.loads((run / "gates.json").read_text())
+        return run, json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def ledger(self, run):
-        return json.loads((run / "gates.json").read_text())
+        return json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, run, ledger):
         (run / "gates.json").write_text(json.dumps(ledger))
@@ -146,14 +149,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(led["phase"], "release")
         self.assertEqual([h["phase"] for h in led["phase_history"]],
                          ["intake", "implement", "review", "test", "release"])
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         self.assertEqual(self.etk("phase", "shipping", str(run)).returncode, 2)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.assertIn("**Phase:** release", self.etk("render", str(run)).stdout)
 
     def test_authorize_validation(self):
         run, _ = self.init("--kind", "ship")
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for args in (["--action", "merge", "--source", "profile"],
                      ["--action", "deploy", "--source", "profile", "--quote", "profile says deploy"],
                      ["--action", "push", "--source", "prompt", "--quote", "  "],
@@ -163,7 +166,7 @@ class ReleaseLedgerTests(unittest.TestCase):
             r = self.etk("authorize", *args, str(run))
             self.assertEqual(r.returncode, 2, args)
             self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.auth_profile(run, "push")
         r = self.etk("authorize", "--action", "merge", "--source", "prompt", "--quote", "merge it when green",
                      "--target", "main", str(run))
@@ -175,7 +178,7 @@ class ReleaseLedgerTests(unittest.TestCase):
 
     def test_profile_authorization_is_checked_against_the_profile(self):
         run, _ = self.init("--kind", "ship")
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         data = ("--data", str(self.data))
         # no --data, no profile yet, a profile that says confirm, a PR without integrate pr
         r = self.etk("authorize", "--action", "push", "--source", "profile", str(run))
@@ -188,7 +191,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertIn("not \"auto\"", r.stderr)
         self.profile("set", "release.push", "auto")
         self.assertEqual(self.etk("authorize", "--action", "pr", "--source", "profile", *data, str(run)).returncode, 2)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.profile("set", "release.integrate", "pr")
         self.profile("confirm")
         for action in ("push", "pr"):
@@ -206,7 +209,7 @@ class ReleaseLedgerTests(unittest.TestCase):
 
     def test_profile_authorizes_only_after_confirm(self):
         run, _ = self.init("--kind", "ship")
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         data = ("--data", str(self.data))
         self.profile("set", "release.push", "auto")
         r = self.etk("authorize", "--action", "push", "--source", "profile", *data, str(run))
@@ -218,7 +221,7 @@ class ReleaseLedgerTests(unittest.TestCase):
             r = self.etk("authorize", "--action", action, "--source", "profile", *data, str(run))
             self.assertEqual(r.returncode, 2)
             self.assertIn("changed after it was last confirmed", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.profile("confirm")
         self.profile("remember", "QA resets nightly")  # a note grants nothing: no new confirm needed
         for action in ("push", "commit"):
@@ -304,20 +307,20 @@ class ReleaseLedgerTests(unittest.TestCase):
     def test_push_authorized_by_the_profile_is_refused_without_data(self):
         run = self.ship_run()
         self.auth_profile(run, "push")
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         r = self.etk("act", "--action", "push", "--target", "origin/feat", "--exit", "0", str(run))
         self.assertEqual(r.returncode, 2)
         self.assertIn("--data", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_push_before_gates_pass_fails_check(self):
         run, _ = self.init("--kind", "ship")
         self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push when ready", str(run))
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         r = self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "0", str(run))
         self.assertEqual(r.returncode, 2)
         self.assertIn("run ready", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         # a push that already happened is still recorded, as released before the gates passed
         r = self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "0", "--force-record", str(run))
         self.assertIn("gates had not passed", r.stdout)
@@ -370,13 +373,13 @@ class ReleaseLedgerTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn(f"a {kind} run can't release", r.stdout)
             self.etk("authorize", "--action", "push", "--source", "prompt", "--quote", "push it", str(run))
-            before = (run / "gates.json").read_text()
+            before = (run / "gates.json").read_text(encoding="utf-8")
             for action in ("push", "pr", "merge", "tag", "deploy"):
                 r = self.etk("act", "--action", action, "--target", "prod", "--exit", "0", "--data", str(self.data),
                              str(run))
                 self.assertEqual(r.returncode, 2, (kind, action))
                 self.assertIn("can't release", r.stderr)
-            self.assertEqual((run / "gates.json").read_text(), before)
+            self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
             r = self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "0", "--force-record", str(run))
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertRegex(self.check(run).stdout, rf"action #1 \(push[^)]*\): a {kind} run can't release")
@@ -436,7 +439,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.profile("set", "release.push", "confirm")
         self.profile("confirm")
         path = Path(self.profile("path").strip())
-        prof = json.loads(path.read_text())
+        prof = json.loads(path.read_text(encoding="utf-8"))
         prof["release"]["push"] = "auto"
         path.write_text(json.dumps(prof))
         r = self.etk("authorize", "--action", "push", "--source", "profile", "--data", str(self.data), str(run))
@@ -508,12 +511,12 @@ class ReleaseLedgerTests(unittest.TestCase):
 
     def test_deploy_and_rollback_need_data(self):
         run = self.ship_run()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for action in ("deploy", "rollback"):
             r = self.etk("act", "--action", action, "--target", "web-eu", "--exit", "0", str(run))
             self.assertEqual(r.returncode, 2)
             self.assertIn("needs --data", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_production_rollback_needs_the_target_and_the_word(self):
         run = self.ship_run()
@@ -573,13 +576,13 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.write(run, led)
         self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
         self.assertEqual(self.etk("decide", "--id", "D2", "--level", "L9", "--question", "x", str(run)).returncode, 2)
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for args in (("--id", "D2", "--status", "approved"), ("--id", "D2", "--level", "L3"),
                      ("--id", "D2", "--question", "x"), ("--id", "D1", "--question", " ")):
             r = self.etk("decide", *args, str(run))
             self.assertEqual(r.returncode, 2, args)
             self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.assertEqual((d[0]["level"], d[0]["question"]), ("L4", "Drop the legacy table?"))
 
     def test_l4_decision_needs_the_users_answer(self):
@@ -624,9 +627,9 @@ class ReleaseLedgerTests(unittest.TestCase):
             r = self.etk("render", str(run))
             self.assertEqual(r.returncode, 0, r.stderr)
         self.write(run, {**led, "actions": 5})
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         self.assertEqual(self.etk("act", "--action", "push", "--data", str(self.data), "--exit", "0", str(run)).returncode, 2)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     # --- which run gets picked ------------------------------------------------------------
 
@@ -649,6 +652,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("check", str(run)).returncode, 0)
         self.assertEqual(json.loads(self.etk("stats", "--json").stdout)["runs"], 1)
 
+    @requires_symlinks
     def test_latest_skips_symlinked_runs(self):
         run, _ = self.init()
         outside = self.dir / "elsewhere"
@@ -660,6 +664,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(self.etk("latest").stdout.strip(), str(run))
         self.assertEqual(self.etk("check", str(self.dir / ".etk" / "runs" / (run.name[:15] + "-zzz"))).returncode, 2)
 
+    @requires_symlinks
     def test_symlinked_runs_dir_is_refused(self):
         real = self.dir / "real-runs"
         real.mkdir()
@@ -796,10 +801,11 @@ class ReleaseLedgerTests(unittest.TestCase):
                  "--status", "autonomous", str(run))
         self.assertIn("changes the scope but is autonomous", self.check(run).stdout)
 
+    @requires_symlinks
     def test_status_shows_a_running_command_and_ignores_a_planted_marker(self):
         run, _ = self.init("--kind", "build")
         slow = ("import subprocess, sys; "
-                "print(subprocess.run([sys.executable, %r, 'status', %r], capture_output=True, text=True).stdout)"
+                "print(subprocess.run([sys.executable, %r, 'status', %r], capture_output=True, text=True, encoding='utf-8').stdout)"
                 % (str(ETK), str(run)))
         r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", slow)
         self.assertIn("running: G3", r.stdout)
@@ -809,7 +815,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         (run / ".exec.running").symlink_to(victim)
         self.assertNotIn("running:", self.etk("status", str(run)).stdout)
         self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "true")
-        self.assertEqual(victim.read_text(), "keep me")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
 
     def test_placeholder_evidence(self):
         run, _ = self.init("--kind", "build")
@@ -900,6 +906,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(led["cycles"], 2)
         self.assertEqual([h["phase"] for h in led["phase_history"]][:3], ["intake", "plan", "implement"])
 
+    @requires_symlinks
     def test_exec_does_not_write_through_a_symlinked_write_log(self):
         run, _ = self.init("--kind", "ship")
         victim = self.dir / "victim.txt"
@@ -907,7 +914,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         plant = "import os; p = %r; os.symlink(%r, p)" % (str(run / ".gates.writes"), str(victim))
         r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", plant)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(victim.read_text(), "keep me")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
 
     def test_exec_run_dir_refusal_is_narrow(self):
         run, _ = self.init("--kind", "ship")
@@ -917,7 +924,7 @@ class ReleaseLedgerTests(unittest.TestCase):
     def test_exec_ignores_a_forged_write_log(self):
         run, _ = self.init("--kind", "ship")
         forge = (
-            "import hashlib, json, pathlib; d = pathlib.Path(%r); led = json.loads((d / 'gates.json').read_text()); "
+            "import hashlib, json, pathlib; d = pathlib.Path(%r); led = json.loads((d / 'gates.json').read_text(encoding='utf-8')); "
             "led['authorizations'].append({'action': 'push', 'source': 'prompt', 'quote': 'push it', 'target': ''}); "
             "text = json.dumps(led, indent=2) + '\\n'; (d / 'gates.json').write_text(text); "
             "(d / '.gates.writes').write_text(hashlib.sha256(text.encode()).hexdigest() + '\\n')" % str(run))
@@ -945,7 +952,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         run, _ = self.init("--kind", "ship")
         gates = run / "gates.json"
         forge = (
-            "import json, pathlib; p = pathlib.Path(%r); led = json.loads(p.read_text()); "
+            "import json, pathlib; p = pathlib.Path(%r); led = json.loads(p.read_text(encoding='utf-8')); "
             "led['authorizations'].append({'action': 'push', 'source': 'prompt', 'quote': 'push it all', 'target': ''}); "
             "led['actions'].append({'action': 'push', 'exit': 0}); led['outcome'] = 'COMPLETE'; led['extra'] = 1; "
             "led['gates']['G1']['status'] = 'PASS'; led['gates']['G3']['status'] = 'PASS'; "
@@ -967,13 +974,15 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual([(c["cmd"], c["exit_code"]) for c in led["gates"]["G3"]["commands"]],
                          [("pytest", 0), (shlex.join([sys.executable, "-c", forge]), 3)])
         self.assertEqual(led["gates"]["G4"]["commands"][0]["recorded_by"], "nested-exec")
+        if not can_symlink():
+            return
         # a ledger the command corrupted or replaced with a symlink is restored, not followed
         victim = self.dir / "victim.txt"
         victim.write_text("keep me")
         clobber = "import os; p = %r; os.remove(p); os.symlink(%r, p)" % (str(gates), str(victim))
         r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", clobber)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(victim.read_text(), "keep me")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
         self.assertFalse(gates.is_symlink())
         self.assertEqual(len(self.ledger(run)["gates"]["G3"]["commands"]), 3)
 
@@ -1224,7 +1233,7 @@ class ReleaseLedgerTests(unittest.TestCase):
     def test_finding_import_is_all_or_nothing(self):
         run, _ = self.init()
         good = {**self.FINDING, "id": "R1-009"}
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for bad in ({**self.FINDING, "severity": "huge"}, {**self.FINDING, "actual": "see review"},
                     {**self.FINDING, "evidence": "short"}, {**self.FINDING, "parent_finding": "NOPE"},
                     {**self.FINDING, "accepted_by_user": True}, {**self.FINDING, "location": 4},
@@ -1234,7 +1243,7 @@ class ReleaseLedgerTests(unittest.TestCase):
             self.assertEqual(r.returncode, 2, (bad, r.stdout))
             self.assertIn("nothing was imported", r.stderr, bad)
             self.assertNotIn("Traceback", r.stderr)
-            self.assertEqual((run / "gates.json").read_text(), before)
+            self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.assertEqual(self.import_findings(run, {"findings": []}).returncode, 2)
         for args in (["--file", "missing.json", "--source-review", "r", "--cycle", "0"], ["--file", "x.json"]):
             self.assertEqual(self.etk("finding", "import", *args, str(run)).returncode, 2, args)
@@ -1255,7 +1264,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         f = self.ledger(run)["findings"][0]
         self.assertEqual((f["status"], f["resolution"], f["actual"]),
                          ("invalid", short["resolution"], self.FINDING["actual"]))
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         open_ = {"id": "R2-001", "status": "open"}
         for bad in ({**open_, "severity": "low"}, {**open_, "actual": "something else happens"},
                     {**open_, "parent_finding": "R1-001"}, {**open_, "hardening": {"layer": "prose", "proposal": "y"}},
@@ -1264,7 +1273,7 @@ class ReleaseLedgerTests(unittest.TestCase):
             r = self.import_findings(run, [{**new, "id": "R3-001"}, bad])
             self.assertEqual(r.returncode, 2, (bad, r.stdout))
             self.assertIn("nothing was imported", r.stderr, bad)
-            self.assertEqual((run / "gates.json").read_text(), before)
+            self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         self.assertEqual(self.import_findings(run, [open_, open_]).returncode, 2)  # one verdict per id
         self.assertNotIn("accepted_by_user", before)
 

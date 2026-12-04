@@ -40,7 +40,7 @@ class Repo(unittest.TestCase):
         self.git("remote", "add", "origin", "https://github.com/victim/prod.git")
 
     def sh(self, args):
-        return subprocess.run(args, cwd=self.dir, capture_output=True, text=True, timeout=30)
+        return subprocess.run(args, cwd=self.dir, capture_output=True, text=True, encoding="utf-8", timeout=30)
 
     def git(self, *args):
         r = self.sh(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args])
@@ -61,7 +61,7 @@ class Repo(unittest.TestCase):
         return Path(r.stdout.strip())
 
     def ledger(self, run):
-        return json.loads((run / "gates.json").read_text())
+        return json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def authorize(self, run, action, quote, *extra, source="prompt"):
         return self.etk("authorize", "--action", action, "--source", source, "--quote", quote, *extra, str(run))
@@ -105,7 +105,7 @@ class QuoteRelevanceTests(Repo):
 
     def test_an_unrelated_quote_needs_quote_scope_blanket(self):
         run = self.init()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for action, quote, extra in (
                 ("push", "Bạn tự làm toàn bộ", []),
                 ("push", "chốt mcp 1.30", ["--target", "master"]),
@@ -122,7 +122,7 @@ class QuoteRelevanceTests(Repo):
                 r = self.authorize(run, action, quote, *extra, source=source)
                 self.assertEqual(r.returncode, 2, (action, quote))
                 self.assertIn("--quote-scope blanket", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
         r = self.authorize(run, "push", "Bạn tự làm toàn bộ", "--quote-scope", "blanket")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ledger(run)["authorizations"][0]["quote_scope"], "blanket")
@@ -131,14 +131,14 @@ class QuoteRelevanceTests(Repo):
 
     def test_a_target_that_normalises_to_nothing_is_refused(self):
         run = self.init()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for action, target in (("push", "origin/"), ("push", "refs/heads/"), ("push", "refs/remotes/origin/"),
                                ("commit", "origin/"), ("merge", "refs/heads/"), ("deploy", "  ")):
             for extra in ([], ["--quote-scope", "blanket"]):
                 r = self.authorize(run, action, "ok, push, merge, deploy.", "--target", target, *extra)
                 self.assertEqual(r.returncode, 2, (action, target, extra))
                 self.assertIn("names nothing", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_a_short_answer_is_recorded_with_the_question_asked(self):
         run = self.init()
@@ -163,7 +163,7 @@ class QuoteRelevanceTests(Repo):
 
     def test_a_question_does_not_turn_a_refusal_or_an_unrelated_answer_into_permission(self):
         run = self.init()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         ask = ("--question", "Push the branch to origin?")
         for quote in ("no", "No.", "không", unicodedata.normalize("NFD", "Không, để sau"), "ko", "đừng", "chưa",
                       "don't", "not yet", "nope", "wait", "thôi", "để sau", "hold on", "cancel", "?", "ok?",
@@ -185,18 +185,18 @@ class QuoteRelevanceTests(Repo):
                 ("push", "  ", list(ask), "answer")):
             r = self.authorize(run, action, quote, *extra, source=source)
             self.assertEqual(r.returncode, 2, (action, quote, extra, source))
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_a_target_that_is_empty_only_once_folded_names_nothing(self):
         run = self.init()
-        before = (run / "gates.json").read_text()
+        before = (run / "gates.json").read_text(encoding="utf-8")
         for target in ("Origin/", "REFS/HEADS/", "Refs/Remotes/Origin/", " ORIGIN/ "):
             self.assertFalse(etk_run.quote_names("ok, go ahead.", "push", target), target)
             for extra in ([], ["--quote-scope", "blanket"]):
                 r = self.authorize(run, "push", "ok, go ahead.", "--target", target, *extra)
                 self.assertEqual(r.returncode, 2, (target, extra))
                 self.assertIn("names nothing", r.stderr)
-        self.assertEqual((run / "gates.json").read_text(), before)
+        self.assertEqual((run / "gates.json").read_text(encoding="utf-8"), before)
 
     def test_an_answer_that_names_the_step_needs_no_yes(self):
         run = self.init()
@@ -229,7 +229,7 @@ class QuoteRelevanceTests(Repo):
         run = self.init()
         seen = []
         for doc in sorted([*(ROOT / "workflows").glob("*.md"), *(ROOT / "docs").glob("*.md")]):
-            blocks = re.findall(r"^```(?:sh|bash)\n(.*?)^```", doc.read_text(), re.M | re.S)
+            blocks = re.findall(r"^```(?:sh|bash)\n(.*?)^```", doc.read_text(encoding="utf-8"), re.M | re.S)
             for line in "".join(blocks).replace("\\\n", " ").splitlines():
                 m = re.match(r"\s*(?:etk\.sh run|etk run) (authorize .*)", line)
                 if not m:

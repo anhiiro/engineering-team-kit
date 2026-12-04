@@ -32,11 +32,11 @@ class Base(unittest.TestCase):
         return r
 
     def refused(self, *args):
-        before = (self.run_dir / "gates.json").read_text()
+        before = (self.run_dir / "gates.json").read_text(encoding="utf-8")
         r = self.etk(*args)
         self.assertEqual(r.returncode, 2, f"{args}\n{r.stdout}{r.stderr}")
         self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual((self.run_dir / "gates.json").read_text(), before)
+        self.assertEqual((self.run_dir / "gates.json").read_text(encoding="utf-8"), before)
         return r.stderr
 
     def init(self, *extra, task="Ship discount codes"):
@@ -44,7 +44,7 @@ class Base(unittest.TestCase):
         return self.ledger()
 
     def ledger(self):
-        return json.loads((self.run_dir / "gates.json").read_text())
+        return json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, led):
         (self.run_dir / "gates.json").write_text(json.dumps(led))
