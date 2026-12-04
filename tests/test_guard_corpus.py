@@ -1727,6 +1727,9 @@ class GuardCorpus(unittest.TestCase):
             ("dev", proj[:2] + ".env", "block"),  # `D:.env`: a name in that drive's current folder
             ("dev", "\\\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
             ("dev", "\\\\?\\UNC\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\.\\UNC\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\?\\" + home + "\\.claude\\settings.json", "block"),
+            ("dev", "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\x.txt", "block"),
             ("dev", os.path.join(os.environ.get("LOCALAPPDATA", home), "Programs", "Python", "Python312",
                                  "Lib", "site-packages", "sitecustomize.py"), "block"),
             ("qa", drive_form + "/src/a.js", "block"),

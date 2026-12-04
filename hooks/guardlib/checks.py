@@ -666,8 +666,11 @@ def in_git_control(path: str, cur: str | None) -> bool:
 def check_protected(path: str, root: str, cur: str | None) -> None:
     if WINDOWS:
         spelled = slashes(path.strip().strip("'\"")).lower()
-        # `\\localhost\C$\...` and `\\?\UNC\host\C$\...` reach a whole drive under another name.
-        if re.match(r"^//(\?/unc/)?[^/]+/[a-z]\$(/|$)", spelled):
+        # `\\?\...` and `\\.\...` (long-path, device, volume GUID) and `\\localhost\C$\...` reach the same
+        # files under names the other checks don't compare. A subagent never needs them.
+        if spelled.startswith(("//?/", "//./")):
+            raise Blocked(f"`{path}` uses a Windows device path; spell it with its drive letter (`C:\\...`)")
+        if re.match(r"^//[^/]+/[a-z]\$(/|$)", spelled):
             raise Blocked(f"`{path}` goes through an admin share; spell the path with its drive letter")
         # A short name (`GIT~1`) can only be resolved where the folder is known.
         if absjoin(path, cur) is None and re.search(r"(^|/)[^/.~]{1,6}~\d+(\.[^/.]{0,3})?(/|$)", spelled):
