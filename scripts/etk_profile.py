@@ -41,6 +41,16 @@ SCHEMA = 1
 # Read-only git: no fsmonitor daemon, no hooks, no gpg for signatures, no lock files.
 GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
        "--no-optional-locks"]
+
+
+def utf8_stdio() -> None:
+    """Print UTF-8 whatever the locale. On Windows stdout is the ANSI code page, which can't print an
+    arrow or a task written in another language, and a print that fails mid-command leaves the work half done."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 UNSUBSTITUTED = {"${CLAUDE_PLUGIN_DATA}", "$CLAUDE_PLUGIN_DATA", "${CLAUDE_PLUGIN_DATA:-}"}
 MAX_STR = 120
 MAX_LIST = 10
@@ -98,7 +108,7 @@ def now() -> str:
 def run(cmd: list[str], cwd, timeout: int = 10) -> str | None:
     """stdout on success, None on failure or timeout."""
     try:
-        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
                              stdin=subprocess.DEVNULL, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -136,6 +146,9 @@ def data_dir(raw: str | None) -> Path:
     if raw in UNSUBSTITUTED or "${" in raw or raw.startswith("$"):
         raise UsageError(f"--data {raw!r} was not substituted; pass the real plugin data dir "
                          "(~/.claude/plugins/data/<plugin-id>)")
+    if os.name == "nt":
+        # Git Bash spells C:\Users as /c/Users; Windows Python would read that as a folder on this drive.
+        raw = re.sub(r"^/([A-Za-z])(?=/|$)", lambda m: m.group(1) + ":", raw)
     real = Path(os.path.realpath(os.path.expanduser(raw)))
     parts = real.parts
     if not any(parts[i] == "plugins" and parts[i + 1] == "data" for i in range(len(parts) - 2)):
@@ -186,14 +199,24 @@ def _safe_parts(url: str) -> tuple[str, str, str, str] | None:
 KEY_FILE = "binding.key"
 
 
+def owner_only(fd: int) -> None:
+    """Mode 0600 where there are mode bits. Python 3.12 on Windows has no os.fchmod."""
+    if hasattr(os, "fchmod"):
+        os.fchmod(fd, 0o600)
+
+
 def _read_key(path: Path) -> bytes | None:
     """The stored key, or None unless it is a regular file of ours that only we can read, holding 32
     bytes as hex. Anything else (a link, loose permissions, garbage) counts as no key."""
     try:
         st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077 or st.st_uid != os.getuid():
+        if not stat.S_ISREG(st.st_mode):
             return None
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        # Windows has no mode bits or owner uid to check: the data dir under the user's profile is
+        # private through its ACL.
+        if os.name != "nt" and (st.st_mode & 0o077 or st.st_uid != os.getuid()):
+            return None
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
         with os.fdopen(fd, "rb") as f:
             raw = f.read(129)
         key = bytes.fromhex(raw.decode("ascii").strip())
@@ -221,8 +244,8 @@ def binding_key(data: Path | None, create: bool = False) -> bytes:
     try:
         os.makedirs(data, mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=data, prefix=".binding.", suffix=".tmp")
-        with os.fdopen(fd, "w") as f:
-            os.fchmod(f.fileno(), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            owner_only(f.fileno())
             f.write(fresh.hex() + "\n")
         try:
             os.link(tmp, path)
@@ -496,7 +519,7 @@ def cli_status(host: str) -> tuple[str | None, bool]:
     if not cli or not shutil.which(cli):
         return None, False
     try:  # outside the repo: the CLI's auth lives in the user's config, not in the project
-        r = subprocess.run([cli, "auth", "status"], cwd=os.path.expanduser("~"), capture_output=True, text=True,
+        r = subprocess.run([cli, "auth", "status"], cwd=os.path.expanduser("~"), capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=5, stdin=subprocess.DEVNULL)
         return cli, r.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
@@ -551,7 +574,7 @@ def read_bytes(path: Path) -> bytes | None:
     """The profile file's bytes (None when absent), opened without following a final symlink."""
     check_store(path)
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except FileNotFoundError:
         return None
     except OSError as e:
@@ -589,8 +612,8 @@ def save(path: Path, prof: dict, data: Path) -> None:
         os.chmod(d, 0o700)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".profile.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            owner_only(f.fileno())
             f.write(json.dumps(prof, indent=2, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
     except BaseException:
@@ -1086,4 +1109,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    utf8_stdio()
     sys.exit(main())
