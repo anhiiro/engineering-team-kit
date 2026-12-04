@@ -21,13 +21,17 @@ command . "$finder" || exit 2
 # Anything else (a path that is gone, `true`, an interpreter now older than 3.12) drops the cache and
 # falls through to the full search below.
 cache=
-case ${CLAUDE_PLUGIN_DATA:-} in /*) cache=$CLAUDE_PLUGIN_DATA/guard-python ;; esac
+case ${CLAUDE_PLUGIN_DATA:-} in
+  /*) cache=$CLAUDE_PLUGIN_DATA/guard-python ;;
+  [A-Za-z]:/*|[A-Za-z]:'\'*)  # Windows: Claude Code passes C:\...; this shell wants /c/...
+    cache=$(cygpath -u -- "$CLAUDE_PLUGIN_DATA" 2>/dev/null) && cache=$cache/guard-python || cache= ;;
+esac
 if [ -n "$cache" ] && [ -f "$cache" ]; then
   cached=$(cat "$cache" 2>/dev/null)
   case $cached in
     /*)
       if [ -x "$cached" ]; then
-        printf '%s' "$input" | ETK_GUARD_ACK=1 "$cached" "$here/guard.py"
+        printf '%s' "$input" | ETK_GUARD_ACK=1 "$cached" -X utf8 "$here/guard.py"
         rc=$?
         case $rc in
           10) exit 0 ;;
@@ -39,7 +43,7 @@ if [ -n "$cache" ] && [ -f "$cache" ]; then
 fi
 unset ETK_GUARD_ACK
 if etk_find_python; then
-  printf '%s' "$input" | "$ETK_PY" "$here/guard.py"
+  printf '%s' "$input" | "$ETK_PY" -X utf8 "$here/guard.py"
   rc=$?
   case $rc in
     0|2)
