@@ -65,6 +65,7 @@ def tool_path(bin_dir: Path, tools) -> str:
             found = shutil.which(tool)
             if found and os.path.dirname(found) not in dirs:
                 dirs.append(os.path.dirname(found))
+        dirs.append(os.path.dirname(sys.executable))  # the Python running the tests, as POSIX links it
         return os.pathsep.join(dirs)
     for tool in tools:
         found = shutil.which(tool)

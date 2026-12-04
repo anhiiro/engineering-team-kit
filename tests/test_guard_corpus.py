@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1725,7 +1726,9 @@ class GuardCorpus(unittest.TestCase):
             ("dev", proj + r"\.git.\hooks\pre-push", "block"),
             ("dev", home_msys + "/.claude/settings.json", "block"),
             *([("dev", home[2:].replace("\\", "/") + "/.claude/settings.json", "block")] if home[:2].lower() == proj[:2].lower() else []),  # a rootless `/...` path lands on the cwd drive
-            ("qa", proj[2:].replace("\\", "/") + "/src/a.js", "block"),
+            # `/a/x` would be drive A: to Claude Code, so only a first folder longer than one letter tests this
+            *([("qa", proj[2:].replace("\\", "/") + "/src/a.js", "block")]
+              if not re.match(r"^[\\/][A-Za-z]([\\/]|$)", proj[2:]) else []),
             ("dev", proj[:2] + ".env", "block"),  # `D:.env`: a name in that drive's current folder
             ("dev", "\\\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
             ("dev", "\\\\?\\UNC\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
