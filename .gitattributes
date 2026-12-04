@@ -1,0 +1,2 @@
+# sh reads a carriage return as part of the command, so shell scripts stay on LF everywhere.
+*.sh text eol=lf
