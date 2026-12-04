@@ -664,6 +664,14 @@ def in_git_control(path: str, cur: str | None) -> bool:
 
 
 def check_protected(path: str, root: str, cur: str | None) -> None:
+    if WINDOWS:
+        spelled = slashes(path.strip().strip("'\"")).lower()
+        # `\\localhost\C$\...` and `\\?\UNC\host\C$\...` reach a whole drive under another name.
+        if re.match(r"^//(\?/unc/)?[^/]+/[a-z]\$(/|$)", spelled):
+            raise Blocked(f"`{path}` goes through an admin share; spell the path with its drive letter")
+        # A short name (`GIT~1`) can only be resolved where the folder is known.
+        if absjoin(path, cur) is None and re.search(r"(^|/)[^/.~]{1,6}~\d+(\.[^/.]{0,3})?(/|$)", spelled):
+            raise Blocked(f"`{path}` uses a short (8.3) name after a `cd` that can't be resolved; use the long name")
     if in_git_control(path, cur):
         raise Blocked(f"`{path}` is git's config or hooks; only the Lead changes where pushes go or what git runs")
     if in_run_records(path, cur):

@@ -240,7 +240,8 @@ SHELL_OPT_WITH_ARG = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 
 
 TOOL_HOME_DIRS = (".claude", ".pyenv/versions", ".pyenv/shims", ".local/share/uv/python", ".asdf/installs/python",
-                  ".asdf/shims", ".local/share/mise/installs/python", ".local/share/mise/shims")
+                  ".asdf/shims", ".local/share/mise/installs/python", ".local/share/mise/shims",
+                  ".local/lib", "Library/Python")  # Python's user site-packages (Linux, macOS)
 if WINDOWS:  # where find-python.sh looks on Windows, and the user site-packages every Python reads
     TOOL_HOME_DIRS += ("AppData/Local/Programs/Python", "AppData/Roaming/uv/python", ".pyenv/pyenv-win",
                        "AppData/Roaming/Python")

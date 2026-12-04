@@ -13,7 +13,7 @@ ETK_PY_ABS="/usr/bin/python3.12 /usr/local/bin/python3.12 /opt/homebrew/bin/pyth
 
 # The interpreter must say so itself: an exit status alone would let `true` pass.
 etk_py_ok() {
-  [ "$("$1" -c 'import sys; print("etk-ok" if sys.version_info >= (3, 12) else "")' 2>/dev/null)" = etk-ok ]
+  [ "$("$1" -I -S -c 'import sys; print("etk-ok" if sys.version_info >= (3, 12) else "")' 2>/dev/null)" = etk-ok ]
 }
 
 etk_try() {
@@ -61,7 +61,7 @@ etk_find_python() {
   # The launcher only names an interpreter; it is probed like any other candidate.
   if command -v py >/dev/null 2>&1; then
     for v in 3.13 3.12 3; do
-      c=$(py "-$v" -c 'import sys; print(sys.executable)' 2>/dev/null | tr -d '\r')
+      c=$(py "-$v" -I -S -c 'import sys; print(sys.executable)' 2>/dev/null | tr -d '\r')
       etk_try "$(etk_abs_path "$c")" && return 0
     done
   fi
