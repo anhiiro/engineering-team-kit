@@ -15,8 +15,8 @@ bash scripts/selftest.sh        # plugin validation + all unit and structure tes
 claude --plugin-dir .           # try your changes in a session
 ```
 
-Run the tests from a clone outside `/tmp`, because the guard treats the system temp
-directory as scratch space. `tests/e2e/run.py` and `evals/run.sh` spend real model
+On Windows, run these from Git Bash. Run the tests from a clone outside the system temp
+directory (`/tmp`, or `%TEMP%` on Windows), because the guard treats it as scratch space. `tests/e2e/run.py` and `evals/run.sh` spend real model
 tokens. Run them when you change a skill or an agent, not on every commit.
 
 ## Changes
@@ -38,4 +38,4 @@ AI co-author trailers. Details: [conventions/git.md](conventions/git.md).
 ## Pull requests
 
 Describe what changed and why, and how you tested it (commands and results). Link
-the issue if there is one. CI runs the same `scripts/selftest.sh` on Linux and macOS.
+the issue if there is one. CI runs the same tests on Linux, macOS and Windows.

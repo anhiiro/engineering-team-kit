@@ -35,6 +35,7 @@ It is built for solo developers and small teams working in git repositories.
 
 Requirements: Claude Code with plugin support (built and tested on 2.1.329), `git` (SVN
 gets commits only), and Python 3.12+ (found automatically; see [docs/install.md](docs/install.md) if it isn't).
+It runs on Linux, macOS and Windows; on Windows it uses Git Bash, which Claude Code needs there anyway.
 
 ```bash
 claude plugin marketplace add anhiiro/engineering-team-kit

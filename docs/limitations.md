@@ -167,8 +167,10 @@ Honest list. If one of these bites you, an issue is welcome.
   `scripts/etk.sh`, the hook wrapper, `selftest.sh` and `evals/run.sh`. It tries, in order:
   `$ETK_PYTHON`; `python3`, `python3.13`, `python3.12`, `python` on `PATH`; the system paths
   `/usr/bin`, `/usr/local/bin` and `/opt/homebrew/bin`; then the version folders of pyenv, uv,
-  asdf and mise under your home directory. Each candidate is run first, so a pyenv/asdf shim
-  without its root, a deleted venv or an old system Python is skipped. The project folder is
+  asdf and mise under your home directory; on Windows, last, the `py` launcher and the
+  python.org, pyenv-win and uv folders under your profile. Each candidate is run first, so a
+  pyenv/asdf shim without its root, a deleted venv, the Microsoft Store stub or an old system
+  Python is skipped. The project folder is
   never searched. Without a suitable Python, calls from the plugin's subagents are blocked with
   "engineering-team needs Python 3.12+ for its guard; install it or disable the plugin" plus the
   install options (the guard fails closed); the main session is unaffected. The snapshot step
@@ -190,9 +192,16 @@ it, and plain prompts for trivial edits.
 
 ## Platform
 
-- Built and tested on Claude Code 2.1.329, Linux. macOS should work (temp paths under
-  `/private/var/folders` are handled) but hasn't been run end to end. Native Windows is
-  untested. WSL behaves like Linux.
+- Built and tested on Claude Code 2.1.329, Linux. The unit and structure tests run in CI on
+  Linux, macOS and Windows. The end-to-end scenarios have only been run on Linux. WSL behaves
+  like Linux.
+- On Windows everything runs in Git Bash, the shell Claude Code uses for hooks there. The
+  guard reads paths the way Windows does: `\` is a separator, case doesn't matter, short names
+  like `GIT~1` are resolved, and `.env.`, `.env::$DATA` and `.ENV` are all `.env`. Case and `\`
+  are folded on Linux and macOS too, where that only blocks a little more. It blocks a
+  subagent's PowerShell tool and `cmd`, `powershell`, `pwsh`, `wsl` and similar launchers in
+  Bash, since it can't read what they run. Creating symlinks on Windows needs Developer Mode
+  or an elevated shell, so the symlink tests skip without it.
 - Parallel workstreams need git worktrees. Without git, parallel tasks run sequentially.
 - Agent teams (experimental) aren't used. Everything runs on regular subagents.
 - Headless runs (`claude -p`) work, but browser tools are usually not connected there.
