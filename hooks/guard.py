@@ -45,6 +45,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any
 
 # The parts live in guardlib/: rules.py (data tables), shell.py (tokenizer and parser) and
@@ -139,13 +140,24 @@ def verdict(code: int) -> int:
 def main() -> int:
     if os.environ.get("ETK_GUARD_ACK") and sys.version_info < (3, 12):
         return 3  # a shim that now picks an older Python: the wrapper searches again
+    # Claude Code sends UTF-8; the locale (cp1252 on Windows) would garble a non-ASCII path.
+    stdin = getattr(sys.stdin, "buffer", None)
+    raw = stdin.read().decode("utf-8", errors="replace") if stdin is not None else sys.stdin.read()
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(raw)
     except ValueError:
+        if PREFIX in raw:  # one of our agents, in a form we can't read: don't let it through
+            print("[engineering-team guard] blocked: the hook input isn't valid JSON, so the call can't be "
+                  "checked. Report it to the Lead.", file=sys.stderr)
+            return verdict(2)
         return verdict(0)
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _out_of_time)
         signal.alarm(BUDGET_SECONDS)
+    else:  # Windows: no SIGALRM, so a watchdog thread ends the process instead
+        watchdog = threading.Timer(BUDGET_SECONDS, _out_of_time, args=(None, None))
+        watchdog.daemon = True
+        watchdog.start()
     reason = decide(data)
     if reason is not None:
         print(f"[engineering-team guard] blocked: {reason}. If this is really needed, stop and report it "
