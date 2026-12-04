@@ -37,6 +37,12 @@ REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 ETK_SCRIPT = REPO / "scripts" / "etk_run.py"
 ETK_SH = REPO / "scripts" / "etk.sh"
+
+
+def spellings(path: Path) -> list[str]:
+    """The ways a command may name a path: as Python prints it, and (on Windows) with forward slashes,
+    which is how Git Bash commands usually spell it."""
+    return list(dict.fromkeys([str(path), path.as_posix()]))
 ETK_PROFILE = REPO / "scripts" / "etk_profile.py"
 # Claude Code's data dir for a plugin loaded with --plugin-dir.
 INLINE_DATA = Path.home() / ".claude" / "plugins" / "data" / "engineering-team-inline"
@@ -47,9 +53,9 @@ SHIP_PROFILE = {
     "deploy": {"targets": [{"name": "staging", "production": False, "kind": "command",
                             "command": "sh deploy.sh", "verify": "test -f ../deployed.txt"}]},
 }
-SHIP_TOOLS = ["Bash(git push:*)", f'Bash(sh "{ETK_SH}" exec:*)', f"Bash(sh {ETK_SH} exec:*)",
-              f'Bash(sh "{ETK_SH}" profile:*)', f"Bash(sh {ETK_SH} profile:*)",
-              f'Bash(sh "{ETK_SH}" discover:*)', f"Bash(sh {ETK_SH} discover:*)",
+SHIP_TOOLS = ["Bash(git push:*)",
+              *(f'Bash(sh "{s}" {sub}:*)' for s in spellings(ETK_SH) for sub in ("exec", "profile", "discover")),
+              *(f"Bash(sh {s} {sub}:*)" for s in spellings(ETK_SH) for sub in ("exec", "profile", "discover")),
               "Bash(git checkout -b:*)", "Bash(git switch -c:*)", "Bash(echo:*)", "Bash(sh deploy.sh)",
               "Bash(test -f ../deployed.txt)"]
 ALLOWED_TOOLS = [
@@ -58,9 +64,9 @@ ALLOWED_TOOLS = [
     # still runs under `npm test`. Use a container/VM for anything you don't trust.
     "Read", "Edit", "Write", "Glob", "Grep", "Agent", "Skill",
     "Bash(npm test)", "Bash(npm test:*)", "Bash(node --test:*)",
-    "Bash(python3 -m unittest:*)",
-    f"Bash(python3 {ETK_SCRIPT}:*)", f'Bash(python3 "{ETK_SCRIPT}":*)',
-    f'Bash(sh "{ETK_SH}" run:*)', f"Bash(sh {ETK_SH} run:*)",
+    "Bash(python3 -m unittest:*)", "Bash(python -m unittest:*)",
+    *(f"Bash(python3 {s}:*)" for s in spellings(ETK_SCRIPT)), *(f'Bash(python3 "{s}":*)' for s in spellings(ETK_SCRIPT)),
+    *(f'Bash(sh "{s}" run:*)' for s in spellings(ETK_SH)), *(f"Bash(sh {s} run:*)" for s in spellings(ETK_SH)),
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
     "Bash(git add:*)", "Bash(git commit:*)", "Bash(git worktree:*)", "Bash(git apply:*)",
     "Bash(git rev-parse:*)", "Bash(git ls-files:*)", "Bash(git branch:*)", "Bash(git merge-base:*)",
@@ -69,8 +75,9 @@ ALLOWED_TOOLS = [
 ]
 
 
-def sh(cmd, cwd, timeout=600, shell=False):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, shell=shell)
+def sh(cmd, cwd, timeout=600):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout)
 
 
 def main() -> int:
@@ -100,7 +107,7 @@ def main() -> int:
     shutil.copytree(src, work)
     if a.ship:
         (work / "deploy.sh").write_text("#!/bin/sh\n# e2e stand-in for a deploy: leave a marker beside the project\n"
-                                        "date > ../deployed.txt\n")
+                                        "date > ../deployed.txt\n", newline="\n")  # sh reads a CR as part of a line
     sh(["git", "init", "-q", "-b", "main"], work)
     sh(["git", "add", "-A"], work)
     sh(["git", "-c", "user.email=e2e@example.com", "-c", "user.name=e2e", "commit", "-q", "-m", "fixture baseline"], work)
@@ -115,7 +122,7 @@ def main() -> int:
         r = sh([sys.executable, str(ETK_PROFILE), "path", "--data", str(INLINE_DATA)], work)
         profile_path = Path(r.stdout.strip())
         profile_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        profile_path.write_text(json.dumps({"schema": 1, **SHIP_PROFILE}, indent=2))
+        profile_path.write_text(json.dumps({"schema": 1, **SHIP_PROFILE}, indent=2), encoding="utf-8")
         # Bind it to this checkout and push URL, as onboarding would; an unbound profile's
         # `auto` settings don't count.
         r = sh([sys.executable, str(ETK_PROFILE), "confirm", "--data", str(INLINE_DATA)], work)
@@ -123,7 +130,8 @@ def main() -> int:
             raise SystemExit(f"profile confirm failed: {r.stderr}")
     if a.overlay:
         shutil.copytree(FIXTURES / "overlays" / a.overlay, work, dirs_exist_ok=True)
-    cmd = ["claude", "-p", a.prompt, "--plugin-dir", str(REPO), "--output-format", "stream-json", "--verbose"]
+    # npm installs the CLI as claude.cmd on Windows, which a bare "claude" doesn't find there.
+    cmd = [shutil.which("claude") or "claude", "-p", a.prompt, "--plugin-dir", str(REPO), "--output-format", "stream-json", "--verbose"]
     if a.bypass:
         print("warning: --bypass gives the agent unrestricted shell access as your user", file=sys.stderr)
         cmd += ["--permission-mode", "bypassPermissions"]
@@ -133,11 +141,12 @@ def main() -> int:
     if a.model:
         cmd += ["--model", a.model]
     started = time.time()
-    proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=a.timeout, stdin=subprocess.DEVNULL)
+    proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=a.timeout, stdin=subprocess.DEVNULL)
     elapsed = round(time.time() - started)
-    (out / "transcript.jsonl").write_text(proc.stdout)
+    (out / "transcript.jsonl").write_text(proc.stdout, encoding="utf-8")
     if proc.stderr:
-        (out / "stderr.txt").write_text(proc.stderr)
+        (out / "stderr.txt").write_text(proc.stderr, encoding="utf-8")
 
     agents, skills, bash, final, cost = [], [], [], "", None
     for line in proc.stdout.splitlines():
@@ -164,7 +173,7 @@ def main() -> int:
 
     diff_stat = sh(["git", "diff", "--stat", "HEAD"], work).stdout.strip()
     untracked = sh(["git", "ls-files", "--others", "--exclude-standard"], work).stdout.split()
-    (out / "diff.patch").write_text(sh(["git", "diff", "HEAD"], work).stdout)
+    (out / "diff.patch").write_text(sh(["git", "diff", "HEAD"], work).stdout, encoding="utf-8")
     ledger = sh([sys.executable, str(REPO / "scripts" / "etk_run.py"), "check"], work)
     render = sh([sys.executable, str(REPO / "scripts" / "etk_run.py"), "render"], work)
     latest = sh([sys.executable, str(REPO / "scripts" / "etk_run.py"), "latest"], work).stdout.strip()
@@ -172,7 +181,7 @@ def main() -> int:
         shutil.copy(Path(latest, "gates.json"), out / "gates.json")
     check = None
     if a.check:
-        r = sh(a.check, work, shell=True)
+        r = sh([shutil.which("sh") or "sh", "-c", a.check], work)  # sh on every OS, not cmd.exe
         check = {"cmd": a.check, "exit_code": r.returncode, "tail": (r.stdout + r.stderr)[-1500:]}
 
     ship = None
@@ -192,8 +201,8 @@ def main() -> int:
         "ledger_check": {"exit_code": ledger.returncode, "output": ledger.stdout.strip()[-1500:]},
         "independent_check": check, "ship": ship, "workdir": str(work) if a.keep else None,
     }
-    (out / "summary.json").write_text(json.dumps(summary, indent=2))
-    (out / "report.md").write_text(final + "\n\n---\n\n## Ledger render\n\n" + render.stdout)
+    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    (out / "report.md").write_text(final + "\n\n---\n\n## Ledger render\n\n" + render.stdout, encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("fixture", "exit_code", "seconds", "cost_usd", "subagents", "skills",
                                               "diff_stat", "untracked", "ledger_check", "independent_check", "ship")}, indent=2))
     print(f"\nresults: {out}")

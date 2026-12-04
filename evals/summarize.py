@@ -16,14 +16,14 @@ from pathlib import Path
 
 def load(arg: Path) -> dict:
     p = arg / "result.json" if arg.is_dir() else arg
-    return json.loads(p.read_text())
+    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def tool_calls(trace: str | None) -> int | None:
     if not trace or not Path(trace).is_file():
         return None
     n = 0
-    for line in Path(trace).read_text(errors="replace").splitlines():
+    for line in Path(trace).read_text(encoding="utf-8", errors="replace").splitlines():
         if '"tool_use"' in line:
             n += line.count('"type":"tool_use"') + line.count('"type": "tool_use"')
     return n
