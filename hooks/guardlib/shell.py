@@ -393,18 +393,35 @@ def native(path: str) -> str:
 
 
 def fs_spelling(path: str) -> str:
-    """The name a Windows filesystem gives a path, for matching names: `/` separators, no `\\\\?\\` prefix,
-    no `:stream` suffix and no trailing dots or spaces on a part (`.env.`, `.env::$DATA` and `.env` are
-    one file there). Callers match this and the path as written, and block on either."""
+    """A path spelled for matching names: `/` separators and no `\\\\?\\` prefix on every OS. On Windows
+    also no `:stream` suffix and no trailing dots or spaces on a part (`.env.`, `.env::$DATA` and `.env`
+    are one file there), and `D:.env` reads as `D:/.env`. Callers match this and the path as written,
+    and block on either."""
     p = re.sub(r"^//[?.]/", "", path.replace("\\", "/"))
+    if not WINDOWS:
+        return p
     out = []
     for i, part in enumerate(p.split("/")):
-        if not (i == 0 and re.fullmatch(r"[A-Za-z]:", part)):
-            part = part.split(":", 1)[0]
-            if part not in {".", ".."}:
-                part = part.rstrip(". ") or part
+        if i == 0 and re.match(r"^[A-Za-z]:", part):
+            out.append(part[:2])  # the drive; anything after it is a name in that drive's folder
+            part = part[2:]
+            if not part:
+                continue
+        part = part.split(":", 1)[0]
+        if part not in {".", ".."}:
+            part = part.rstrip(". ") or part
         out.append(part)
     return "/".join(out)
+
+
+def tool_path(path: str, cwd: str) -> str:
+    """A Write/Edit path as Claude Code resolves it on Windows: `/c/x` is `C:/x`, and any other `/x` is on
+    the drive of the working directory (not under the Git install, as in the shell)."""
+    if not WINDOWS or not path.startswith("/") or path.startswith("//"):
+        return path
+    if re.match(r"^/[A-Za-z](/|$)", path):
+        return native(path)
+    return os.path.splitdrive(cwd)[0] + path
 
 
 def slashes(path: str) -> str:
@@ -426,8 +443,8 @@ def _fold(path: str) -> str:
 def inside(path: str | None, base: str) -> bool:
     if path is None:
         return False
-    real, base = _fold(os.path.realpath(path)), _fold(os.path.realpath(base))
-    return real == base or real.startswith(base.rstrip(os.sep) + os.sep)
+    real, base = _fold(os.path.realpath(native(path))), _fold(os.path.realpath(native(base)))
+    return real == base or real.startswith(base + os.sep)  # a root base (`/`, `D:\\`) holds nothing
 
 
 def temp_roots() -> list[str]:

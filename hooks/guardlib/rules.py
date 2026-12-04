@@ -116,10 +116,12 @@ SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 WINDOWS = os.name == "nt"
 # Extensions Windows adds when it looks a program up; `git.exe` runs git.
 WINDOWS_EXTS = {".exe", ".com", ".cmd", ".bat"}
-# Programs that run commands in a language this guard doesn't parse (cmd, PowerShell) or somewhere it
-# can't see (WSL, a new console). Our agents use the Bash tool, so these are blocked as programs.
+# Windows programs that run commands in a language this guard doesn't parse (cmd, PowerShell) or
+# somewhere it can't see (WSL, a new console or window). Our agents use the Bash tool, so on Windows
+# these are blocked as programs. Elsewhere the names are free for ordinary tools (`./start`, `wt`).
 WINDOWS_LAUNCHERS = {"cmd", "powershell", "pwsh", "powershell_ise", "wsl", "wslg", "winpty", "start",
-                     "conhost", "wt", "cscript", "wscript", "mshta", "runas", "schtasks", "rundll32"}
+                     "conhost", "wt", "cscript", "wscript", "mshta", "runas", "schtasks", "rundll32",
+                     "mintty", "forfiles", "git-bash", "git-cmd", "wmic", "explorer"} if WINDOWS else set()
 
 
 MAX_DEPTH = 4
@@ -239,6 +241,9 @@ SHELL_OPT_WITH_ARG = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 
 TOOL_HOME_DIRS = (".claude", ".pyenv/versions", ".pyenv/shims", ".local/share/uv/python", ".asdf/installs/python",
                   ".asdf/shims", ".local/share/mise/installs/python", ".local/share/mise/shims")
+if WINDOWS:  # where find-python.sh looks on Windows, and the user site-packages every Python reads
+    TOOL_HOME_DIRS += ("AppData/Local/Programs/Python", "AppData/Roaming/uv/python", ".pyenv/pyenv-win",
+                       "AppData/Roaming/Python")
 
 
 TOOL_HOME_FILES = (".claude.json",)

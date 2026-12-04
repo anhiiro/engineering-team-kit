@@ -29,9 +29,12 @@ esac
 if [ -n "$cache" ] && [ -f "$cache" ]; then
   cached=$(cat "$cache" 2>/dev/null)
   case $cached in
+    [A-Za-z]:/*|[A-Za-z]:'\'*) cached=$(cygpath -u -- "$cached" 2>/dev/null) ;;
+  esac
+  case $cached in
     /*)
       if [ -x "$cached" ]; then
-        printf '%s' "$input" | ETK_GUARD_ACK=1 "$cached" -X utf8 "$here/guard.py"
+        printf '%s' "$input" | ETK_GUARD_ACK=1 "$cached" -I -S -X utf8 "$here/guard.py"
         rc=$?
         case $rc in
           10) exit 0 ;;
@@ -43,12 +46,13 @@ if [ -n "$cache" ] && [ -f "$cache" ]; then
 fi
 unset ETK_GUARD_ACK
 if etk_find_python; then
-  printf '%s' "$input" | "$ETK_PY" -X utf8 "$here/guard.py"
+  printf '%s' "$input" | "$ETK_PY" -I -S -X utf8 "$here/guard.py"
   rc=$?
   case $rc in
     0|2)
       if [ -n "$cache" ] && [ -d "${cache%/*}" ]; then
         found=$(command -v "$ETK_PY" 2>/dev/null)
+        case $found in [A-Za-z]:/*|[A-Za-z]:'\'*) found=$(cygpath -u -- "$found" 2>/dev/null) ;; esac
         case $found in /*) printf '%s\n' "$found" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null ;; esac
       fi
       exit $rc ;;

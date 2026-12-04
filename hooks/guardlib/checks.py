@@ -522,13 +522,15 @@ def is_protected(path: str, root: str, cur: str | None) -> bool:
         return True  # can't tell where a relative path lands, and something here is protected
     real_root = os.path.realpath(root)
     try:
-        rel = fs_spelling(os.path.relpath(os.path.realpath(full), real_root))
+        rel = slashes(os.path.relpath(os.path.realpath(full), real_root))
     except ValueError:
         return False  # another drive: outside the project
     if rel == ".." or rel.startswith("../"):
         return False
-    parts = rel.split("/")
-    prefixes = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+    prefixes = []
+    for spelled in dict.fromkeys((rel, fs_spelling(rel))):  # as written, and as Windows reads it
+        parts = spelled.split("/")
+        prefixes += ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
     for pat in patterns:
         pat = pat.strip()
         while pat.startswith("./"):
@@ -640,7 +642,9 @@ def in_git_control(path: str, cur: str | None) -> bool:
     the Lead's next commit/push, the same as the `git config` keys check_git refuses."""
     p = path.strip().strip("'\"")
     variants = []
-    for spelled in (p, absjoin(p, cur)):
+    full = absjoin(p, cur)
+    # As written, its absolute form, and with links and Windows short names (`GIT~1`) resolved.
+    for spelled in (p, full, os.path.realpath(full) if full is not None else None):
         if spelled is not None:
             norm = slashes(os.path.normpath(spelled))
             variants += [norm, fs_spelling(norm).lower()]  # `.GIT/Config`, `.git./config` on Windows
@@ -730,7 +734,7 @@ def etk_program(words: list[str]) -> tuple[int, str] | None:
                     if not value:
                         k += 1
                         value = words[k] if k < len(words) else ""
-                    name = value.rsplit(".", 1)[-1] + ".py"
+                    name = value.rsplit(".", 1)[-1].lower() + ".py"
                     return (k, name) if name in {"etk_run.py", "etk_profile.py"} else None
                 k += 1 if value else 2
                 continue
@@ -739,8 +743,14 @@ def etk_program(words: list[str]) -> tuple[int, str] | None:
         k += 2 if not python and w[-1] in "oO" else 1
     if k >= len(words):
         return None
-    base = os.path.basename(words[k])
+    base = file_name(words[k])
     return (k, base) if base in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
+
+
+def file_name(word: str) -> str:
+    """The file name a word opens, folded the way the filesystem compares it (`ETK.SH`, and on Windows
+    `etk_run.py.`, open the same file)."""
+    return fs_spelling(re.split(r"[\\/]", word)[-1]).lower()
 
 
 def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
@@ -753,8 +763,8 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
         module = w[2:].lstrip("=") if w[1] == "m" else w[len("--module="):]
     else:
         module = w if k and re.fullmatch(r"-[A-Za-z]*m|--module", words[k - 1]) else ""
-    name = module.rsplit(".", 1)[-1] + ".py"
-    return name if name in {"etk_run.py", "etk_profile.py"} else os.path.basename(w)
+    name = module.rsplit(".", 1)[-1].lower() + ".py"
+    return name if name in {"etk_run.py", "etk_profile.py"} else file_name(w)
 
 
 def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:

@@ -79,25 +79,27 @@ def decide(data: dict) -> str | None:
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
     try:
-        if has_nul(inp):  # POSIX refuses a path with a NUL in it; Windows Python may not
-            raise ValueError("embedded null byte")
+        if has_nul([inp.get(k) for k in ("command", "file_path", "notebook_path")] if isinstance(inp, dict) else inp):
+            raise ValueError("embedded null byte")  # POSIX refuses such a path; Windows Python may not
         if tool in SHELL_TOOLS:
             check_bash(str(inp.get("command", "")), cwd, role)
         elif isinstance(tool, str) and tool.startswith("mcp__"):
             check_mcp(tool)
         elif tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
-            path = str(inp.get("file_path") or inp.get("notebook_path") or "")
+            path = tool_path(str(inp.get("file_path") or inp.get("notebook_path") or ""), cwd)
             check_protected(path, cwd, cwd)
             if is_secret(path):
                 raise Blocked(f"writing `{path}` (looks like a secrets file); edit the .example version instead")
             if role in DOCS_ONLY_ROLES and not all(v.lower().endswith((".md", ".mdx")) for v in (path, fs_spelling(path))):
                 raise Blocked(f"{role} writes Markdown only; `{path}` is not a .md file")
             full = absjoin(path, cwd) or path
-            try:
-                rel = os.path.relpath(full, cwd)
-            except ValueError:  # another drive on Windows
-                rel = full
-            if role in DOCS_ONLY_ROLES and any(INSTRUCTION_MD.search(v) for v in (slashes(rel), fs_spelling(rel))):
+            rels = []
+            for spelled in (full, os.path.realpath(full)):  # realpath: links and short names (`CLAUDE~1`)
+                try:
+                    rels.append(os.path.relpath(spelled, os.path.realpath(cwd) if spelled != full else cwd))
+                except ValueError:  # another drive on Windows
+                    rels.append(spelled)
+            if role in DOCS_ONLY_ROLES and any(INSTRUCTION_MD.search(v) for r in rels for v in (slashes(r), fs_spelling(r))):
                 raise Blocked(f"{role} doesn't edit agent instructions or config (`{path}`); ask the Lead")
             if role in READ_ONLY_ROLES:
                 raise Blocked(f"{role} is read-only")
