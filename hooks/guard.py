@@ -56,6 +56,16 @@ from guardlib.checks import *  # noqa: E402,F401,F403
 from guardlib.checks import check_bash, check_mcp  # noqa: E402,F401  (decide uses these)
 
 
+def has_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\0" in value
+    if isinstance(value, dict):
+        return any(has_nul(v) for v in value.values())
+    if isinstance(value, list):
+        return any(has_nul(v) for v in value)
+    return False
+
+
 def decide(data: dict) -> str | None:
     """Reason to block this tool call, or None to allow it."""
     if not isinstance(data, dict):
@@ -68,6 +78,8 @@ def decide(data: dict) -> str | None:
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
     try:
+        if has_nul(inp):  # POSIX refuses a path with a NUL in it; Windows Python may not
+            raise ValueError("embedded null byte")
         if tool in SHELL_TOOLS:
             check_bash(str(inp.get("command", "")), cwd, role)
         elif isinstance(tool, str) and tool.startswith("mcp__"):
@@ -77,14 +89,22 @@ def decide(data: dict) -> str | None:
             check_protected(path, cwd, cwd)
             if is_secret(path):
                 raise Blocked(f"writing `{path}` (looks like a secrets file); edit the .example version instead")
-            if role in DOCS_ONLY_ROLES and not path.lower().endswith((".md", ".mdx")):
+            if role in DOCS_ONLY_ROLES and not all(v.lower().endswith((".md", ".mdx")) for v in (path, fs_spelling(path))):
                 raise Blocked(f"{role} writes Markdown only; `{path}` is not a .md file")
-            if role in DOCS_ONLY_ROLES and INSTRUCTION_MD.search(os.path.relpath(os.path.join(cwd, path), cwd).replace(os.sep, "/")):
+            full = absjoin(path, cwd) or path
+            try:
+                rel = os.path.relpath(full, cwd)
+            except ValueError:  # another drive on Windows
+                rel = full
+            if role in DOCS_ONLY_ROLES and any(INSTRUCTION_MD.search(v) for v in (slashes(rel), fs_spelling(rel))):
                 raise Blocked(f"{role} doesn't edit agent instructions or config (`{path}`); ask the Lead")
             if role in READ_ONLY_ROLES:
                 raise Blocked(f"{role} is read-only")
-            if role == "qa-engineer" and (tool != "Write" or os.path.exists(path)):
+            if role == "qa-engineer" and (tool != "Write" or os.path.exists(full)):
                 raise Blocked("qa-engineer may only create new test files, not change existing ones")
+        elif tool == "PowerShell":
+            raise Blocked("the guard checks shell commands in the Bash tool only; on Windows that is Git Bash, "
+                          "so run the same command with the Bash tool")
         elif tool not in SAFE_TOOLS:
             raise Blocked(f"the guard doesn't know the `{tool}` tool, so it can't check it; "
                           f"use Bash or the file tools")

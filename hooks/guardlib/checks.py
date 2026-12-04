@@ -229,10 +229,10 @@ def gh_api_mutates(args: list[str]) -> bool:
 def check_deploy(words: list[str]) -> None:
     """Publishing, deploys, infra changes: judged on the real tool, after its global options."""
     starts = [words]
-    if os.path.basename(words[0]) in RUNNERS:  # npx vercel, pnpm dlx x, python -m twine, ...
+    if prog_name(words[0]) in RUNNERS:  # npx vercel, pnpm dlx x, python -m twine, ...
         starts += [words[k:] for k in range(1, len(words))]
     for w in starts:
-        tool = os.path.basename(w[0]).lower()
+        tool = prog_name(w[0]).lower()
         args = w[1:]
         if tool in {"psql", "mysql", "sqlite3", "mongosh"} and SQL_DESTRUCTIVE.search(" ".join(args)):
             raise Blocked("destructive SQL needs explicit user approval")
@@ -301,7 +301,7 @@ def writes_existing(target: str, root: str, cur: str | None) -> bool:
 
 def real_tool(words: list[str]) -> list[str]:
     """See through package-runner wrappers: `npx prettier -w` is prettier, `python -m black` is black."""
-    prog = os.path.basename(words[0]) if words else ""
+    prog = prog_name(words[0]) if words else ""
     rest = words[1:]
     if re.match(r"^python[\d.]*$", prog) and "-m" in rest and rest.index("-m") + 1 < len(rest):
         k = rest.index("-m")
@@ -317,7 +317,7 @@ def real_tool(words: list[str]) -> list[str]:
 
 def runs_inline_code(words: list[str]) -> bool:
     """An interpreter given code inline (-c/-e/--eval) or on stdin (`-`, or no arguments at all)."""
-    if not words or not INLINE_CODE.match(os.path.basename(words[0])):
+    if not words or not INLINE_CODE.match(prog_name(words[0])):
         return False
     args = words[1:]
     if args and all(a in {"--version", "-v", "-V", "--help", "-h"} for a in args):
@@ -330,7 +330,7 @@ def variables_set(assigns: list[str], words: list[str]) -> list[str]:
     assign, and the names `read` / `printf -v` fill. Words that merely look like assignments in
     other arguments (`grep ENV= src`, `make ENV=ci`) are not included."""
     out = list(assigns)
-    first = os.path.basename(words[0]) if words else ""
+    first = prog_name(words[0]) if words else ""
     args = words[1:]
     if first in DECLARERS:
         out += [a.split("=", 1)[0] + ("=" + a.split("=", 1)[1] if "=" in a else "")
@@ -408,7 +408,18 @@ def reads_stdin(operand: str, cur: str | None) -> bool:
     path = absjoin(re.sub(r"/{2,}", "/", operand), cur)
     if path is None:
         return True  # relative to a directory we can't know
-    return any(p.startswith(("/dev/", "/proc/")) for p in (os.path.normpath(path), os.path.realpath(path)))
+    return any(posix_view(p).startswith(("/dev/", "/proc/")) for p in (os.path.normpath(path), os.path.realpath(path)))
+
+
+def posix_view(path: str) -> str:
+    """A native path as Git Bash spells it under its own root (`C:\\Program Files\\Git\\dev\\x` is `/dev/x`).
+    Unchanged on other systems."""
+    if not WINDOWS:
+        return path
+    p, root = slashes(path), msys_root()
+    if root and p.lower().startswith(root.lower() + "/"):
+        return p[len(root):]
+    return p
 
 
 def shell_input(prog: str, args: list[str], cur: str | None) -> tuple[str, str | None]:
@@ -477,7 +488,7 @@ def check_find(args: list[str], root: str, role: str, depth: int, cur: str | Non
 def load_protected(root: str) -> list[str]:
     """`protected_paths` from <cwd>/.claude/engineering-team.json (a missing or unreadable file protects nothing)."""
     try:
-        with open(os.path.join(root, ".claude", "engineering-team.json")) as f:
+        with open(os.path.join(root, ".claude", "engineering-team.json"), encoding="utf-8") as f:
             value = json.load(f).get("protected_paths")
     except (OSError, ValueError, AttributeError):
         return []
@@ -499,7 +510,7 @@ def glob_regex(pattern: str) -> re.Pattern:
             out, i = out + "[^/]", i + 1
         else:
             out, i = out + re.escape(pattern[i]), i + 1
-    return re.compile(out + r"\Z")
+    return re.compile(out + r"\Z", re.I if WINDOWS else 0)  # Windows paths compare without case
 
 
 def is_protected(path: str, root: str, cur: str | None) -> bool:
@@ -510,7 +521,10 @@ def is_protected(path: str, root: str, cur: str | None) -> bool:
     if full is None:
         return True  # can't tell where a relative path lands, and something here is protected
     real_root = os.path.realpath(root)
-    rel = os.path.relpath(os.path.realpath(full), real_root).replace(os.sep, "/")
+    try:
+        rel = fs_spelling(os.path.relpath(os.path.realpath(full), real_root))
+    except ValueError:
+        return False  # another drive: outside the project
     if rel == ".." or rel.startswith("../"):
         return False
     parts = rel.split("/")
@@ -535,10 +549,10 @@ def in_plugin_data(path: str, cur: str | None) -> bool:
     The hook gets CLAUDE_PLUGIN_DATA in its environment; the agent's shell doesn't, so a path that
     spells the variable or the data dir's usual location is treated as inside it too."""
     p = path.strip().strip("'\"")
-    if "CLAUDE_PLUGIN_DATA" in p or re.search(r"(^|/)\.claude/plugins/data(/|$)", p):
+    if "CLAUDE_PLUGIN_DATA" in p or re.search(r"(^|/)\.claude/plugins/data(/|$)", fs_spelling(p), re.I):
         return True
     full = absjoin(p, cur)
-    if full is not None and re.search(r"/\.claude/plugins/data(/|$)", os.path.normpath(full)):
+    if full is not None and re.search(r"/\.claude/plugins/data(/|$)", fs_spelling(os.path.normpath(full)), re.I):
         return True  # a relative path after `cd ~/.claude/plugins` lands there too
     data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
     if not data or not os.path.isabs(data):
@@ -563,8 +577,10 @@ def in_tool_home(path: str, cur: str | None) -> bool:
     full = absjoin(expand_home(p, home), cur)
     if full is None:
         return re.match(r"^(\./)?\.(pyenv|asdf|local)(/|$)", p) is not None
+    if WINDOWS:
+        full = full.replace("/", os.sep)
     h = os.path.realpath(home).lower()
-    whole = [os.path.join(h, d.lower()) for d in TOOL_HOME_DIRS]  # nothing in these is a subagent's
+    whole = [os.path.join(h, os.path.normpath(d.lower())) for d in TOOL_HOME_DIRS]  # nothing in these is a subagent's
     for var in ("PYENV_ROOT", "UV_PYTHON_INSTALL_DIR", "CLAUDE_CONFIG_DIR"):
         v = os.environ.get(var, "")
         if os.path.isabs(v):
@@ -609,22 +625,27 @@ def in_run_records(path: str, cur: str | None) -> bool:
     p = path.strip().strip("'\"")
     # Case-insensitive filesystems (macOS, Windows) treat `.ETK` as `.etk`; a glob such as
     # `.e*` can expand to it too.
-    if re.search(r"(^|/)\.etk(/|$)", p, re.I) or any(
-            part.startswith(".") and re.search(r"[*?\[]", part) and fnmatch.fnmatch(".etk", part.lower())
-            for part in p.split("/")):  # a bare `*` doesn't match dotfiles in the shell
-        return True
+    # Windows also reads `.etk.`, `.etk ` and `.etk::$DATA` as `.etk`, and `\` as a separator.
+    for v in (p, fs_spelling(p)):
+        if re.search(r"(^|/)\.etk(/|$)", v, re.I) or any(
+                part.startswith(".") and re.search(r"[*?\[]", part) and fnmatch.fnmatch(".etk", part.lower())
+                for part in v.split("/")):  # a bare `*` doesn't match dotfiles in the shell
+            return True
     full = absjoin(p, cur)
-    return full is not None and re.search(r"/\.etk(/|$)", os.path.realpath(full), re.I) is not None
+    return full is not None and re.search(r"/\.etk(/|$)", fs_spelling(os.path.realpath(full)), re.I) is not None
 
 
 def in_git_control(path: str, cur: str | None) -> bool:
     """`.git/config` or a file under `.git/hooks/`: writing them changes where pushes go or what runs on
     the Lead's next commit/push, the same as the `git config` keys check_git refuses."""
     p = path.strip().strip("'\"")
+    variants = []
     for spelled in (p, absjoin(p, cur)):
-        if spelled is None:
-            continue
-        parts = os.path.normpath(spelled).replace("\\", "/").split("/")
+        if spelled is not None:
+            norm = slashes(os.path.normpath(spelled))
+            variants += [norm, fs_spelling(norm).lower()]  # `.GIT/Config`, `.git./config` on Windows
+    for v in variants:
+        parts = v.split("/")
         if any(a == ".git" and b in {"config", "config.worktree", "hooks", "info"}
                for a, b in zip(parts, parts[1:])):
             return True
@@ -684,7 +705,7 @@ def callback_scripts(prog: str, args: list[str]) -> list[str]:
 def etk_program(words: list[str]) -> tuple[int, str] | None:
     """(index, entry point file) when what this command RUNS is an ETK script: the program itself, or the
     script or module given to Python or a shell. None when such a name is only an argument."""
-    prog = os.path.basename(words[0]) if words else ""
+    prog = prog_name(words[0]) if words else ""
     python = re.fullmatch(r"(python|pypy)[\d.]*", prog) is not None
     if not python and prog not in SHELLS and prog not in {"source", "."}:
         return (0, prog) if prog in ETK_ENTRYPOINTS | {"etk_profile.py"} else None
@@ -790,7 +811,7 @@ def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
 def launched(words: list[str]) -> list[list[str]]:
     """The commands `uv run`, `npx`, `bundle exec` and the like may start. An option can take the next word
     as its value, so every word that follows an option is tried too, up to the first that can't be a value."""
-    prog = os.path.basename(words[0]) if words else ""
+    prog = prog_name(words[0]) if words else ""
     if prog not in LAUNCHERS and prog not in DIRECT_LAUNCHERS:
         return []
     found = []
@@ -882,7 +903,10 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
     redirs = seg.redirs if seg else []
     outputs = outputs or []
     created = created or set()
-    prog = os.path.basename(words[0])
+    prog = prog_name(words[0])
+    if prog in WINDOWS_LAUNCHERS:
+        raise Blocked(f"`{words[0]}` runs commands the guard can't read (cmd, PowerShell, WSL or a new window); "
+                      f"run them in this Bash shell directly")
     if prog == "eval":
         check_bash(" ".join(words[1:]), root, role, depth + 1, cur)
         return
@@ -951,7 +975,7 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
             raise Blocked(f"qa-engineer may only create new files ({qa_reason})")
     if read_only:
         words = real_tool(words)
-        prog = os.path.basename(words[0])
+        prog = prog_name(words[0])
         ops = write_operands(prog, words[1:])
         writes = prog in SHELL_WRITERS and not (ops and all(scratch(t, root, cur) for t in ops))
         extra = rewrites_files(words) or read_only_extra_reason(words, root, cur)
@@ -1028,10 +1052,10 @@ def git_read_only_reason(args: list[str], qa: bool = False) -> str | None:
 def rewrites_files(words: list[str]) -> str | None:
     """In-place editors, formatters that write, and test runs that rewrite snapshots."""
     words = real_tool(words)
-    prog = os.path.basename(words[0])
+    prog = prog_name(words[0])
     args = words[1:]
     rest = [w for w in args if not w.startswith("-") and w not in {"exec", "dlx", "run"}]
-    tool = os.path.basename(rest[0]) if prog in {"npx", "pnpx", "bunx", "pnpm", "yarn", "uvx", "pipx"} and rest else prog
+    tool = prog_name(rest[0]) if prog in {"npx", "pnpx", "bunx", "pnpm", "yarn", "uvx", "pipx"} and rest else prog
     if (prog == "sed" and any(w.startswith("-i") or w.startswith("--in-place") for w in args)) \
             or (re.match(r"^(perl|ruby)[\d.]*$", prog) and any(PERL_INPLACE.match(w) for w in args)) \
             or any(w in {"--write", "--fix", "--apply", "--apply-unsafe"} or w.startswith(("--write=", "--fix="))
@@ -1047,7 +1071,7 @@ def rewrites_files(words: list[str]) -> str | None:
 
 def read_only_extra_reason(words: list[str], root: str, cur: str | None) -> str | None:
     """Mutations a read-only role must not make that the generic writer checks don't see."""
-    prog = os.path.basename(words[0])
+    prog = prog_name(words[0])
     args = words[1:]
     if prog == "git":
         return git_read_only_reason(args)
@@ -1100,7 +1124,7 @@ def files_created(seg: Seg) -> list[str]:
     """Paths this command may create or replace: link/copy/move destinations, tee, redirect targets."""
     words = program(seg.words)
     out = redirect_targets(seg.redirs)
-    if words and os.path.basename(words[0]) in {"ln", "mv", "cp", "install", "tee", "touch", "dd"}:
+    if words and prog_name(words[0]) in {"ln", "mv", "cp", "install", "tee", "touch", "dd"}:
         out += [w for w in words[1:] if not w.startswith("-")] + [w[3:] for w in words[1:] if w.startswith("of=")]
     return out
 
@@ -1155,7 +1179,7 @@ def check_bash(cmd: str, root: str, role: str, depth: int = 0, cur: str | None =
         bg_reset = pending and seg.after == "&"  # a backgrounded list runs in a subshell
         if pending and not in_pipe and seg.sep in {";", "||"}:
             cur, dirs[:], pending = None, ["?"], False
-        first = os.path.basename(words[0]) if words else ""
+        first = prog_name(words[0]) if words else ""
         assignish = any(re.match(r"^\w+\+?=", w) for w in seg.words) or first in {
             "export", "declare", "typeset", "local", "readonly"}
         if (assignish and (seg.subs or any(re.search(r"[$`]", w) for w in seg.words))) \
@@ -1163,7 +1187,7 @@ def check_bash(cmd: str, root: str, role: str, depth: int = 0, cur: str | None =
             taint = True
         if any(re.search(r"\bCDPATH\b", w) for w in seg.words) and not in_pipe:
             cur = None  # `cd x` may land somewhere else entirely
-        if words and os.path.basename(words[0]) in {"cd", "pushd", "popd"}:
+        if words and prog_name(words[0]) in {"cd", "pushd", "popd"}:
             check_assigned(assigns, words, role)
             for t in [w for w in words[1:] if not w.startswith(("-", "+"))]:
                 for spelled in {t, expand_home(t, _CD_HOME)}:
@@ -1179,14 +1203,14 @@ def check_bash(cmd: str, root: str, role: str, depth: int = 0, cur: str | None =
             if bg_reset:
                 cur, dirs[:], pending = None, ["?"], False
             continue
-        if not in_pipe and any(os.path.basename(w) in {"cd", "pushd", "popd"} for w in words[1:]):
+        if not in_pipe and any(prog_name(w) in {"cd", "pushd", "popd"} for w in words[1:]):
             cur = None  # a cd we can't attribute (find -exec cd, xargs cd): stay strict
         check_words(words, root, role, depth, cur, seg, outputs, created, assigns)
         if bg_reset:
             cur, dirs[:], pending = None, ["?"], False
-        if words and os.path.basename(words[0]) == "trap" and not in_pipe:
+        if words and prog_name(words[0]) == "trap" and not in_pipe:
             trapped = True
-        if words and os.path.basename(words[0]) in {"eval", "source", ".", "trap"} and not in_pipe:
+        if words and prog_name(words[0]) in {"eval", "source", ".", "trap"} and not in_pipe:
             cur, dirs[:] = None, ["?"]  # whatever it did to the directory isn't visible to us
 
 

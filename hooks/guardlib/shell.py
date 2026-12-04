@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import glob
 import itertools
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,7 +25,7 @@ class Blocked(Exception):
 
 def is_secret(path: str) -> bool:
     p = path.strip().strip("'\"")
-    return bool(SECRET_NAME.search(p)) and not SECRET_OK.search(p)
+    return any(SECRET_NAME.search(v) and not SECRET_OK.search(v) for v in (p, fs_spelling(p).lower()))
 
 
 class Quoted(str):
@@ -280,7 +282,7 @@ def program_ex(words: list[str]) -> tuple[list[str], list[str], list[str]]:
     i = 0
     while i < len(words):
         w = words[i]
-        base = os.path.basename(w)
+        base = prog_name(w)
         if w == "coproc":
             ahead = words[i + 1:i + 3]
             brace = next((n for n, x in enumerate(ahead) if x == "{" and not isinstance(x, Quoted)), None)
@@ -354,21 +356,83 @@ def redirect_targets(redirs: list[tuple[str, str]]) -> list[str]:
     return out
 
 
+def prog_name(word: str) -> str:
+    """The program a command word runs, as the shell finds it. Git Bash on Windows finds `GIT`,
+    `git.exe` and `C:\\Git\\cmd\\git.exe` as `git`, so the name is lower-cased and loses its folder and a
+    Windows program extension. Done on every OS: elsewhere those spellings don't run at all."""
+    name = re.split(r"[\\/]", word)[-1].lower()
+    stem, ext = os.path.splitext(name)
+    return stem if ext in WINDOWS_EXTS and stem else name
+
+
+@functools.cache
+def msys_root() -> str | None:
+    """The Git for Windows folder that Git Bash calls `/` (where its `sh` lives), or None."""
+    sh = shutil.which("sh")
+    if not sh:
+        return None
+    d = os.path.dirname(os.path.abspath(sh))  # ...\Git\usr\bin or ...\Git\bin
+    d = os.path.dirname(d)
+    if os.path.basename(d).lower() == "usr":
+        d = os.path.dirname(d)
+    return d.replace("\\", "/")
+
+
+def native(path: str) -> str:
+    """A path as Windows Python must open it, given how Git Bash spells it: `/c/x` is `C:/x`, `/tmp` is the
+    user's temp folder and any other `/x` lives under the Git install. Unchanged on other systems."""
+    if not WINDOWS or not path.startswith("/") or path.startswith("//"):
+        return path
+    m = re.match(r"^/(?:cygdrive/)?([A-Za-z])(?=/|$)", path)
+    if m:
+        return m.group(1).upper() + ":" + (path[m.end():] or "/")
+    if path == "/tmp" or path.startswith("/tmp/"):
+        return tempfile.gettempdir().replace("\\", "/") + path[4:]
+    root = msys_root()
+    return root + path if root else path
+
+
+def fs_spelling(path: str) -> str:
+    """The name a Windows filesystem gives a path, for matching names: `/` separators, no `\\\\?\\` prefix,
+    no `:stream` suffix and no trailing dots or spaces on a part (`.env.`, `.env::$DATA` and `.env` are
+    one file there). Callers match this and the path as written, and block on either."""
+    p = re.sub(r"^//[?.]/", "", path.replace("\\", "/"))
+    out = []
+    for i, part in enumerate(p.split("/")):
+        if not (i == 0 and re.fullmatch(r"[A-Za-z]:", part)):
+            part = part.split(":", 1)[0]
+            if part not in {".", ".."}:
+                part = part.rstrip(". ") or part
+        out.append(part)
+    return "/".join(out)
+
+
+def slashes(path: str) -> str:
+    return path.replace("\\", "/")
+
+
 def absjoin(path: str, cur: str | None) -> str | None:
     """Absolute form of path, or None when it is relative to a directory we can't know."""
+    path = native(path)
     if os.path.isabs(path):
         return path
     return None if cur is None else os.path.join(cur, path)
 
 
+def _fold(path: str) -> str:
+    return os.path.normcase(path) if WINDOWS else path
+
+
 def inside(path: str | None, base: str) -> bool:
     if path is None:
         return False
-    real, base = os.path.realpath(path), os.path.realpath(base)
-    return real == base or real.startswith(base + os.sep)
+    real, base = _fold(os.path.realpath(path)), _fold(os.path.realpath(base))
+    return real == base or real.startswith(base.rstrip(os.sep) + os.sep)
 
 
 def temp_roots() -> list[str]:
+    if WINDOWS:  # Git Bash maps /tmp to the user's temp folder; a C:\tmp is an ordinary folder
+        return [os.path.realpath(tempfile.gettempdir())]
     roots = {"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tempfile.gettempdir()}
     return [os.path.realpath(r) for r in roots]
 

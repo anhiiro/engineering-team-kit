@@ -113,6 +113,14 @@ SHELL_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "{", "}"
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 
+WINDOWS = os.name == "nt"
+# Extensions Windows adds when it looks a program up; `git.exe` runs git.
+WINDOWS_EXTS = {".exe", ".com", ".cmd", ".bat"}
+# Programs that run commands in a language this guard doesn't parse (cmd, PowerShell) or somewhere it
+# can't see (WSL, a new console). Our agents use the Bash tool, so these are blocked as programs.
+WINDOWS_LAUNCHERS = {"cmd", "powershell", "pwsh", "powershell_ise", "wsl", "wslg", "winpty", "start",
+                     "conhost", "wt", "cscript", "wscript", "mshta", "runas", "schtasks", "rundll32"}
+
 
 MAX_DEPTH = 4
 
