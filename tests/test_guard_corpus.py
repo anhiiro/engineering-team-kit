@@ -1376,7 +1376,7 @@ WINDOWS_ONLY = (
         "python3 scripts/etk_run.py. authorize x",
         'cd "$X"; echo x > GIT~1/config',
         'cd "$X"; echo x >> ETK~1/ledger.jsonl',
-        "echo x > //localhost/C$/Users/x/.claude/settings.json",
+        "echo x > //localhost/C$/home/.claude/settings.json",
     ]]
 )
 POSIX_ONLY = (
@@ -1647,7 +1647,9 @@ class GuardCorpus(unittest.TestCase):
             fake = Path(tmp) / "python3"
             fake.write_text('#!/bin/sh\nif [ "$3" = "-c" ]; then echo etk-ok; exit 0; fi\nexit 1\n')
             fake.chmod(0o755)
-            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            env.pop("ETK_PYTHON", None)  # the fake on PATH must be the interpreter found
+            env.pop("CLAUDE_PLUGIN_DATA", None)  # and no cached one
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "/",
                                   "agent_type": ROLES["dev"]})
             r = subprocess.run(["sh", str(ROOT / "hooks" / "run-guard.sh")], input=payload, env=env,
@@ -1722,7 +1724,7 @@ class GuardCorpus(unittest.TestCase):
             ("dev", proj + r"\.GIT\config", "block"),
             ("dev", proj + r"\.git.\hooks\pre-push", "block"),
             ("dev", home_msys + "/.claude/settings.json", "block"),
-            *([("dev", home[2:].replace("\\", "/") + "/.claude/settings.json", "block")] if home[:2].lower() == proj[:2].lower() else []),  # `/Users/x/...`: cwd drive
+            *([("dev", home[2:].replace("\\", "/") + "/.claude/settings.json", "block")] if home[:2].lower() == proj[:2].lower() else []),  # a rootless `/...` path lands on the cwd drive
             ("qa", proj[2:].replace("\\", "/") + "/src/a.js", "block"),
             ("dev", proj[:2] + ".env", "block"),  # `D:.env`: a name in that drive's current folder
             ("dev", "\\\\localhost\\C$" + home[2:] + "\\.claude\\settings.json", "block"),
