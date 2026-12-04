@@ -41,6 +41,8 @@ All notable changes to this plugin. Versions follow semver; the version in
 - `run status` no longer sends Ctrl+C to check whether an `exec` is still running on Windows.
 - The ledger lock works on Windows (`msvcrt`), and replacing the ledger retries while a reader
   has it open.
+- Text files check out with LF everywhere (`.gitattributes`). With `core.autocrlf=true` the
+  `team` skill's frontmatter didn't parse on Windows, so the skill loaded without its metadata.
 
 ## 0.8.0
 
