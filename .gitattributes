@@ -1,2 +1,3 @@
-# sh reads a carriage return as part of the command, so shell scripts stay on LF everywhere.
-*.sh text eol=lf
+# Every text file is checked out with LF, also on Windows with core.autocrlf=true: sh reads a carriage
+# return as part of the command, and Claude Code can't parse a skill's frontmatter with CRLF endings.
+* text=auto eol=lf
