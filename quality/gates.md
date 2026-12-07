@@ -1,8 +1,10 @@
 # Quality gates
 
 Seven gates, each with exactly one status and its evidence or reason, held in the ledger
-(`.etk/runs/<id>/gates.json`). `check` refuses an inconsistent ledger. Run paths and field
-shapes: [docs/release-ledger.md](../docs/release-ledger.md).
+(`.etk/runs/<id>/gates.json`). `check` (and `run close`, which runs it) refuses an inconsistent
+ledger. The ledger is HMAC-signed with a key outside the repository
+(`~/.claude/etk/ledger.key`): a hand-edited ledger is refused, so every change goes through an
+`etk.sh` command. Run paths and field shapes: [docs/release-ledger.md](../docs/release-ledger.md).
 
 | Status | Meaning | Needs |
 |---|---|---|
@@ -16,14 +18,24 @@ shapes: [docs/release-ledger.md](../docs/release-ledger.md).
 
 - Tests that did not run do not pass. A G3/G4 `PASS` lists every command with its real exit
   code; `check` rejects one without commands or with a non-zero exit.
-- Record commands with `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" exec G3 --type test -- <cmd>`:
-  it runs the command and writes the real exit code and last output line into the gate. Expect a
-  permission prompt. If it can't be approved, see "When `exec` isn't approved" in the `team`
-  skill; `check` warns about commands not recorded by `exec`.
+- Record commands in this order of preference:
+  1. `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" verify G3 G4 --name test --data DATA [--type T] [--timeout D]`
+     runs the user's confirmed profile command `commands.<name>` (`test`, `lint`, `typecheck`,
+     `build`, `e2e`) and records it exactly like `exec`. Skills pre-approve it: the command was
+     confirmed by the user, not chosen by the model.
+  2. `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" exec G3 --type test [--timeout 30m] -- <cmd>`
+     runs any command (output streams live, stdin is closed) and writes the real exit code and
+     last output line into the gate. Expect a permission prompt.
+  3. Neither possible: see "When exec isn't approved" below. `check` warns about commands not
+     recorded by `verify` or `exec`.
+- Each recorded run carries the time, `HEAD` and a hash of the working tree. `ready` and
+  `preflight` refuse when the code changed after the passing run: re-run the tests. A run
+  recorded by `verify` or `exec`, by the Lead or by QA, is not repeated; a developer's
+  self-reported result is re-run once.
 - Record everything else with the CLI too, e.g.
   `run gate set G2 --status PASS --evidence "<what was checked>"`. A failed attempt you reran
   takes `run command supersede` (the same command; a different one needs `--quote` with the
-  user's approval). Don't edit the ledger to make `run check` pass: fix the work or report the gap.
+  user's approval). To make `check` pass, fix the work or report the gap.
 - "It compiles" is not G3. "The developer said it works" is not evidence: re-run it or have QA
   run it.
 - Pre-existing failures are recorded as such (test name + proof it fails on the base commit,
@@ -33,12 +45,12 @@ shapes: [docs/release-ledger.md](../docs/release-ledger.md).
 
 ## G1: Requirements & acceptance criteria
 
-Before code is written: restate the goal, turn the request into 2–7 testable acceptance criteria
-(ACs) and record assumptions. At the end every AC is marked with a pointer to evidence (test
-name, screenshot, command output):
+Before code is written: restate the goal, turn the request into 1–7 testable acceptance criteria
+(ACs) and record assumptions. Give them at creation (`run init … --ac "…" --ac "…"`). At the
+end every AC is marked with a pointer to evidence (test name, screenshot, command output):
 `run ac set --id AC-1 --status open|partial|met|unmet --evidence "<test name or output>"`.
 
-- PASS: every AC met with evidence.
+- PASS: at least one AC, and every AC `met` with evidence (enforced for new ledgers).
 - FAIL: an AC is not met.
 - Never NOT_APPLICABLE.
 
@@ -114,8 +126,8 @@ versions and scopes).
 Only a `ship` run (implement + review + test + release) owns G7; other kinds may leave it
 `NOT_RUN`. The Lead's procedure is `workflows/ship.md`.
 
-- PASS: at least one recorded action, and every failed one was retried later (same action and
-  target) with exit 0.
+- PASS: at least one recorded action, for every kind of run, and every failed one was retried
+  later (same action and target) with exit 0. Nothing released means NOT_APPLICABLE, not PASS.
 - FAIL: an action failed and no later retry succeeded.
 - NOT_APPLICABLE: with the reason (no VCS, the user said to leave it uncommitted), and no
   recorded actions.
@@ -138,3 +150,16 @@ Only a `ship` run (implement + review + test + release) owns G7; other kinds may
 
 Otherwise end it with `run close --outcome INCOMPLETE|BLOCKED --reason "..."` (`INCOMPLETE`:
 work remains; `BLOCKED`: needs the user), and the report says exactly what is missing.
+`run close` runs the final check (what `check --final` does) and prints the render tables, so no
+separate check is needed. Add `--lesson "<one line>"` (repeatable) for what the next run should
+know; `run stats` and `/engineering-team:retro` read them.
+
+## When exec isn't approved
+
+A non-interactive session, or a user who declines the prompt, leaves `exec` unusable. Use
+`verify` if the profile has the command. Otherwise run it directly with Bash (the user's own
+permissions apply) and record what you saw:
+`run command add G3 G4 --type test --cmd "<cmd>" --exit N --tail "<last output line>"`. It is
+marked self-reported; say so in the report. Never record a command you didn't run or an exit
+code you didn't see. If it can't run at all, set the gate `BLOCKED` with the reason. The other
+ledger commands (`ac`, `finding`, `gate`, `phase`, `close`) need no approval.

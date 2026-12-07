@@ -1,8 +1,13 @@
 # Review loop
 
-implement → review → findings → fix → re-test → re-review → gates. One **cycle** = the developer
-addresses a batch of findings + the reviewer re-checks. `run phase implement` after a review or
-test phase increments `cycles` by itself; don't edit it by hand.
+implement → review → findings → fix → re-test → re-review → gates. One **cycle** = a batch of
+findings fixed + a fresh reviewer re-checks. `run phase implement` after a review or test phase
+increments `cycles` by itself.
+
+**Lean mode** (`standard` without a risk tag, `routing.md`): the Lead implemented, so the Lead
+also fixes. Steps 1, 2, 4 and 5 still apply; step 3 is "the Lead fixes the batch", and the
+re-reviewer gets only the changed findings and their diff. The full loop below, with a developer
+fixing, is for risk-tagged and `large` runs.
 
 ## Steps
 
@@ -15,20 +20,22 @@ test phase increments `cycles` by itself; don't edit it by hand.
      reviewers can be wrong too.
    - Merge duplicates across reviewers (keep the lowest ID, note the others).
    - Resolve conflicts: project rules > ACs > reviewer preference. Write the reason.
-   - **Tie-breaker.** If the developer disputes a critical/high finding and the evidence
-     doesn't settle it, spawn one more reviewer on a *different* model (pass `model`, e.g.
-     `sonnet` if the reviewer ran on `opus`) with both arguments and the code. If it's still
-     unclear, ask the user.
+   - **Tie-breaker.** If the implementer disputes a critical/high finding and the evidence
+     doesn't settle it, spawn one more reviewer on a *different* model than the first (pass
+     `model`, e.g. `sonnet` when the session runs Opus) with both arguments and the code. If
+     it's still unclear, ask the user.
 3. **Fix.** Send open critical/high/medium findings to a developer as one batch: a **fresh**
    one with the original brief + the findings, because a long-lived agent carries its own blind
    spots forward. Small fixes: the Lead may fix directly. The developer returns, per finding,
    `fixed` (what changed + test) or `disputed` (evidence). A new finding in the same family as
    a fixed one: write a state matrix (states × paths → expected) into this brief and the next
    reviewer's, who checks every cell.
-4. **Re-test, in tiers.** Run only the tests of the code the fix touched, yourself or via QA;
-   the full suite once, before the push. Don't take "tests pass" from a report: the command and
-   exit code go in the ledger. If the feature can run for real (app, script, endpoint), do it
-   before the second review round: it catches what two reviewers reading the same code miss.
+4. **Re-test, in tiers.** Run only the tests of the code the fix touched, yourself or via QA,
+   recorded with `etk.sh verify` or `exec`; a run recorded that way is not repeated, a
+   developer's self-reported result is (once). The full suite once, before release; it may run
+   in the background while the reviewer works. If the feature can run for real (app, script,
+   endpoint), do it before the second review round: it catches what two reviewers reading the
+   same code miss.
 5. **Re-review.** A fresh reviewer gets the new diff plus the findings marked fixed. It marks
    each `verified` or re-opens it, and may add new findings (new IDs). Scope it to the changes
    + the findings (+ any state matrix), not a full re-review.

@@ -72,8 +72,9 @@ assumptions and the doc paths: the point is an independent read.
 
 ## Other briefs
 
-- **QA:** the ACs, the diff base, the test commands, how to run the app (if relevant) and any
-  risky areas. Ask for: test cases derived from the ACs, what was executed with real output,
+- **QA:** the ACs, the diff base, the test commands (as `etk.sh verify … --name <name> --data DATA`
+  lines when the profile has them, so QA's runs are recorded and you don't repeat them), how to
+  run the app (if relevant) and any risky areas. Ask for: test cases derived from the ACs, what was executed with real output,
   defects as findings, coverage gaps.
 - **UX:** how to start the app and the URL/route, the user journey(s) to walk, what changed
   (files + a screenshot of the old state if you have one), the design system or component

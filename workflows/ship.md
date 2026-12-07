@@ -14,10 +14,11 @@ Release only when all of these hold. If any fails, stop before the first outward
 what is missing, and ask.
 
 - `etk run ready` exits 0 before the commit; `run check` alone is not enough. `preflight` checks
-  readiness again and `act` refuses a release step without it. `act --force-record` is only for
-  recording a step that already happened (stored with `gates_ok: false`, and `check` then fails
-  the run).
-- G3/G4 were recorded through `etk exec`, not typed by hand.
+  readiness again and `act` refuses a release step without it. Both refuse when the code
+  changed after the passing test run: re-run the tests (`etk verify` or `etk exec`).
+  `act --force-record` is only for recording a step that already happened (stored with
+  `gates_ok: false`, and `check` then fails the run).
+- G3/G4 were recorded through `etk verify` or `etk exec`, not typed by hand.
 - A user-visible change was driven for real once (a `runtime` command or a G5 PASS).
 - If `release.wait_ci` is set, CI on the pushed commit is green before merging or deploying.
 
@@ -26,7 +27,7 @@ what is missing, and ask.
 Each outward action needs a reason to happen, recorded before it runs:
 
 ```bash
-etk run authorize --action push --source profile --data DATA
+etk run authorize --action push --action pr --source profile --data DATA
 etk run authorize --action deploy --target staging --source prompt \
   --quote "<the user's exact words>" --condition pass
 ```
@@ -36,7 +37,8 @@ etk run authorize --action deploy --target staging --source prompt \
 | commit, push, pr | the profile says `auto` (`--source profile --data …`; a PR needs `integrate: pr` plus `push: auto`), or the user's words |
 | merge, tag, deploy, rollback | the user's words only: this prompt (`prompt`) or an answer to your question (`answer`) |
 
-- One authorization per target.
+- One call may authorize several actions from the same source; still one authorization per
+  target.
 - A deploy host the user names that `deploy.targets` doesn't list, or contradicts: ask once, and
   add it there with its `production` value (`profile set`, then `profile confirm`:
   `workflows/profile.md`) before authorizing. Never record it as another target.
@@ -116,6 +118,7 @@ Record failed release attempts too, with their real `--exit <code>`. Each pr, me
 the user authorized needs a successful `act`, or, if deliberately not done,
 `etk run skip --action <step> [--target <its target>] --reason "<why>"`.
 
-Set G7 (PASS, FAIL, or NOT_APPLICABLE with the reason), run `etk run check`, and report with
+Set G7 (PASS, FAIL, or NOT_APPLICABLE with the reason), end the run with
+`etk run close --outcome …` (it runs the final check and prints the tables), and report with
 `quality/report-template.md`. Its "Left for you" section lists only the steps not done, and why:
 no permission, failed CI, skipped deploy.

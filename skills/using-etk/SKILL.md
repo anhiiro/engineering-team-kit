@@ -27,7 +27,12 @@ Ask once, early. Test in tiers. Only the Lead pushes, merges or deploys, and onl
 `database.md` · `security.md` · `ui.md` · `versioning.md` · `docs-review.md`.
 Read only the topic that matches the change.
 
-**Run commands** (`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run ...`): `init`, `status`, `phase`,
-`finding`, `gate`, `check` (`--final` before the report), `close`, `exec` (records a test command with its real exit code).
+**Commands** (`sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" …`): `run init|phase|ac|finding|gate|status`;
+`run close` ends a run and runs the final check; `verify G3 --name test --data DATA` runs and
+records a confirmed profile command; `exec G3 --type test -- <cmd>` runs and records any other
+command (asks permission).
 
-If the request is a question about etk, answer from this page and the files above; don't start a run.
+If another installed process plugin also applies (superpowers, for example), etk's process
+governs runs the user started with etk or `/engineering-team:team`; otherwise the user's choice
+wins. If the request is a question about etk, answer from this page and the files above; don't
+start a run.

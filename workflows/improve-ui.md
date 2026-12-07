@@ -15,24 +15,25 @@ and after.
    verification will be `BLOCKED`.
 3. **Baseline.** Spawn `engineering-team:ux-reviewer` on the current state: the journey, desktop
    + mobile, states, accessibility. Its findings (`U0-n`) are the problem list.
-4. **Decide.** Turn the user's complaint + baseline findings into ACs ("AC-1: on 375px the form
-   fits without horizontal scroll"). Pick the changes that matter most and don't redesign what
-   the user didn't ask about. If a change alters product behavior or branding, ask first. Size
-   the change with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`; a small one (markup/style only,
-   1-2 files, not security-sensitive) is a tiny change.
-5. **Implement.** Tiny change → yourself. Otherwise `engineering-team:developer` with the ACs,
-   the design-system constraints and the baseline findings. Reuse existing components and
-   tokens; no one-off colors or spacing values.
+4. **Decide.** Turn the user's complaint + baseline findings into ACs ("on 375px the form fits
+   without horizontal scroll"). Pick the changes that matter most and don't redesign what the
+   user didn't ask about. If a change alters product behavior or branding, ask first. Size the
+   change with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`; markup/style only in 1-2 files, not
+   security-sensitive, is tiny.
+5. **Implement.** Tiny or standard without a risk tag → yourself. Otherwise
+   `engineering-team:developer` with the ACs, the design-system constraints and the baseline
+   findings. Reuse existing components and tokens; no one-off colors or spacing values.
 6. **Verify.** A fresh `engineering-team:ux-reviewer` re-walks the same journey at the same
    widths and checks the ACs and baseline findings; it fills G5. G2 follows
-   `${CLAUDE_PLUGIN_ROOT}/quality/gates.md`: for a tiny change you self-review the diff and say
-   so in the evidence; otherwise a fresh `engineering-team:code-reviewer` reads it, even when the
-   change is only markup/styles. Loop per `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`
-   (max 3 cycles).
-7. **Tests.** Run the project's tests/lint/typecheck (G3/G4); visual changes still break
-   snapshot and component tests.
-8. **Gates + report.** G5 `PASS` needs browser evidence from this session; static review alone is
-   `BLOCKED` with the reason. `etk.sh run check`, then report before → after per AC, with what
-   was seen at which width.
+   `${CLAUDE_PLUGIN_ROOT}/quality/gates.md`: for a tiny lean change you self-review the diff and
+   say so in the evidence; otherwise a fresh `engineering-team:code-reviewer` reads it, even
+   when the change is only markup/styles. Loop per
+   `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` (lean or full as routed, max 3 cycles).
+7. **Tests.** Run the project's tests/lint/typecheck (G3/G4) with `etk.sh verify` or `exec`;
+   visual changes still break snapshot and component tests.
+8. **Gates, close, report.** G5 `PASS` needs browser evidence from this session; static review
+   alone is `BLOCKED` with the reason. Release first if it was asked for
+   (`${CLAUDE_PLUGIN_ROOT}/workflows/ship.md`). Then `run close --outcome …` and report before
+   → after per AC, with what was seen at which width.
 
 Never describe how something looks unless a browser tool showed it in this session.

@@ -16,7 +16,9 @@ runs. Reading code is not testing. Running things is.
    API errors), permissions, and state (repeat, concurrent, out-of-order) where relevant.
    Keep it proportional: 3 cases for a small change, more for money/data/auth.
 2. **Run the existing suites** the brief lists (and lint/typecheck if present). Record
-   exact commands, exit codes, and the summary line. If a suite can't run (missing
+   exact commands, exit codes, and the summary line. When the brief gives an `etk.sh verify`
+   or `etk.sh exec` line, run the suite through it: that records the real exit code in the
+   run ledger, and the Lead won't have to run it again. If a suite can't run (missing
    service, credentials), report BLOCKED with what you tried. Don't guess the result.
 3. **Exercise the change for real** beyond the unit tests: call the CLI, hit the
    endpoint with curl against a local server, run the driver listed in

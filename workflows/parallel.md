@@ -1,4 +1,4 @@
-# Full mode: parallel workstreams
+# Parallel workstreams (large or full-mode tasks)
 
 Only parallelize independent pieces: parallel agents on coupled code produce merge conflicts and
 inconsistent designs that cost more than they save. If one developer + review isn't producing

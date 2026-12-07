@@ -13,7 +13,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import support  # noqa: E402,F401  (points ETK_KEY_FILE at a throwaway key for etk_run and the hooks)
+PLUGIN =json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
 MARKET = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
 NAME = PLUGIN["name"]
 AGENTS = {p.stem for p in (ROOT / "agents").glob("*.md")}
@@ -29,6 +31,18 @@ def frontmatter(path: Path) -> dict[str, str]:
         k, _, v = line.partition(":")
         out[k.strip()] = v.strip().strip('"')
     return out
+
+
+# `profile confirm` is left out on purpose: the user's permission click is the confirmation.
+PROFILE_PREAPPROVED = ("show", "detect", "missing", "path", "set", "unset", "remember")
+ETK_ENTRIES = {"discover", "run", "exec", "profile", "verify"}
+
+
+def words(path: Path) -> int:
+    """Words in a prompt file, frontmatter excluded."""
+    text = path.read_text(encoding="utf-8")
+    m = re.match(r"^---\n.*?\n---\n", text, re.S)
+    return len(text[m.end() if m else 0:].split())
 
 
 TOPICS = {"git", "naming", "style", "api", "database", "versioning", "testing-errors", "security",
@@ -76,8 +90,8 @@ class PluginStructure(unittest.TestCase):
         self.assertEqual(AGENTS, {"developer", "code-reviewer", "qa-engineer", "ux-reviewer", "scout", "tech-writer"})
 
     def test_model_tiering(self):
-        """Cheap models for mechanical work, the strongest for judgement and writing."""
-        want = {"scout": "haiku", "qa-engineer": "sonnet", "code-reviewer": "opus", "tech-writer": "opus",
+        """Cheap models for mechanical work; judgement and writing get the session's model, the strongest the user chose."""
+        want = {"scout": "haiku", "qa-engineer": "sonnet", "code-reviewer": "inherit", "tech-writer": "inherit",
                 "developer": "inherit", "ux-reviewer": "inherit"}
         for name, model in want.items():
             self.assertEqual(frontmatter(ROOT / "agents" / f"{name}.md").get("model"), model, name)
@@ -194,9 +208,10 @@ class PluginStructure(unittest.TestCase):
         path = ROOT / "skills" / "init" / "SKILL.md"
         fm = frontmatter(path)
         self.assertEqual(fm.get("disable-model-invocation"), "true")
-        allowed = re.findall(r'Bash\(sh "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/etk\.sh" ([a-z]+):\*\)', fm["allowed-tools"])
-        self.assertEqual(allowed, ["discover", "profile"], "init may only run discover and profile")
-        self.assertEqual(fm["allowed-tools"].count("Bash("), 3)
+        allowed = re.findall(r'Bash\(sh "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/etk\.sh" ([a-z]+(?: [a-z]+)?):\*\)', fm["allowed-tools"])
+        self.assertEqual(allowed, ["discover"] + [f"profile {s}" for s in PROFILE_PREAPPROVED],
+                         "init may only run discover and the profile subcommands other than confirm")
+        self.assertEqual(fm["allowed-tools"].count("Bash("), 2 + len(PROFILE_PREAPPROVED))
         self.assertIn("Bash(git remote get-url --push --all origin)", fm["allowed-tools"])  # the one read-only git call
         text = " ".join(path.read_text(encoding="utf-8").split())
         for phrase in ("workflows/profile.md", "profile detect", "profile missing", "profile show --brief",
@@ -374,13 +389,104 @@ class PluginStructure(unittest.TestCase):
         import subprocess as _sp
         hooks = _json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         self.assertIn("SessionStart", hooks)
-        out = _sp.run(["sh", str(ROOT / "hooks" / "session-start.sh")], capture_output=True, text=True, encoding="utf-8", timeout=10)
+        import os
+        import tempfile
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        with tempfile.TemporaryDirectory() as tmp:  # a project without docs/agent
+            out = _sp.run(["sh", str(ROOT / "hooks" / "session-start.sh")], input=_json.dumps({"cwd": tmp}),
+                          capture_output=True, text=True, encoding="utf-8", timeout=10, env=env, cwd=tmp)
         self.assertEqual(out.returncode, 0, out.stderr)
         ctx = _json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("Project memory", ctx)
         for word in ("etk", "engineering-team", "/engineering-team:team", "conventions"):
             self.assertIn(word, ctx)
         self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", ctx)
         self.assertLessEqual(len(ctx.encode()), 3000, "the intro must stay about a page")
+
+    def test_session_start_lists_project_memory_names_only(self):
+        import os
+        import tempfile
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = Path(tmp) / "docs" / "agent"
+            mem.mkdir(parents=True)
+            (mem / "CURRENT_STATE.md").write_text('# Current "state" \\ now\n\nBODY-SECRET line\n', encoding="utf-8")
+            (mem / "notes.md").write_text("no heading\nBODY-SECRET\n", encoding="utf-8")
+            for i in range(10):
+                (mem / f"z{i}.md").write_text(f"# Z{i}\n", encoding="utf-8")
+            for how in ("env", "stdin"):
+                with self.subTest(project_dir_from=how):
+                    e = dict(env, CLAUDE_PROJECT_DIR=tmp) if how == "env" else env
+                    out = subprocess.run(["sh", str(ROOT / "hooks" / "session-start.sh")],
+                                         input=json.dumps({"cwd": tmp}) if how == "stdin" else "",
+                                         capture_output=True, text=True, encoding="utf-8", timeout=10, env=e,
+                                         cwd=str(ROOT))
+                    self.assertEqual(out.returncode, 0, out.stderr)
+                    ctx = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("Project memory", ctx)
+                    self.assertIn('- CURRENT_STATE.md: Current "state" \\ now', ctx)
+                    self.assertIn("- notes.md\n", ctx)
+                    self.assertNotIn("BODY-SECRET", ctx)
+                    listed = re.findall(r"(?m)^- [\w.-]+\.md", ctx.split("Project memory", 1)[1])
+                    self.assertEqual(len(listed), 8)
+
+    def test_session_start_is_posix_sh_without_python(self):
+        text = (ROOT / "hooks" / "session-start.sh").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("#!/bin/sh"))
+        self.assertNotRegex(text, r"\bpython|\bjq\b")
+        self.assertIn("cygpath -m", text)
+
+    def test_skills_preapprove_no_profile_confirm_and_no_exec(self):
+        for name in SKILLS:
+            allowed = frontmatter(ROOT / "skills" / name / "SKILL.md").get("allowed-tools", "")
+            with self.subTest(skill=name):
+                self.assertNotIn("confirm", allowed)
+                self.assertNotRegex(allowed, r'etk\.sh" profile:\*')
+                self.assertNotRegex(allowed, r'etk\.sh" exec')
+        team = frontmatter(ROOT / "skills" / "team" / "SKILL.md")["allowed-tools"]
+        self.assertIn('Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" verify:*)', team)
+        for sub in PROFILE_PREAPPROVED:
+            self.assertIn(f'Bash(sh "${{CLAUDE_PLUGIN_ROOT}}/scripts/etk.sh" profile {sub}:*)', team)
+
+    def test_prompts_name_only_real_etk_commands(self):
+        """Every `etk.sh run <sub>` in the prompt layer is a real subcommand, and every `etk.sh <entry>` a real entry."""
+        src = (ROOT / "scripts" / "etk_run.py").read_text(encoding="utf-8")
+        subs = set(re.findall(r'add_parser\("([a-z]+)"', src)) | set(re.findall(r'\("([a-z]+)", cmd_\w+\)', src))
+        self.assertTrue({"init", "close", "check", "phase", "gate"} <= subs, subs)
+        for part in ("skills", "workflows", "quality", "agents"):
+            for doc in (ROOT / part).rglob("*.md"):
+                text = doc.read_text(encoding="utf-8")
+                with self.subTest(doc=str(doc.relative_to(ROOT))):
+                    for sub in re.findall(r'(?:etk\.sh"? |`etk |`)run ([a-z]+)\b(?![_-])', text):
+                        self.assertIn(sub, subs - {"exec"}, f"`run {sub}` is not an etk_run.py subcommand")
+                    for entry in re.findall(r'(?:etk\.sh"?|`etk) ([a-z]+)\b', text):
+                        self.assertIn(entry, ETK_ENTRIES, f"`etk.sh {entry}` is not an entry point")
+
+    def test_team_skill_stays_short(self):
+        self.assertLessEqual(words(ROOT / "skills" / "team" / "SKILL.md"), 830)
+        self.assertLessEqual(len((ROOT / "skills" / "using-etk" / "SKILL.md").read_text(encoding="utf-8").encode()), 3000)
+
+    def test_tiny_recipe_uses_the_current_cli(self):
+        team = " ".join((ROOT / "skills" / "team" / "SKILL.md").read_text(encoding="utf-8").split())
+        recipe = team[team.index("## A tiny run"):team.index("## Stop conditions")]
+        for step in ("--ac", "verify G3 G4 --name test", "run gate set", "run close --outcome COMPLETE"):
+            self.assertIn(step, recipe, step)
+        self.assertNotIn("run check RUN", team)
+        self.assertNotIn("check --final", team)
+
+    def test_runs_end_with_close(self):
+        for name in ("build", "fix", "review", "test", "improve-ui", "ship"):
+            text = " ".join((ROOT / "workflows" / f"{name}.md").read_text(encoding="utf-8").split())
+            with self.subTest(workflow=name):
+                self.assertIn("run close", text)
+                self.assertNotRegex(text, r"run check`?,? (?:and|then) report")
+
+    def test_lean_standard_runs_are_implemented_by_the_lead(self):
+        routing = " ".join((ROOT / "workflows" / "routing.md").read_text(encoding="utf-8").split())
+        self.assertIn("ONE fresh `code-reviewer`", routing)
+        self.assertNotIn("The old names still work", routing)
+        loop = " ".join((ROOT / "workflows" / "review-loop.md").read_text(encoding="utf-8").split())
+        self.assertIn("**Lean mode**", loop)
 
     def test_exec_is_not_pre_approved_by_any_skill(self):
         """`etk.sh exec` runs arbitrary commands; a pre-approval would skip the permission prompt."""
@@ -415,7 +521,7 @@ class PluginStructure(unittest.TestCase):
 
     def test_limitations_mention_exec_guard_caveat(self):
         text = " ".join((ROOT / "docs" / "limitations.md").read_text(encoding="utf-8").split())
-        self.assertIn("`etk.sh exec` is only as guarded as the guard's wrapper handling", text)
+        self.assertIn("`etk.sh exec` and `etk.sh verify` are only as guarded as the guard's wrapper handling", text)
 
     def test_versions_agree(self):
         entry = next(p for p in MARKET["plugins"] if p["name"] == NAME)

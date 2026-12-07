@@ -18,6 +18,9 @@ The snapshot tells you **where** things are. Read only what the task needs.
    patterns) and the existing tests for that area.
 6. **CI config**: the real list of checks a PR must pass. Use it for G3/G4 commands.
 
+The profile's `commands.*` (`profile show --json`) are the user's confirmed test, lint and
+typecheck commands; `etk.sh verify --name <name>` runs them.
+
 ## Extract
 
 Keep what the brief's context pack (`workflows/briefs.md`) asks for, in a few lines. Only list a
@@ -26,10 +29,12 @@ commands.
 
 ## Baseline
 
-Before changing anything in full mode (or any non-tiny change), run the main test command once
-and record the result in the ledger notes; a broken baseline changes the plan. Failing tests
-before you start are a fact about the project: write them down so they can't be confused with
-regressions later, and don't "fix" them unless that's the task.
+Run the main test command before changing anything only in full mode, or when the first
+targeted test run fails (core rule 4: otherwise tests run in tiers, and the full suite once
+before release). Record it with `etk.sh verify` or `exec` and note what it shows; a broken
+baseline changes the plan. Failing tests before you start are a fact about the project: write
+them down so they can't be confused with regressions later, and don't "fix" them unless that's
+the task.
 
 ## Domain rules stay in their domain
 
