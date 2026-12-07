@@ -4,41 +4,51 @@ Delegation has a real cost: every subagent re-reads files, and every handoff los
 Decide two things separately, once, after discovery, and write both in the ledger
 (`run init --complexity tiny|standard|large --risk <tags>`):
 
-- **Complexity** decides who does the work: `tiny` the Lead alone, `standard` a developer,
-  `large` file-disjoint workstreams.
+- **Complexity** decides who implements: `tiny` and `standard` the Lead (it already has the
+  context), except that a risk-tagged `standard` change goes to a `developer`; `large`
+  file-disjoint `developer` workstreams.
 - **Risk** decides how hard it is checked: no tag is **lean**, a tag is **full**.
 
 Size never lowers risk: a one-line change to an auth check is tiny and full. Move up if the work
-turns out bigger or riskier; never move down to skip a gate. The old names still work: small and
-medium mean lean, large means full.
+turns out bigger or riskier; never move down to skip a gate. `large` is a complexity only, not a
+mode. Ledgers from before 0.9 may carry the old mode names: `small` and `medium` read as lean,
+`large` as full.
 
 ## Lean (default)
 
 implement → one independent review → real tests → report.
 
-- **Tiny change** (1–2 files, under ~50 lines, obvious, with a test): the Lead alone,
-  self-review of the diff, no subagents. Only without a risk tag.
-- **Anything else**: Lead writes the ACs and a brief, `developer` implements with tests, one
-  fresh `code-reviewer` reads the diff, the review loop runs, tests run for real.
-  `scout` first only if the area is unfamiliar. `qa-engineer` only when test design is hard
-  (many edge cases, state machines, concurrency). `ux-reviewer` only if UI changed.
-  `tech-writer` only if the diff touches docs the user asked for.
+- **Tiny** (1–2 files, under ~50 lines, obvious, with a test): the Lead alone, self-review of
+  the diff, no subagents.
+- **Standard**: the Lead writes the ACs, implements with tests, and spawns ONE fresh
+  `code-reviewer` on the diff. Fix cycles stay lean: the Lead fixes, and a fresh reviewer
+  verifies only the changed findings.
+- **Large**: the Lead writes the ACs and a brief, `developer` subagents implement
+  (`workflows/parallel.md` when the work splits by files), and the full review loop runs.
+- Extras, only when they pay: `scout` first if the area is unfamiliar; `qa-engineer` when test
+  design is hard (many edge cases, state machines, concurrency); `ux-reviewer` if UI changed;
+  `tech-writer` if the diff touches docs the user asked for.
 
 ## Full
 
 Only with a risk tag (`auth`, `money`, `migration`, `security`, `data`, including user input
 going into SQL, shell or HTML) or when the user asks for it. Don't skip the tag because the
-change is small. Everything in lean except the tiny-change shortcut: even a one-line diff gets
-a fresh `code-reviewer`, plus a second one with `lens: security` in parallel, and every gate
-G1–G6 with evidence. `check` rejects G2 evidence that begins "self-review" on a risk-tagged
-run: a backstop, not proof that a reviewer ran. A task that crosses several independent modules
-may also split into file-disjoint workstreams (`workflows/parallel.md`). If it can't be split,
-run the rounds one after another.
+change is small.
+
+- No self-review: even a one-line diff gets a fresh `code-reviewer`, plus a second one with
+  `lens: security` in parallel. A tiny change is still implemented by the Lead.
+- `standard` and `large` go to `developer` subagents and the full review loop
+  (`workflows/review-loop.md`).
+- Every gate G1–G6 with evidence. `check` rejects G2 evidence that begins "self-review" on a
+  risk-tagged run: a backstop, not proof that a reviewer ran.
+- Work that crosses independent modules may split into file-disjoint workstreams
+  (`workflows/parallel.md`); if it can't be split, run the rounds one after another.
 
 ## Models
 
-Defaults, from the agent files: `scout` haiku · `qa-engineer` sonnet · `developer` and
-`ux-reviewer` inherit · `code-reviewer` and `tech-writer` opus.
+Defaults, from the agent files: `scout` haiku · `qa-engineer` sonnet · `developer`,
+`ux-reviewer`, `code-reviewer` and `tech-writer` inherit the session's model, the strongest
+one the user chose, so judgement and writing never run on a weaker model than the session.
 
 The project config (`"models": {"developer": "sonnet"}`) or the workflow profile
 (`models.<role>`) can override any of these, the project config winning, and the Lead then

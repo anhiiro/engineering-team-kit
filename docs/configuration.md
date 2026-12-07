@@ -9,7 +9,7 @@ always sees it.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `commands.test` / `lint` / `typecheck` / `e2e` / `build` | string | The commands to use for G3/G4. Beats guessing from package scripts. |
+| `commands.test` / `lint` / `typecheck` / `e2e` / `build` | string | The commands to use for G3/G4. Beats guessing from package scripts. The Lead still runs them through a permission prompt (`etk.sh exec`): only the same keys in your own workflow profile, confirmed by you, run without one (`etk.sh verify`). |
 | `ui.start` | string | How to start the app for UX review. |
 | `ui.url` | string | Where to open it. |
 | `verify` | string[] | Commands that drive the real feature (smoke request, driver script). QA and the Lead run them and record them as `runtime` evidence. |
@@ -19,7 +19,7 @@ always sees it.
 | `protected_paths` | string[] | Paths no agent changes without asking you first. The guard reads this file from the session's working directory and blocks ETK subagents (every role) from writing under these paths with Write/Edit or through the shell (redirects, `rm`, `mv`, `cp`, `sed -i`, `git rm`, and similar). Entries are paths, directories (`db/migrations/`) or globs (`infra/**`, `src/legacy/*.js`). It stops accidents, not a determined bypass: see [limitations](limitations.md#guard-hook). |
 | `rules` | object[] | Path-scoped invariants: `{"paths": "src/domain/**", "rule": "…", "check": "<cmd>"}`. Reviewers apply each rule to changed files matching `paths` and run `check` if present. Prefer rules with a `check`: prose-only rules are the weakest kind. |
 | `agents` | object | Map an ETK role to a project agent, e.g. `{"code-reviewer": "my-reviewer"}`. The guard only recognises the plugin's own agents (`engineering-team:*`), so a mapped project agent is **not** guarded: its read-only, QA and tech-writer limits, and the push/deploy/secrets rules, become whatever that agent's own tools and your permission settings allow. |
-| `models` | object | Override an agent's model, e.g. `{"developer": "sonnet", "code-reviewer": "opus"}`. Defaults: scout→haiku, qa-engineer→sonnet, code-reviewer→opus, tech-writer→opus, developer/ux-reviewer→your session's model. Your [workflow profile](workflow.md) takes the same `models.<role>` for settings that stay yours; the project config wins for a role both name. Setting it there changes the profile, so it undoes the confirmation until you run `profile confirm` again. |
+| `models` | object | Override an agent's model, e.g. `{"developer": "sonnet", "code-reviewer": "opus"}`. Defaults: scout→haiku, qa-engineer→sonnet, everyone else (developer, code-reviewer, ux-reviewer, tech-writer)→your session's model. Your [workflow profile](workflow.md) takes the same `models.<role>` for settings that stay yours; the project config wins for a role both name. Setting it there changes the profile, so it undoes the confirmation until you run `profile confirm` again. |
 | `conventions` | object | `{"disable": ["ui", "api"], "extra": ["docs/our-guide.md"]}`. `disable` drops topics of the [conventions pack](conventions.md) (`["all"]` turns it off); `extra` adds repo-relative files inside the project for agents to read. |
 | `notes` | string | Anything else, in a line or two. |
 

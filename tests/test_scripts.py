@@ -14,13 +14,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from support import SH, WINDOWS, bin_path, from_shell  # noqa: E402
+from support import SH, WINDOWS, bin_path, from_shell  # noqa: E402  (also: a throwaway ETK_KEY_FILE)
+sys.path.insert(0, str(ROOT / "scripts"))
+import etk_run  # noqa: E402
 # bash as the launchers would find it; on Windows a bare `bash` can be WSL's, not Git's.
 BASH = shutil.which("bash") if WINDOWS else "bash"
 ETK = ROOT / "scripts" / "etk_run.py"
 DISCOVER = ROOT / "scripts" / "discover.py"
 GUARD = ROOT / "hooks" / "guard.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+_ENV_SAVED: dict = {}
+
+
+def setUpModule():
+    """etk.sh remembers its interpreter only in $CLAUDE_PLUGIN_DATA/etk-python: unset it, so these tests
+    neither read nor write the real plugin data dir's cache (tests that need one pass their own)."""
+    _ENV_SAVED["CLAUDE_PLUGIN_DATA"] = os.environ.get("CLAUDE_PLUGIN_DATA")
+    os.environ.pop("CLAUDE_PLUGIN_DATA", None)
+
+
+def tearDownModule():
+    for k, v in _ENV_SAVED.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
 
 def sh(args, cwd, stdin=None):
@@ -31,6 +51,21 @@ def git_repo(path: Path) -> Path:
     sh(["git", "init", "-q", "-b", "main"], path)
     sh(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], path)
     return path
+
+
+class KeyIsolationTests(unittest.TestCase):
+    def test_tests_sign_with_a_throwaway_key_not_the_real_one(self):
+        """tests/support.py points ETK_KEY_FILE at a temp file; nothing here may use ~/.claude/etk/ledger.key."""
+        raw = os.environ.get("ETK_KEY_FILE", "")
+        self.assertTrue(raw, "ETK_KEY_FILE is not set: tests would sign with the real ~/.claude/etk/ledger.key")
+        key = Path(os.path.realpath(raw))
+        real_claude = Path(os.path.realpath(Path.home() / ".claude"))
+        self.assertNotEqual(key, Path(os.path.realpath(Path.home() / ".claude" / "etk" / "ledger.key")))
+        self.assertNotIn(real_claude, key.parents, f"{key} lies in the real {real_claude}")
+        if not WINDOWS:  # on Windows the temp dir itself lives under %USERPROFILE%\AppData
+            self.assertNotIn(Path(os.path.realpath(Path.home())), key.parents)
+        self.assertEqual(Path(os.path.realpath(etk_run.key_path())), key)
+        self.assertEqual(len(key.read_bytes()), 32)
 
 
 class LedgerTests(unittest.TestCase):
@@ -48,17 +83,21 @@ class LedgerTests(unittest.TestCase):
         return run, json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, run, ledger):
-        (run / "gates.json").write_text(json.dumps(ledger))
+        """A hand-edited ledger, signed as etk would sign it (an unsigned v3 edit is refused as tampered)."""
+        etk_run.save_signed(run / "gates.json", ledger)
 
     def check(self, run):
         return sh([sys.executable, str(ETK), "check", str(run)], self.dir)
 
     def complete_ledger(self, ledger):
-        ledger["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met"}]
+        ledger["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met",
+                                          "evidence": "test_discount_applies_ten_percent passes"}]
         for g in ledger["gates"]:
             ledger["gates"][g] = {"status": "PASS", "evidence": "checked carefully with evidence", "commands": []}
         for g in ("G3", "G4"):
             ledger["gates"][g]["commands"] = [{"cmd": "npm test", "exit_code": 0}]
+        if "G7" in ledger["gates"]:  # a build run records no release action: G7 PASS would need one
+            ledger["gates"]["G7"] = {"status": "NOT_APPLICABLE", "evidence": "no release step in this run"}
         ledger["outcome"] = "COMPLETE"
         return ledger
 
@@ -302,9 +341,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         gates = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]
         self.assertEqual([c["cmd"] for c in gates["G4"]["commands"]], ["true"])
-        self.assertEqual(len(gates["G3"]["commands"]), 1)
+        # started by the command another exec runs: kept, but as self-reported
+        self.assertEqual(gates["G4"]["commands"][0]["recorded_by"], "nested-exec")
+        self.assertTrue(gates["G4"]["commands"][0].get("nested_in"))
+        self.assertEqual([c["recorded_by"] for c in gates["G3"]["commands"]], ["exec"])
 
-    def test_records_written_by_the_command_itself_count_as_self_reported(self):
+    def test_records_written_by_the_command_itself_are_discarded(self):
+        """v3: an unsigned edit the command makes to the ledger while `exec` runs it is dropped; only exec's
+        own record stays."""
         run, _ = self.init()
         forge = ("import json, sys; p = sys.argv[1]; d = json.load(open(p)); "
                  "d['gates']['G3'].setdefault('commands', []).append("
@@ -313,8 +357,10 @@ class LedgerTests(unittest.TestCase):
                           sys.executable, "-c", forge, str(run / "gates.json"))
         self.assertEqual(r.returncode, 0, r.stderr)
         cmds = json.loads((run / "gates.json").read_text(encoding="utf-8"))["gates"]["G3"]["commands"]
-        self.assertEqual([c["recorded_by"] for c in cmds], ["nested-exec", "exec"])
-        self.assertTrue(cmds[1]["cmd"].startswith(shlex.quote(sys.executable)))
+        self.assertEqual([c["recorded_by"] for c in cmds], ["exec"])
+        self.assertTrue(cmds[0]["cmd"].startswith(shlex.quote(sys.executable)))
+        self.assertNotIn("npm test", [c["cmd"] for c in cmds])
+        self.assertEqual(self.check(run).returncode, 0, self.check(run).stdout)
 
     def test_exec_records_the_real_exit_code_and_last_line(self):
         run, _ = self.init()
@@ -346,7 +392,7 @@ class LedgerTests(unittest.TestCase):
         self.write(run, self.complete_ledger(ledger))
         r = self.check(run)
         self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("warning: G3: `npm test` was not recorded by `etk_run.py exec`", r.stdout)
+        self.assertIn("warning: G3: `npm test` was not recorded by `etk.sh exec`", r.stdout)
         ledger["gates"]["G3"]["commands"][0]["recorded_by"] = "exec"
         ledger["gates"]["G4"]["commands"][0]["recorded_by"] = "exec"
         self.write(run, ledger)
@@ -492,11 +538,12 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(sh([sys.executable, str(ETK), "stats"], self.dir).returncode, 0)
 
     def make_run(self, name, findings=(), kind="build", outcome="COMPLETE", runtime=False):
+        """An old (unsigned, pre-v3) full-mode run: the legacy `medium` is lean and needs no runtime check."""
         d = self.dir / ".etk" / "runs" / name
         d.mkdir(parents=True)
         cmds = [{"cmd": "run", "exit_code": 0, "type": "runtime"}] if runtime else []
         (d / "gates.json").write_text(json.dumps({
-            "kind": kind, "mode": "medium", "outcome": outcome, "cycles": 1,
+            "kind": kind, "mode": "full", "outcome": outcome, "cycles": 1,
             "gates": {"G3": {"commands": cmds}}, "findings": list(findings)}))
 
     def test_stats(self):
@@ -870,9 +917,11 @@ class DiscoverTests(unittest.TestCase):
         (bin_dir / "python3").write_text("#!/bin/sh\necho broken shim >&2\nexit 127\n")
         (bin_dir / "python3").chmod(0o755)
         env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
-        r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "run", "latest"], cwd=bin_dir,
+        # discover always exits 0, so the exit code shows only whether a working Python was found
+        r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "discover"], cwd=bin_dir,
                            capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("## Project snapshot", r.stdout)
         r = subprocess.run(["sh", str(ROOT / "scripts" / "etk.sh"), "nope"], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 2)
 
@@ -1134,7 +1183,7 @@ class LauncherPythonTests(unittest.TestCase):
         script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
         data = self.tmp / "data"
         data.mkdir()
-        (data / "guard-python").write_text(str(blocker) + "\n")
+        (data / "guard-python").write_bytes(str(blocker).encode() + b"\r\n")  # CRLF, as a Windows tool writes it
         r = self.guard_with_cache(script, data)
         self.assertEqual(r.returncode, 2)  # the cached interpreter's own verdict stands
         self.assertTrue((data / "guard-python").exists())
@@ -1150,8 +1199,10 @@ class LauncherPythonTests(unittest.TestCase):
         data.mkdir()
         cache = data / "guard-python"
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(data), ETK_PYTHON=sys.executable)
+        proj = self.tmp / "proj"  # beside the data dir: a cache inside the project is never read
+        proj.mkdir()
         push = json.dumps({"agent_type": "engineering-team:developer", "tool_name": "Bash",
-                           "tool_input": {"command": "git push"}, "cwd": str(self.tmp)})
+                           "tool_input": {"command": "git push"}, "cwd": str(proj)})
         for planted in ("/bin/true", "/usr/bin/true"):
             if not os.path.exists(planted):
                 continue

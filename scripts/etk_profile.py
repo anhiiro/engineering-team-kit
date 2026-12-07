@@ -10,6 +10,12 @@
       missing                      required facts still unknown, one per line (nothing when complete)
       confirm                      record that the developer reviewed the profile
       remember "<fact>" [--source user|detected]
+      verify <gate...> --name <name> [--type T] [--timeout D] [--run RUN]
+                                   run the confirmed `commands.<name>` through `etk_run.py exec`
+                                   (entry point: `etk.sh verify ...`, never `etk.sh profile verify`)
+
+`--data` must be `<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/data/<id>` where <id> contains
+`engineering-team`. `confirm` records an HMAC of the settings keyed with that dir's `binding.key`.
 
 The profile lives in Claude Code's per-plugin data dir (`${CLAUDE_PLUGIN_DATA}`), never in the
 repository: `<data>/projects/<key>/profile.json`, where <key> hashes the normalized origin URL (so
@@ -22,20 +28,40 @@ repository code. Standard library only.
 """
 from __future__ import annotations
 
-import argparse
-import datetime as dt
-import hashlib
-import hmac
-import json
 import os
-import re
-import shutil
-import stat
-import subprocess
 import sys
-import tempfile
-from collections import Counter
-from pathlib import Path
+
+# etk.sh runs a remembered interpreter without probing it first (ETK_CACHED_PY=1). If that one is now
+# older than 3.12, say so with 86 before anything else runs: etk.sh drops the cache and searches again.
+# etk_run.py and discover.py import this module first, so this covers them too.
+if os.environ.pop("ETK_CACHED_PY", None) and sys.version_info < (3, 12):
+    sys.exit(86)
+
+import argparse  # noqa: E402
+import contextlib  # noqa: E402
+import copy  # noqa: E402
+import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+from collections import Counter  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+try:
+    import fcntl
+except ImportError:  # Windows: msvcrt locks a byte of the lock file instead
+    fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 SCHEMA = 1
 # Read-only git: no fsmonitor daemon, no hooks, no gpg for signatures, no lock files.
@@ -81,7 +107,17 @@ BOOLS = {"host.cli_authed", "commit.sign_off", "commit.gpg", "release.pr.draft",
 STRING_LISTS = {"branches.protected", "release.pr.reviewers", "release.pr.labels"}
 STRINGS = {"branches.default", "branches.base", "branches.name_pattern", "commit.ticket_pattern", "release.pr.base",
            "commit.language"}
-OBJECTS = {"vcs", "host", "branches", "commit", "release", "release.pr", "release.merge", "deploy", "models"}
+OBJECTS = {"vcs", "host", "branches", "commit", "release", "release.pr", "release.merge", "deploy", "models",
+           "commands"}
+# `commands.<name>`: a command line (split like a POSIX shell, never run through one) or an argv list.
+COMMAND_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+MAX_COMMAND = 1000
+MAX_ARGS = 100
+# `verify --name <one of these>` records the command under that type; any other name is `other`.
+VERIFY_TYPES = ("test", "lint", "typecheck", "build", "e2e")
+VERIFY_GATE = re.compile(r"^G[1-7]$")
+VERIFY_TIMEOUT = re.compile(r"^\d{1,6}(\.\d{1,3})?[smh]?$")
+LEGACY_CONFIRM = "re-confirm: profile confirmation format changed"
 MODEL_ROLES = ("scout", "qa-engineer", "developer", "ux-reviewer", "code-reviewer", "tech-writer")
 MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/@\[\]-]{1,80}$")
 TARGET_KINDS = {"command", "ci-on-merge", "ci-on-tag", "manual"}
@@ -138,22 +174,38 @@ def read_json(p: Path):
 
 # ---------------------------------------------------------------- data dir
 
+PLUGIN_ID_WORD = "engineering-team"
+
+
+def _native(raw: str) -> str:
+    """Git Bash spells C:\\Users as /c/Users; Windows Python would read that as a folder on this drive."""
+    return re.sub(r"^/([A-Za-z])(?=/|$)", lambda m: m.group(1) + ":", raw) if os.name == "nt" else raw
+
+
+def plugins_data_root() -> Path:
+    """`<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/data`, resolved: the only parent a data dir may have."""
+    cfg = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip() or "~/.claude"
+    return Path(os.path.realpath(os.path.expanduser(_native(cfg)))) / "plugins" / "data"
+
+
 def data_dir(raw: str | None) -> Path:
-    """The validated plugin data dir. Refuses anything that isn't `.../plugins/data/<id>[/...]`."""
+    """The validated plugin data dir: a direct child of `plugins_data_root()` whose name contains
+    `engineering-team`. Anything else (a folder made for the purpose elsewhere, a subfolder, another
+    plugin's dir) is refused: a profile confirmed there would grant nothing anyway, and must not look
+    as if it did."""
     if raw is None or not raw.strip():
         raise UsageError("--data DIR is required: the plugin data dir (${CLAUDE_PLUGIN_DATA} in skill text)")
     raw = raw.strip()
     if raw in UNSUBSTITUTED or "${" in raw or raw.startswith("$"):
         raise UsageError(f"--data {raw!r} was not substituted; pass the real plugin data dir "
                          "(~/.claude/plugins/data/<plugin-id>)")
-    if os.name == "nt":
-        # Git Bash spells C:\Users as /c/Users; Windows Python would read that as a folder on this drive.
-        raw = re.sub(r"^/([A-Za-z])(?=/|$)", lambda m: m.group(1) + ":", raw)
-    real = Path(os.path.realpath(os.path.expanduser(raw)))
-    parts = real.parts
-    if not any(parts[i] == "plugins" and parts[i + 1] == "data" for i in range(len(parts) - 2)):
-        raise UsageError(f"--data {raw!r} is not a plugin data dir (expected a path like "
-                         "~/.claude/plugins/data/<plugin-id>)")
+    real = Path(os.path.realpath(os.path.expanduser(_native(raw))))
+    root = plugins_data_root()
+    same_parent = os.path.normcase(str(real.parent)) == os.path.normcase(str(root))
+    if not same_parent or PLUGIN_ID_WORD not in real.name.lower():
+        raise UsageError(f"--data {clip(raw, 300)} is not this plugin's data dir: it must be a folder directly in {root} "
+                         f"whose name contains {PLUGIN_ID_WORD!r} (the literal path on the skill's "
+                         "\"Plugin data dir\" line; CLAUDE_CONFIG_DIR moves ~/.claude)")
     return real
 
 
@@ -342,14 +394,42 @@ BOUND_REMOTE = "origin"
 BOUND_FIELDS = ("root", "origin_hash", "push_hash", "config_hash")
 
 
-def push_remote(root: Path) -> str:
+def config_entries(root: Path) -> list[tuple[str, str | None]] | None:
+    """Every (key, value) git reports for this checkout, all scopes, in git's order (a key with no
+    value is a boolean true: value None). None when git can't be asked."""
+    out = git(["config", "--list", "-z"], root)
+    if out is None:
+        return None
+    entries = []
+    for item in out.split("\0"):
+        key, sep, value = item.partition("\n")
+        if key:
+            entries.append((key, value if sep else None))
+    return entries
+
+
+def config_get(entries: list[tuple[str, str | None]], key: str) -> str | None:
+    """`git config --get key` from `config_entries`: the last value wins. Section and variable names
+    are case-insensitive, the subsection (a branch name) is not."""
+    sec, _, rest = key.partition(".")
+    sub, _, var = rest.rpartition(".")
+    found = None
+    for k, v in entries:
+        ks, _, krest = k.partition(".")
+        ksub, _, kvar = krest.rpartition(".")
+        if ks.lower() == sec.lower() and kvar.lower() == var.lower() and ksub == sub:
+            found = v if v is not None else ""
+    return found
+
+
+def push_remote(root: Path, entries: list[tuple[str, str | None]] | None = None) -> str:
     """The remote a plain `git push` on the current branch uses: branch.<b>.pushRemote, then
     remote.pushDefault, then branch.<b>.remote, then origin."""
     branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"], root)
     keys = ([f"branch.{branch}.pushRemote"] if branch else []) + ["remote.pushDefault"] + \
         ([f"branch.{branch}.remote"] if branch else [])
     for key in keys:
-        name = git(["config", "--get", key], root)
+        name = config_get(entries, key) if entries is not None else git(["config", "--get", key], root)
         if name and name != ".":
             return name
     return "origin"
@@ -364,19 +444,17 @@ PUSH_CONFIG = re.compile(
     r"http\.|push\.|submodule\.recurse$|submodule\..*\.url$|core\.(sshcommand|gitproxy)$)", re.I)
 
 
-def push_config(root: Path) -> str | None:
+def push_config(root: Path, entries: list[tuple[str, str | None]] | None = None) -> str | None:
     """A canonical (sorted) text of the settings in PUSH_CONFIG from every config scope, or None when
     git can't be asked. Only ever hashed."""
-    out = git(["config", "--list", "-z"], root)
-    if out is None:
+    if entries is None:
+        entries = config_entries(root)
+    if entries is None:
         return None
-    entries = []
-    for item in out.split("\0"):
-        key, sep, value = item.partition("\n")
-        if key and PUSH_CONFIG.match(key):
-            # no value (a boolean that is true) and an empty value (false) must not look alike
-            entries.append(f"{key.lower()}={value}" if sep else key.lower())
-    return "\n".join(sorted(entries))
+    # no value (a boolean that is true) and an empty value (false) must not look alike
+    picked = [f"{key.lower()}={value}" if value is not None else key.lower()
+              for key, value in entries if PUSH_CONFIG.match(key)]
+    return "\n".join(sorted(picked))
 
 
 def keyed(ident: dict, data: Path | None, create: bool = False) -> dict:
@@ -392,46 +470,69 @@ def keyed(ident: dict, data: Path | None, create: bool = False) -> dict:
     return ident
 
 
-def identify(cwd: Path | None = None, data: Path | None = None) -> dict:
-    """vcs type, root, raw origin URL, push URL and the profile key for the project at cwd, plus the
-    keyed hashes (`bind`) a profile records. `data` is the plugin data dir that holds the hash key.
+# What `identify` learnt from git or svn, per working directory: a command asks once per process
+# (etk_run asks two or three times per command). Only the unkeyed facts are kept; `identify` adds the
+# data-dir checks and keyed hashes on every call.
+_IDENT_CACHE: dict[str, dict] = {}
 
-    The key comes from git config, which anything in the repo can change, so it only finds a
-    profile; `checkout_mismatch` decides whether that profile's `auto` settings still apply here."""
-    cwd = Path(os.path.realpath(cwd or Path.cwd()))
-    top = git(["rev-parse", "--show-toplevel"], cwd)
+
+def _probe(cwd: Path) -> dict:
+    # One rev-parse for the top level and the common dir, one `config --list` for the push settings
+    # and the push remote: 5 git processes instead of 9.
+    out = git(["rev-parse", "--show-toplevel", "--git-common-dir"], cwd)
+    lines = out.splitlines() if out else []
     origin_all = push_all = config_all = None
     push_ok = False
-    if top:
-        root = Path(os.path.realpath(top))
+    if len(lines) == 2:
+        root = Path(os.path.realpath(lines[0]))
         # Everything a push to the bound remote reaches: every fetch URL and every push URL, in
         # order, with insteadOf/pushInsteadOf applied. git pushes to all of the push URLs.
         origin_all = git(["remote", "get-url", "--all", BOUND_REMOTE], root) or None
         push_all = git(["remote", "get-url", "--push", "--all", BOUND_REMOTE], root) or None
-        config_all = push_config(root)
-        remote = origin_all.splitlines()[0] if origin_all else git(["config", "--get", f"remote.{BOUND_REMOTE}.url"], root)
+        entries = config_entries(root)
+        config_all = push_config(root, entries)
+        remote = origin_all.splitlines()[0] if origin_all else (
+            config_get(entries, f"remote.{BOUND_REMOTE}.url") if entries is not None
+            else git(["config", "--get", f"remote.{BOUND_REMOTE}.url"], root))
         # `release.push: auto` is only in effect when a plain `git push` goes to the bound remote
-        push_ok = bool(push_all) and push_remote(root) == BOUND_REMOTE
+        push_ok = bool(push_all) and push_remote(root, entries) == BOUND_REMOTE
         vcs = "git"
+        # a linked worktree shares .git/config with its main checkout: same remotes, same profile.
+        # --git-common-dir is relative to the directory git ran in (cwd), or absolute.
+        # (git before 2.13 printed it relative to the top level instead.)
+        common = Path(lines[1])
+        if not common.is_absolute():
+            common = cwd / common if (cwd / common).is_dir() else root / common
+        cp = Path(os.path.realpath(common))
+        bind_root = cp.parent if cp.name == ".git" else root
     else:
         root, remote = svn_root(cwd), None
         vcs = "svn" if root else "none"
         root = Path(os.path.realpath(root)) if root else cwd
         if vcs == "svn" and shutil.which("svn"):
             remote = run(["svn", "info", "--non-interactive", "--show-item", "repos-root-url"], root) or None
-    bind_root = root
-    if vcs == "git":  # a linked worktree shares .git/config with its main checkout: same remotes, same profile
-        common = git(["rev-parse", "--git-common-dir"], root)
-        if common:
-            cp = Path(os.path.realpath(root / common))
-            if cp.name == ".git":
-                bind_root = cp.parent
-    if data is not None and vcs != "none":
-        refuse_data_in_repo(data, root)
+        bind_root = root
     basis = "remote:" + normalize_remote(remote) if remote else "root:" + str(root)
-    return keyed({"vcs": vcs, "root": str(root), "bind_root": str(bind_root), "remote": remote, "origin_all": origin_all, "push_all": push_all,
-                  "config_all": config_all, "push_ok": push_ok,
-                  "key": hashlib.sha256(basis.encode()).hexdigest()[:16]}, data)
+    return {"vcs": vcs, "root": str(root), "bind_root": str(bind_root), "remote": remote, "origin_all": origin_all,
+            "push_all": push_all, "config_all": config_all, "push_ok": push_ok,
+            "key": hashlib.sha256(basis.encode()).hexdigest()[:16]}
+
+
+def identify(cwd: Path | None = None, data: Path | None = None) -> dict:
+    """vcs type, root, raw origin URL, push URL and the profile key for the project at cwd, plus the
+    keyed hashes (`bind`) a profile records. `data` is the plugin data dir that holds the hash key.
+
+    The key comes from git config, which anything in the repo can change, so it only finds a
+    profile; `checkout_mismatch` decides whether that profile's `auto` settings still apply here.
+    git is asked once per directory per process (`_IDENT_CACHE`)."""
+    cwd = Path(os.path.realpath(cwd or Path.cwd()))
+    facts = _IDENT_CACHE.get(str(cwd))
+    if facts is None:
+        facts = _IDENT_CACHE[str(cwd)] = _probe(cwd)
+    ident = copy.deepcopy(facts)
+    if data is not None and ident["vcs"] != "none":
+        refuse_data_in_repo(data, Path(ident["root"]))
+    return keyed(ident, data)
 
 
 # ---------------------------------------------------------------- detection
@@ -602,7 +703,8 @@ def load(path: Path) -> dict:
     return {}
 
 
-def save(path: Path, prof: dict, data: Path) -> None:
+def prepare_store(path: Path, data: Path) -> None:
+    """Create `projects/<key>/` (mode 0700), refusing links anywhere on the way."""
     if not data.exists():
         os.makedirs(data, mode=0o700, exist_ok=True)
     check_store(path)
@@ -610,12 +712,55 @@ def save(path: Path, prof: dict, data: Path) -> None:
         d.mkdir(mode=0o700, exist_ok=True)
         check_store(path)  # nothing swapped a link in between
         os.chmod(d, 0o700)
+
+
+@contextlib.contextmanager
+def profile_lock(path: Path, data: Path):
+    """Serialize read-modify-write of one profile across processes (same scheme as etk_run's ledger
+    lock: flock, or msvcrt on Windows). Held only while a command loads, changes and saves."""
+    prepare_store(path, data)
+    if fcntl is None and msvcrt is None:
+        yield
+        return
+    lock = path.parent.parent / f".{path.parent.name}.lock"  # projects/.<key>.lock, beside the profile's folder
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+    locked = False
+    try:
+        for _ in range(150):  # up to ~15 s, then give up rather than hang
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                locked = True
+                break
+            except OSError:  # BlockingIOError from flock, PermissionError from msvcrt
+                time.sleep(0.1)
+        else:
+            raise UsageError(f"{lock} is held by another process; try again")
+        yield
+    finally:
+        if locked and fcntl is None:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.close(fd)  # closing releases a flock
+
+
+def save(path: Path, prof: dict, data: Path) -> None:
+    prepare_store(path, data)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".profile.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             owner_only(f.fileno())
             f.write(json.dumps(prof, indent=2, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
+        for attempt in range(50):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows: a reader (`show`) has the file open for a moment
+                if os.name != "nt" or attempt == 49:
+                    raise
+                time.sleep(0.05)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -643,11 +788,81 @@ def stamp(prof: dict, ident: dict, rebind: bool = False) -> dict:
 UNHASHED = {"memory", "updated_at", "confirmed_at", "confirmed_hash"}
 
 
-def settings_hash(prof: dict) -> str:
-    """What `confirm` approves: every setting, but not notes or timestamps. Any later change to the
-    file, by `set` or by hand, gives another hash and so needs a new confirm."""
+# The binding key of the data dir this process last loaded a profile from (`load_for`, the CLI):
+# `settings_hash(prof)` without a key uses it, so etk_run's `settings_hash(stored)` check is keyed.
+_ACTIVE_KEY: bytes | None = None
+
+
+def _settings_body(prof: dict) -> bytes:
     body = {k: v for k, v in prof.items() if k not in UNHASHED}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
+
+
+def settings_hash(prof: dict, key: bytes | None = None) -> str:
+    """What `confirm` approves: every setting, but not notes or timestamps, as an HMAC-SHA256 keyed
+    with the data dir's `binding.key`. Any later change to the file, by `set` or by hand, gives
+    another hash and so needs a new confirm, and without the key (which never leaves the data dir
+    and is never printed) a hand-made hash can't match. With no key given, the key of the data dir
+    this process loaded is used; with none loaded, a throwaway key that matches nothing."""
+    key = key if key is not None else (_ACTIVE_KEY or os.urandom(32))
+    return hmac.new(key, b"confirm\0" + _settings_body(prof), hashlib.sha256).hexdigest()
+
+
+def legacy_settings_hash(prof: dict) -> str:
+    """The unkeyed SHA-256 older versions stored as `confirmed_hash`. It no longer confirms anything."""
+    return hashlib.sha256(_settings_body(prof)).hexdigest()
+
+
+MIGRATED_FILE = "confirm-keyed"  # in the data dir: older unkeyed confirmations were upgraded once
+
+
+def migrate_legacy(data: Path) -> None:
+    """Upgrade, once per data dir, every profile confirmed in the old unkeyed format to the keyed
+    one, so an upgrade never asks the developer to confirm again. Afterwards (the marker file
+    exists) an unkeyed hash confirms nothing, so a hand-made one written later doesn't count.
+    Needs the data dir's binding key; without one nothing changes. A profile that can't be read
+    or locked is skipped, the others still upgrade, and the marker waits so the next call retries."""
+    try:
+        if (data / MIGRATED_FILE).exists():
+            return
+        key = _read_key(data / KEY_FILE)
+        if not key:
+            return
+        done = True
+        for path in sorted((data / "projects").glob("*/profile.json")):
+            try:
+                with profile_lock(path, data):
+                    prof = load(path)
+                    if confirmation(prof, key) == "legacy":
+                        prof["confirmed_hash"] = settings_hash(prof, key)
+                        save(path, prof, data)
+            except (OSError, UsageError, ValueError):
+                done = False
+        if done:
+            (data / MIGRATED_FILE).write_text("1\n", encoding="utf-8")
+    except (OSError, UsageError, ValueError):
+        return
+
+
+def confirmation(prof: dict, key: bytes | None = None) -> str:
+    """"confirmed", "never" (no confirm recorded), "legacy" (confirmed in the old unkeyed format and
+    not upgraded by `migrate_legacy`) or "changed" (edited since the confirm, or under another key)."""
+    stored = prof.get("confirmed_hash")
+    if not prof.get("confirmed_at") or not isinstance(stored, str):
+        return "never"
+    if hmac.compare_digest(stored, settings_hash(prof, key)):
+        return "confirmed"
+    if hmac.compare_digest(stored, legacy_settings_hash(prof)):
+        return "legacy"
+    return "changed"
+
+
+def confirmation_problem(prof: dict, key: bytes | None = None) -> str | None:
+    """Why the profile's settings don't count as confirmed by the developer, or None when they do."""
+    return {"never": "it was never confirmed (`profile confirm`)",
+            "legacy": "the confirmation format changed; show the profile to the developer and run `profile confirm`",
+            "changed": "it changed after it was last confirmed; show it to the developer and run `profile confirm`",
+            }.get(confirmation(prof, key))
 
 
 def checkout_mismatch(prof: dict, ident: dict) -> bool:
@@ -786,6 +1001,26 @@ def validate(prof: dict) -> list[str]:
                         errs.append(f"{where}.{k} must be a string or null")
                 if t.get("kind") == "command" and not t.get("command"):
                     errs.append(f"{where}.command is required when kind is command")
+    commands = prof.get("commands")
+    for name, cmd in commands.items() if isinstance(commands, dict) else []:
+        where = f"commands.{clip(name, 40)}"
+        if not COMMAND_NAME.match(name):
+            errs.append(f"{where}: a command name is a letter then letters, digits, - or _ (at most 40)")
+        elif isinstance(cmd, str):
+            if not cmd.strip() or len(cmd) > MAX_COMMAND:
+                errs.append(f"{where} must be a non-empty command line of at most {MAX_COMMAND} characters")
+            else:
+                try:
+                    if not shlex.split(cmd, posix=True):
+                        errs.append(f"{where} has no words")
+                except ValueError as e:
+                    errs.append(f"{where} can't be split into words like a POSIX shell would: {e}")
+        elif isinstance(cmd, list):
+            if not cmd or len(cmd) > MAX_ARGS or not all(isinstance(x, str) for x in cmd) or not cmd[0].strip() \
+                    or sum(len(x) for x in cmd) > MAX_COMMAND:
+                errs.append(f"{where} as a list must be 1 to {MAX_ARGS} strings (an argv), the first non-empty")
+        else:
+            errs.append(f"{where} must be a command line (string) or an argv (list of strings)")
     models = prof.get("models")
     for role, model in models.items() if isinstance(models, dict) else []:
         if role not in MODEL_ROLES:
@@ -880,7 +1115,8 @@ def brief(prof: dict, path: Path, ident: dict | None = None) -> list[str]:
     if not prof:
         return ["no workflow profile yet"]
     orig = prof
-    confirmed = bool(prof.get("confirmed_at")) and prof.get("confirmed_hash") == settings_hash(prof)
+    state = confirmation(prof)
+    confirmed = state == "confirmed"
     stale = ident is not None and checkout_mismatch(prof, ident)
     push_na = ident is not None and not stale and push_not_in_effect(prof, ident)
     if stale or push_na:
@@ -929,10 +1165,20 @@ def brief(prof: dict, path: Path, ident: dict | None = None) -> list[str]:
     models = prof.get("models")
     if isinstance(models, dict) and models:  # on the deploy line, which is never dropped to fit five
         lines[-1] += " · models: " + ", ".join(f"{r} {clip(models[r], 30)}" for r in sorted(models) if r in MODEL_ROLES)
+    commands = prof.get("commands")
+    if isinstance(commands, dict) and commands:
+        shown = [f"{clip(n, 20)}: {clip(command_text(c), 50)}" for n, c in sorted(commands.items())[:4]]
+        lines.append("commands: " + " · ".join(shown) + (f" · … {len(commands) - 4} more" if len(commands) > 4 else ""))
     mem = prof.get("memory")
     if isinstance(mem, list) and mem:
         lines.append(f"memory: {len(mem)} note{'s' if len(mem) != 1 else ''}")
     lines.append(f"file: {path}" + ("" if confirmed else " (unconfirmed)"))
+    if len(lines) > 5:  # the commands line costs the memory count, never the file line
+        lines = [l for l in lines if not l.startswith("memory: ")]
+    if state == "legacy":
+        lines.insert(0, LEGACY_CONFIRM)
+        if len(lines) > 5:
+            lines = [l for l in lines if not l.startswith("memory: ")]
     if push_na:
         lines.insert(2, PUSH_NA)
         if len(lines) > 5:
@@ -947,9 +1193,40 @@ def brief(prof: dict, path: Path, ident: dict | None = None) -> list[str]:
     return lines[:5]
 
 
+def command_text(cmd) -> str:
+    """A `commands.<name>` value as one line for display."""
+    if isinstance(cmd, list):
+        return shlex.join(str(x) for x in cmd)
+    return str(cmd)
+
+
+def command_argv(cmd) -> list[str] | None:
+    """A `commands.<name>` value as an argv (a string is split like a POSIX shell would), or None."""
+    if isinstance(cmd, str):
+        try:
+            argv = shlex.split(cmd, posix=True)
+        except ValueError:
+            return None
+    elif isinstance(cmd, list) and all(isinstance(x, str) for x in cmd):
+        argv = list(cmd)
+    else:
+        return None
+    return argv if argv and argv[0].strip() else None
+
+
+def activate(data: Path) -> bytes:
+    """Make `data`'s binding key the one `settings_hash` uses in this process (a missing key gives a
+    throwaway one, so nothing counts as confirmed). Also runs the one-time `migrate_legacy`."""
+    global _ACTIVE_KEY
+    migrate_legacy(data)
+    _ACTIVE_KEY = binding_key(data)
+    return _ACTIVE_KEY
+
+
 def snapshot(raw_data: str | None, cwd: Path | None = None) -> tuple[list[str], list[str], Path]:
     """(brief lines, missing facts, profile path) for discover.py. Raises UsageError on a bad --data."""
     data = data_dir(raw_data)
+    activate(data)
     ident = identify(cwd, data)
     path = profile_path(data, ident)
     prof = load(path)
@@ -958,8 +1235,10 @@ def snapshot(raw_data: str | None, cwd: Path | None = None) -> tuple[list[str], 
 
 def load_for(raw_data: str | None, cwd: Path | None = None) -> tuple[dict, Path, bytes | None, bool]:
     """(effective profile, path, file bytes, stale) for etk_run: what may be acted on here.
-    `stale` means the profile was set up for another checkout/remote and its `auto`s were dropped."""
+    `stale` means the profile was set up for another checkout/remote and its `auto`s were dropped.
+    Afterwards `settings_hash(stored)` / `confirmation(stored)` are keyed with this data dir's key."""
     data = data_dir(raw_data)
+    activate(data)
     ident = identify(cwd, data)
     path = profile_path(data, ident)
     raw = read_bytes(path)
@@ -1016,7 +1295,69 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("remember")
     r.add_argument("fact")
     r.add_argument("--source", choices=["user", "detected"], default="user")
+    v = sub.add_parser("verify")
+    v.add_argument("gates", nargs="+", metavar="GATE")
+    v.add_argument("--name", required=True, help="the profile's commands.<name> to run")
+    v.add_argument("--type", default=None, help="the command type to record (default: the name, or other)")
+    v.add_argument("--timeout", default=None)
+    v.add_argument("--run", default=None, metavar="RUN_DIR")
     return ap
+
+
+ETK_SH = Path(__file__).resolve().parent / "etk.sh"
+ETK_RUN = Path(__file__).resolve().parent / "etk_run.py"
+
+
+def verify_argv(prof: dict, ident: dict, data: Path, a, key: bytes | None = None) -> list[str]:
+    """The `etk_run.py exec` argv that runs the confirmed `commands.<name>`; UsageError (with the
+    commands that fix it) when the profile doesn't hold a confirmed one bound to this checkout."""
+    for g in a.gates:
+        if not VERIFY_GATE.match(g):
+            raise UsageError(f"verify: {clip(g, 20)!r} is not a gate (G1 to G7)")
+    name = a.name
+    if not COMMAND_NAME.match(name):
+        raise UsageError(f"verify: --name {clip(name, 40)!r} is not a command name (letters, digits, - or _)")
+    if a.timeout is not None and not VERIFY_TIMEOUT.match(a.timeout):
+        raise UsageError(f"verify: --timeout {clip(a.timeout, 20)!r} is not a duration such as 600, 90s, 10m or 1h")
+    if a.type is not None and not re.match(r"^[a-z]{1,20}$", a.type):
+        raise UsageError(f"verify: --type {clip(a.type, 20)!r} is not a command type")
+    etk = f'sh "{ETK_SH}"'
+    show = f"{etk} profile show --brief --data \"{data}\""
+    confirm = f"{etk} profile confirm --data \"{data}\""
+    cmd = get(prof, f"commands.{name}")
+    if cmd is None:
+        raise UsageError(
+            f"verify: the workflow profile has no commands.{name}. Ask the user which command it is, then run\n"
+            f"  {etk} profile set commands.{name} '\"<command>\"' --data \"{data}\"\n"
+            f"then show them `{show}` and, once they agree,\n  {confirm}")
+    argv = command_argv(cmd)
+    if argv is None:
+        raise UsageError(f"verify: commands.{name} is not a usable command line; fix it with\n"
+                         f"  {etk} profile set commands.{name} '\"<command>\"' --data \"{data}\"\n  then {confirm}")
+    why = confirmation_problem(prof, key)
+    if checkout_mismatch(prof, ident):
+        why = f"{RECONFIRM} ({moved(prof, ident) or 'binding changed'})"
+    if why:
+        raise UsageError(f"verify: commands.{name} ({clip(command_text(cmd), 80)}) is not confirmed: {why}. Show the "
+                         f"user `{show}` and, once they agree that this command may run, run\n  {confirm}")
+    ctype = a.type or (name if name in VERIFY_TYPES else "other")
+    out = [sys.executable, "-X", "utf8", str(ETK_RUN), "exec", *a.gates, "--type", ctype, "--via", f"profile:{name}"]
+    if a.timeout is not None:
+        out += ["--timeout", a.timeout]
+    if a.run is not None:
+        out += ["--run", a.run]
+    return out + ["--", *argv]
+
+
+def run_verify(argv: list[str]) -> int:
+    """Hand over to etk_run.py exec. POSIX: replace this process. Windows has no real exec (os.execv
+    starts a new process and this one exits at once with 0), so wait for it and pass its code on."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if os.name == "nt":
+        return subprocess.run(argv).returncode
+    os.execv(argv[0], argv)
+    return 127  # not reached
 
 
 def report_dropped(dropped: list[str]) -> None:
@@ -1025,8 +1366,58 @@ def report_dropped(dropped: list[str]) -> None:
               "answer them again here")
 
 
+def edit(a, path: Path, ident: dict, store) -> int:
+    """set / unset / confirm / remember, under the profile lock: each reads the file, changes it
+    and saves it before another process may read it."""
+    if a.cmd == "set":
+        base, dropped = adopt(load(path), ident)
+        prof = set_value(base, a.dotted, parse_value(a.value))
+        store(stamp(prof, ident))
+        print(f"set {a.dotted}")
+        report_dropped(dropped)
+    elif a.cmd == "unset":
+        prof, dropped = adopt(load(path), ident)
+        changed = unset_value(prof, a.dotted)
+        was_dropped = any(d.split("=")[0] == a.dotted for d in dropped)
+        if changed or dropped:
+            store(stamp(prof, ident))
+        if changed or was_dropped:
+            print(f"unset {a.dotted}")
+        else:
+            print(f"{a.dotted} was not set", file=sys.stderr)
+        report_dropped([d for d in dropped if d.split("=")[0] != a.dotted])
+    elif a.cmd == "confirm":
+        # What `brief` showed is `effective(...)`: after a checkout change, `auto` values were
+        # hidden, so they must not be rebound and hashed as if the developer had approved them.
+        raw = load(path)
+        prof = stamp(effective(raw, ident) if checkout_mismatch(raw, ident) else raw, ident, rebind=True)
+        prof["confirmed_at"] = prof["updated_at"]
+        prof["confirmed_hash"] = settings_hash(prof)
+        store(prof)
+        print(f"confirmed {path}")
+        if checkout_mismatch(raw, ident):
+            rel = raw.get("release") if isinstance(raw.get("release"), dict) else {}
+            report_dropped([f"release.{k}=auto" for k, v in rel.items() if v == "auto"])
+    elif a.cmd == "remember":
+        fact = clip(a.fact, MAX_FACT)
+        if not fact:
+            raise UsageError("remember needs a non-empty fact")
+        prof = load(path)
+        mem = prof.get("memory") if isinstance(prof.get("memory"), list) else []
+        if any(isinstance(m, dict) and m.get("fact") == fact for m in mem):
+            print(f"already remembered ({len(mem)} note(s))")
+            return 0
+        mem.append({"fact": fact, "source": a.source, "date": dt.date.today().isoformat()})
+        prof["memory"] = mem[-MAX_MEMORY:]
+        # A note grants nothing, so it keeps `updated_at` and doesn't call for a new confirm.
+        store(prof if prof.get("updated_at") else stamp(adopt(prof, ident)[0], ident))
+        print(f"remembered ({len(prof['memory'])} note(s))")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    entry = os.environ.pop("ETK_ENTRY", None)  # set by etk.sh; not passed on to `verify`'s command
     try:
         raw, rest = pop_data(argv)
         a = build_parser().parse_args(rest)
@@ -1034,6 +1425,9 @@ def main(argv: list[str] | None = None) -> int:
         saving = a.cmd in {"set", "unset", "confirm", "remember"}
         ident = identify(None, data)
         ident = keyed(ident, data, create=saving)
+        global _ACTIVE_KEY
+        migrate_legacy(data)
+        _ACTIVE_KEY = binding_key(data)  # created just above when saving
 
         def store(prof: dict) -> None:
             save(path, prof, data)
@@ -1041,6 +1435,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"etk profile: could not store the binding key in {data}: this profile will be stale next time",
                       file=sys.stderr)
         path = profile_path(data, ident)
+        if saving:
+            with profile_lock(path, data):
+                return edit(a, path, ident, store)
+        if a.cmd == "verify":
+            if entry != "verify":
+                raise UsageError("verify runs commands: call it as `etk.sh verify ...`, not `etk.sh profile verify ...`")
+            return run_verify(verify_argv(load(path), ident, data, a))
         if a.cmd == "path":
             print(path)
         elif a.cmd == "detect":
@@ -1056,49 +1457,6 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "missing":
             for m in missing(load(path), ident):
                 print(m)
-        elif a.cmd == "set":
-            base, dropped = adopt(load(path), ident)
-            prof = set_value(base, a.dotted, parse_value(a.value))
-            store(stamp(prof, ident))
-            print(f"set {a.dotted}")
-            report_dropped(dropped)
-        elif a.cmd == "unset":
-            prof, dropped = adopt(load(path), ident)
-            changed = unset_value(prof, a.dotted)
-            was_dropped = any(d.split("=")[0] == a.dotted for d in dropped)
-            if changed or dropped:
-                store(stamp(prof, ident))
-            if changed or was_dropped:
-                print(f"unset {a.dotted}")
-            else:
-                print(f"{a.dotted} was not set", file=sys.stderr)
-            report_dropped([d for d in dropped if d.split("=")[0] != a.dotted])
-        elif a.cmd == "confirm":
-            # What `brief` showed is `effective(...)`: after a checkout change, `auto` values were
-            # hidden, so they must not be rebound and hashed as if the developer had approved them.
-            raw = load(path)
-            prof = stamp(effective(raw, ident) if checkout_mismatch(raw, ident) else raw, ident, rebind=True)
-            prof["confirmed_at"] = prof["updated_at"]
-            prof["confirmed_hash"] = settings_hash(prof)
-            store(prof)
-            print(f"confirmed {path}")
-            if checkout_mismatch(raw, ident):
-                rel = raw.get("release") if isinstance(raw.get("release"), dict) else {}
-                report_dropped([f"release.{k}=auto" for k, v in rel.items() if v == "auto"])
-        elif a.cmd == "remember":
-            fact = clip(a.fact, MAX_FACT)
-            if not fact:
-                raise UsageError("remember needs a non-empty fact")
-            prof = load(path)
-            mem = prof.get("memory") if isinstance(prof.get("memory"), list) else []
-            if any(isinstance(m, dict) and m.get("fact") == fact for m in mem):
-                print(f"already remembered ({len(mem)} note(s))")
-                return 0
-            mem.append({"fact": fact, "source": a.source, "date": dt.date.today().isoformat()})
-            prof["memory"] = mem[-MAX_MEMORY:]
-            # A note grants nothing, so it keeps `updated_at` and doesn't call for a new confirm.
-            store(prof if prof.get("updated_at") else stamp(adopt(prof, ident)[0], ident))
-            print(f"remembered ({len(prof['memory'])} note(s))")
         return 0
     except UsageError as e:
         print(f"etk profile: {e}", file=sys.stderr)

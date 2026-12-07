@@ -25,6 +25,8 @@ def load(name, path):
 
 
 etk_run = load("_t_etk_run_auth", ETK)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ledger_release import data_dir, store  # noqa: E402  (also points ETK_KEY_FILE at a throwaway key)
 
 
 class Repo(unittest.TestCase):
@@ -33,8 +35,7 @@ class Repo(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name) / "repo"
         self.dir.mkdir()
-        self.data = Path(tmp.name) / "plugins" / "data" / "etk"
-        self.data.mkdir(parents=True)
+        self.data = data_dir(self)
         self.git("init", "-q", "-b", "main")
         self.git("commit", "-q", "--allow-empty", "-m", "init")
         self.git("remote", "add", "origin", "https://github.com/victim/prod.git")
@@ -219,12 +220,13 @@ class QuoteRelevanceTests(Repo):
         self.assertEqual(self.authorize(run, "push", "push it").returncode, 0)
         led = self.ledger(run)
         led["authorizations"][0]["quote"] = "Bạn tự làm toàn bộ"
-        (run / "gates.json").write_text(json.dumps(led))
+        store(run / "gates.json", led)
         r = self.etk("check", str(run))
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_documented_authorize_examples_still_succeed(self):
         self.profile("set", "release.push", "auto")
+        self.profile("set", "release.integrate", "pr")  # ship.md authorizes push and pr from the profile at once
         self.profile("confirm")
         run = self.init()
         seen = []
@@ -250,7 +252,8 @@ class DefaultBranchStopTests(Repo):
     def ready(self, task, *scope):
         run = self.init(task, *[x for s in scope for x in ("--scope", s)])
         led = self.ledger(run)
-        led["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met"}]
+        led["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met",
+                                       "evidence": "discount.test.js: 10% off, 4 passed"}]
         for g in led["gates"]:
             led["gates"][g] = {"status": "PASS", "evidence": "checked carefully with evidence", "commands": []}
         for g in ("G3", "G4"):
@@ -258,7 +261,7 @@ class DefaultBranchStopTests(Repo):
         led["gates"]["G4"]["commands"].append({"cmd": "curl :3000", "exit_code": 0, "type": "runtime",
                                                "recorded_by": "exec"})
         led["gates"]["G7"] = {"status": "NOT_RUN", "evidence": "", "commands": []}
-        (run / "gates.json").write_text(json.dumps(led))
+        store(run / "gates.json", led)
         return run
 
     def preflight(self, run, action="push", *extra):
@@ -349,7 +352,7 @@ class DefaultBranchStopTests(Repo):
         led = self.ledger(run)  # a ledger written by hand gets no further than the write-time rules
         led["authorizations"].append({"action": "push", "target": "main", "source": "answer", "quote": "hold on",
                                       "question": "Push to main?", "granted_at": led["created"]})
-        (run / "gates.json").write_text(json.dumps(led))
+        store(run / "gates.json", led)
         self.assertEqual(self.preflight(run).returncode, 1)
 
     def test_a_prompt_naming_the_default_branch_for_that_target_lets_the_push_through(self):
@@ -373,7 +376,8 @@ class DefaultBranchStopTests(Repo):
         run = self.ready("Add the export and open a PR")
         self.authorize(run, "push", "push it when green")
         self.authorize(run, "commit", "commit it")
-        self.assertEqual(self.preflight(run, "commit").returncode, 0, self.preflight(run, "commit").stdout)
+        self.assertEqual(self.preflight(run, "commit").returncode, 2)  # preflight is for push and pr only
+        self.assertEqual(self.etk("ready", str(run)).returncode, 0)
         self.git("checkout", "-q", "-b", "feat/export")
         self.assertEqual(self.preflight(run).returncode, 0, self.preflight(run).stdout)
         # on a feature branch, a push authorized for the default branch is still a push to it

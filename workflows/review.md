@@ -29,9 +29,9 @@ their findings are real before they reach the user.
    browser actually ran). Everything else stays `NOT_RUN`. Outcome: `COMPLETE` means the
    review is done and nothing critical/high is open; open medium and low findings are fine
    as long as they are in the report. `INCOMPLETE` means changes are requested (open
-   critical/high findings). Run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" run check` and
-   fix the ledger until it passes before you report.
-6. **Report:** verdict, findings table sorted by severity (from `etk.sh run render`), what
+   critical/high findings). End the run with `run close --outcome …` (it runs the final
+   check and prints the tables; with `--fix`, close after the fix loop instead).
+6. **Report:** verdict, findings table sorted by severity (from `run close`), what
    was and wasn't checked, and the hardening proposals (which check would stop each class
    of problem next time). Use the user's language.
 
@@ -39,5 +39,5 @@ their findings are real before they reach the user.
 
 Only if `--fix` is in the arguments: after reporting, send confirmed critical/high/medium
 findings to `engineering-team:developer` and run the loop from
-`${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` (fresh reviewer verifies, max 3 cycles).
-Without `--fix`, don't change any files.
+`${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` (fresh reviewer verifies, max 3 cycles),
+then `run close` and a short follow-up report. Without `--fix`, don't change any files.

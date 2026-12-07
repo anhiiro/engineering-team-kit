@@ -27,11 +27,11 @@ and then works through it without checking in.
 | Phase | What happens |
 |---|---|
 | intake | Load your profile (and ask what's missing, once, unless `init` already did), size the task, open the ledger, note the permissions your request already gives |
-| implement | Same as `workflows/build.md`, `fix.md` or `improve-ui.md`: a developer agent for anything beyond a tiny change |
+| implement | Same as `workflows/build.md`, `fix.md` or `improve-ui.md`: the Lead itself for tiny and standard changes, developer agents for large or risk-tagged ones |
 | review, test | A fresh reviewer and QA run the review loop until gates G1–G6 pass, or `max_cycles` is reached |
 | release | Commit only this run's files, push the current branch, open a PR or merge, tag |
 | deploy | Run the target you named, then its verify step |
-| report | Gates, what shipped (with SHAs and URLs), and what was left for you, and why |
+| report | `run close` (final check, tables, optional lessons), then gates, what shipped (with SHAs and URLs), and what was left for you, and why |
 
 The run stops before the next outward step on INCOMPLETE or BLOCKED, when the cycle cap
 is hit, or when a hook, CI or deploy fails. Nothing is pushed while gates are failing.
@@ -55,7 +55,8 @@ Either way, Claude detects what it can: git or SVN, the host
 and its CLI, the default branch, your commit style and language, commit tooling, and
 deploy candidates. It then asks only the rest, in at most two short rounds of
 questions: branch model, commit and push automatically or ask, PR or direct merge, merge method,
-wait for CI, and deploy targets. If you don't describe a deploy, deploy is skipped.
+wait for CI, deploy targets, and the test, lint and typecheck commands to trust
+(`commands.*`, run by `etk.sh verify`). If you don't describe a deploy, deploy is skipped.
 
 `init` also asks for a few notes that the profile has no field for (docs language, how
 many subagents at once, words that must never appear in commits). The commit language is a

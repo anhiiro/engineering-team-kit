@@ -1,8 +1,8 @@
 # Final report template
 
 Reply in the language the user wrote the request in. Keep it short. The user should be
-able to tell in ten seconds whether it's done and what to check. Paste the output of
-`etk_run.py render` for the tables rather than retyping them.
+able to tell in ten seconds whether it's done and what to check. Paste the tables `run close`
+printed (or `run render`) rather than retyping them.
 
 ```markdown
 ## <Goal in one line>: <COMPLETE | INCOMPLETE | BLOCKED>

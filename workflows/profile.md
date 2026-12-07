@@ -5,7 +5,7 @@ It lives in the plugin's data folder (`DATA`), outside every repository, so it c
 committed. Only the Lead uses it. Subagents never read it, write it, or act on it.
 
 All commands below take `--data DATA`, the literal path on the "Plugin data dir" line of the
-skill you are running. `profile` is short for `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile`.
+skill you are running; `profile` refuses any other directory. `profile` is short for `sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile`.
 
 ## When to read this file
 
@@ -43,9 +43,16 @@ itself. Build and fix don't onboard. When you do, add this line to the first que
      don't know or don't say, use `deploy.none: true`.
    - **Commit style**: only when there is no commit tooling and history is mixed. Recommend
      Conventional Commits.
+   - **Test commands** (`commands.test`, `commands.lint`, `commands.typecheck`): one question
+     for the unset ones that discover declared (package scripts, CI), the detected command as
+     the `(Recommended)` answer. These are what `etk.sh verify --name <name>` runs without a
+     permission prompt, so save only what the user accepts.
 3. Save every answer with `profile set <path> '<json>' --data …`, for example
-   `profile set release.integrate '"pr"' --data …`. Then show the user
-   `profile show --brief --data …` and run `profile confirm --data …`.
+   `profile set release.integrate '"pr"' --data …` or
+   `profile set commands.test '"npm test"' --data …`. Then show the user
+   `profile show --brief --data …` and run `profile confirm --data …`. `confirm` is
+   deliberately not pre-approved: Claude Code asks for permission, and that click is the
+   user's confirmation. A profile confirmed by an older version is upgraded on its own; nothing to ask.
 
 ## Changing it later
 

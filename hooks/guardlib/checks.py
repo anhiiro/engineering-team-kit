@@ -1,48 +1,109 @@
 """The guard's checks: what each program may do for each role."""
 from __future__ import annotations
 
-import fnmatch
-import glob
-import itertools
 import json
 import os
 import re
-import shlex
-import signal
-import subprocess
-import sys
-import tempfile
-from typing import Any
 
 from guardlib.rules import *  # noqa: F401,F403
 from guardlib.shell import *  # noqa: F401,F403
+from guardlib.shell import _REAL, _fold
+
+# Per-invocation memos (decide() clears them): one tool call asks git the same question once.
+_GIT: dict = {}
+_PROTECTED: dict = {}
+# Links (`ln -s SRC DEST`) made earlier in the command being checked: DEST -> SRC.
+_LINKS: dict = {}
+# The top-level command being checked (what a shell write of `.npmrc` puts in it is somewhere in here).
+_COMMAND: list = [None]
 
 
-def untracked_secrets(cwd: str) -> list[str]:
+def reset_caches() -> None:
+    _GIT.clear()
+    _PROTECTED.clear()
+    _LINKS.clear()
+    _COMMAND[0] = None
+    _REAL.clear()
+    _TOOL_HOME.clear()
+    _PATH_DIRS.clear()
+
+
+def git_run(args: list[str], cwd: str | None, timeout: int = 5) -> tuple[int, str]:
+    """(exit code, stdout) of `git ARGS` in cwd, asked once per tool call. Raises OSError or
+    subprocess.TimeoutExpired when git can't be run."""
+    key = (tuple(args), cwd)
+    if key not in _GIT:
+        import subprocess
+        r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+        _GIT[key] = (r.returncode, r.stdout)
+    return _GIT[key]
+
+
+def project_root(cwd: str) -> str:
+    """The project the call works in: the git work tree that holds cwd (found the way git finds it, by the
+    nearest `.git` above, without starting git), else $CLAUDE_PROJECT_DIR when cwd is inside it, else cwd.
+    A work tree at the home folder or a drive root (a dotfiles repository) is not taken as the project."""
+    home = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    d = os.path.abspath(cwd)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            if os.path.normcase(os.path.realpath(d)) != home and os.path.dirname(d) != d:
+                return d
+            break
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    env = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    if os.path.isabs(env) and inside(cwd, env) and os.path.normcase(os.path.realpath(env)) != home:
+        return env
+    return cwd
+
+
+def staged_by_add(rest: list[str], cur: str | None) -> list[str]:
+    """Files `git add REST` would stage, from `git add --dry-run` with the same arguments."""
+    import subprocess
+    if cur is None:
+        raise Blocked("`git add` of a folder, a pattern or everything runs after a `cd` that can't be resolved, "
+                      "so the untracked files it would stage can't be listed; add paths explicitly")
     try:
-        out = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=cwd,
-                             capture_output=True, text=True, timeout=5).stdout
+        _, out = git_run(["add", "--dry-run", *rest], cur, timeout=6)
     except (OSError, subprocess.TimeoutExpired):
-        raise Blocked("couldn't list untracked files to look for secrets (git failed or timed out); "
-                      "add paths explicitly")
-    return [f for f in out.splitlines() if is_secret(f)]
+        raise Blocked("couldn't list the untracked files `git add` would stage to look for secrets (git failed or "
+                      "timed out); add paths explicitly")
+    files = []
+    for line in out.splitlines():
+        m = re.match(r"^add '(.*)'$", line)
+        if m:
+            files.append(m.group(1))
+    return files
 
 
-def is_ref(name: str, cwd: str) -> bool:
+def is_ref(name: str, cwd: str | None) -> bool:
+    import subprocess
     if name == "-":
         return True
-    for cmd in (["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
-                ["git", "for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/*/{name}"]):
+    for cmd in (["rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
+                ["for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/*/{name}"]):
         try:
-            out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=5)
+            code, out = git_run(cmd, cwd)
         except (OSError, subprocess.TimeoutExpired):
             return False
-        if out.returncode == 0 and out.stdout.strip():
+        if code == 0 and out.strip():
             return True
     return False
 
 
-def check_checkout(rest: list[str], cwd: str) -> None:
+def branch_exists(name: str, cwd: str | None) -> bool:
+    import subprocess
+    try:
+        return git_run(["rev-parse", "--verify", "--quiet", f"refs/heads/{name}"], cwd)[0] == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # can't tell: assume it does
+
+
+def check_checkout(rest: list[str], cwd: str | None) -> None:
     """Only switching branches or creating one is safe; anything with a path overwrites files."""
     flags = [a for a in rest if a.startswith("-") and a != "-"]
     operands = [a for a in rest if not a.startswith("-") or a == "-"]
@@ -51,6 +112,9 @@ def check_checkout(rest: list[str], cwd: str) -> None:
     if "-b" in flags or "-B" in flags:
         if len(operands) > 2:
             raise Blocked("`git checkout -b NAME` takes a branch name and an optional start point only")
+        if "-B" in flags and operands and branch_exists(operands[0], cwd):
+            raise Blocked(f"`git checkout -B {operands[0]}` resets an existing branch and can lose commits; "
+                          f"use `-b` with a new name")
         return
     if len(operands) > 1 or (operands and not is_ref(operands[0], cwd)):
         raise Blocked("`git checkout` of anything but a single branch or commit overwrites files; "
@@ -88,27 +152,106 @@ def git_config_writes(rest: list[str]) -> list[str] | None:
     return words[:1]
 
 
-def check_git(args: list[str], cwd: str, cur: str | None) -> None:
-    root = cwd
-    i = 0
+def git_split(args: list[str]) -> tuple[list[tuple[str, str | None]], int]:
+    """git's global options as (name, value) pairs, and the index of the subcommand. git doesn't
+    abbreviate these, so an option it doesn't list is an error there and can't be followed here."""
+    globs, i = [], 0
     while i < len(args) and args[i].startswith("-"):
-        if args[i] == "-C" and i + 1 < len(args):
-            cur = absjoin(args[i + 1], cur)
-        i += 2 if args[i] in GIT_GLOBAL_WITH_ARG else 1
-    cwd = cur or cwd
+        a = args[i]
+        name = a.split("=", 1)[0]
+        if a in GIT_GLOBAL_WITH_ARG:
+            globs.append((a, args[i + 1] if i + 1 < len(args) else None))
+            i += 2
+        elif name.startswith("--") and "=" in a and (name in GIT_GLOBAL_WITH_ARG or name in {"--exec-path", "--list-cmds"}):
+            globs.append((name, a.split("=", 1)[1]))
+            i += 1
+        elif a in GIT_GLOBAL_FLAGS:
+            globs.append((a, None))
+            i += 1
+        else:
+            raise Blocked(f"`git {a}` is a global option the guard doesn't know, so it can't tell which subcommand "
+                          f"runs")
+    return globs, i
+
+
+def git_operands(rest: list[str], takes_value: set) -> list[str]:
+    """Words that aren't options or option values (`-m MSG`, `-am MSG`, `--message=MSG`)."""
+    out, i = [], 0
+    while i < len(rest):
+        w = rest[i]
+        if w == "--":
+            out += rest[i + 1:]
+            break
+        if w.startswith("-") and w != "-":
+            clustered = not w.startswith("--") and len(w) > 2 and f"-{w[-1]}" in takes_value and w[1:-1].isalpha()
+            i += 2 if w in takes_value or clustered else 1
+            continue
+        out.append(w)
+        i += 1
+    return out
+
+
+def long_opt(rest: list[str], *names: str) -> bool:
+    """One of these options is given, exactly or by a unique prefix as git accepts (`--har` is `--hard`)."""
+    for w in rest:
+        if w == "--":
+            break
+        given = w.split("=", 1)[0]
+        for name in names:
+            if given == name or (name.startswith("--") and given.startswith("--") and len(given) > 2
+                                 and name.startswith(given)):
+                return True
+    return False
+
+
+GIT_COMMIT_VALUE = {"-m", "--message", "-F", "--file", "--author", "-t", "--template", "-C", "--reuse-message", "-c",
+                    "--reedit-message", "--fixup", "--squash", "--date", "--trailer", "--cleanup",
+                    "--pathspec-from-file"}
+GIT_ADD_VALUE = {"--chmod", "--pathspec-from-file"}
+
+
+def check_git(args: list[str], root: str, cur: str | None, role: str = "developer", depth: int = 0,
+              appended: bool = False) -> None:
+    globs, i = git_split(args)
+    for opt, val in globs:
+        if opt in {"-c", "--config-env"} and val is not None and GIT_CONFIG_GUARDED.match(val.split("=", 1)[0]):
+            raise Blocked(f"`git {opt} {val}` sets an alias, remote, hook or another setting that decides what git "
+                          f"runs or where it pushes; that's the Lead's call")
+        if opt == "--exec-path" and val is not None:
+            raise Blocked("`git --exec-path=DIR` runs git's programs from another folder; can't be checked")
+        if opt == "-C" and val is not None:
+            cur = absjoin(val, cur)
     if i >= len(args):
+        if appended:
+            raise Blocked("`xargs git` takes its subcommand from its input, so it can't be checked; "
+                          "spell the git command out")
         return
     sub, rest = args[i], args[i + 1:]
-    flags = set(rest)
+    if appended and not re.fullmatch(r"[a-z][a-z0-9-]*", sub):
+        raise Blocked(f"`git {sub}` gets its subcommand filled in at run time; can't be checked")
 
     def has(*names: str) -> bool:
-        return any(n in flags for n in names)
+        return long_opt(rest, *names)
 
     def short(letter: str) -> bool:
         return any(re.match(rf"^-[a-zA-Z]*{letter}", w) and not w.startswith("--") for w in rest)
 
-    if sub == "push":
+    words = git_operands(rest, set())
+    if sub in {"push", "send-pack", "http-push"} or (sub == "svn" and words[:1] in (["dcommit"], ["set-tree"])) \
+            or (sub == "subtree" and "push" in words) or (sub == "p4" and words[:1] == ["submit"]):
         raise Blocked("pushing is up to the user; leave commits local")
+    if sub == "submodule" and "foreach" in rest:
+        k = rest.index("foreach") + 1
+        while k < len(rest) and rest[k] in {"--recursive", "-q", "--quiet"}:
+            k += 1
+        if k >= len(rest):
+            return
+        check_bash(" ".join(rest[k:]), root, role, depth + 1, None)  # runs in each submodule, through a shell
+    if sub == "bisect" and "run" in rest:
+        inner, outputs, assigns = program_ex(rest[rest.index("run") + 1:])
+        check_words(inner, root, role, depth + 1, cur, None, outputs, assigns=assigns)
+    if sub == "submodule" and words[:1] == ["set-url"]:
+        raise Blocked("`git submodule set-url` changes where the submodule pushes; leave remotes to the Lead")
     if sub == "config":
         names = git_config_writes(rest)
         if names is not None and any(n == "" or GIT_CONFIG_GUARDED.match(n) for n in names):
@@ -128,35 +271,51 @@ def check_git(args: list[str], cwd: str, cur: str | None) -> None:
         if short("r") or short("f") or has("--force") or any(w in broad for w in rest):
             raise Blocked("`git rm` with -r/-f or a broad pathspec deletes work from the tree")
     if sub == "checkout":
-        check_checkout(rest, cwd)
+        check_checkout(rest, cur)
     if sub in {"rm", "mv", "restore", "apply", "checkout"}:
         for w in rest:
             if not w.startswith("-"):
                 check_protected(w, root, cur)
-    if sub == "restore" and not (has("--staged", "-S") and not has("--worktree", "-W")):
+    if sub == "restore" and not (has("--staged") or short("S")) or (sub == "restore" and (has("--worktree") or short("W"))):
         raise Blocked("git restore discards uncommitted changes")
-    if sub == "switch" and has("-f", "--force", "--discard-changes"):
+    if sub == "switch" and (has("--force", "--discard-changes") or short("f")):
         raise Blocked("switch --force discards uncommitted changes")
+    if sub == "switch" and (has("--force-create") or short("C")):
+        raise Blocked("`git switch -C` resets an existing branch and can lose commits; use `-c` with a new name")
+    if sub == "checkout-index" and (has("--force") or short("f")):
+        raise Blocked("`git checkout-index -f` overwrites files in the working tree")
+    if sub == "read-tree" and (short("u") or has("--reset")):
+        raise Blocked("`git read-tree -u/--reset` overwrites the working tree or the index")
     if sub == "stash" and not (rest and rest[0] in {"list", "show"}):
         raise Blocked("git stash rewrites the working tree the user is using; use a temporary worktree")
-    if sub == "branch" and (has("-D") or (has("-d", "--delete") and has("-f", "--force"))):
-        raise Blocked("force-deleting a branch can lose commits; leave cleanup to the Lead")
-    if sub == "worktree" and rest[:1] == ["remove"] and has("-f", "--force"):
+    if sub == "branch" and (short("D") or short("M") or short("C") or short("f") or has("--force")
+                            or (short("d") and short("f"))):
+        raise Blocked("force-deleting, force-moving or resetting a branch can lose commits; leave it to the Lead")
+    if sub == "worktree" and rest[:1] == ["remove"] and (has("--force") or short("f")):
         raise Blocked("force-removing a worktree discards its changes; leave cleanup to the Lead")
     if sub == "rebase":
         raise Blocked("history rewrites are the Lead's call, not a subagent's")
     if sub == "commit" and has("--amend"):
         raise Blocked("amending rewrites history; make a new commit")
-    if sub in {"filter-branch", "filter-repo"} or (sub == "update-ref" and has("-d")):
-        raise Blocked("history rewrites are not allowed here")
-    if sub in {"add", "commit"}:
-        for w in rest:
-            if not w.startswith("-") and is_secret(w):
+    if sub in {"filter-branch", "filter-repo", "update-ref", "replace"}:
+        raise Blocked("rewriting or moving refs directly is not allowed here; use ordinary commits and branches")
+    if sub == "commit":
+        for w in git_operands(rest, GIT_COMMIT_VALUE):
+            if is_secret(w, cur):
                 raise Blocked(f"`{w}` looks like a secret file and must not be committed")
-        if sub == "add" and (has("-A", "--all", ".") or short("A")):
-            secrets = untracked_secrets(cwd)
+    if sub == "add":
+        ops = git_operands(rest, GIT_ADD_VALUE)
+        for w in ops:
+            if is_secret(w, cur):
+                raise Blocked(f"`{w}` looks like a secret file and must not be committed")
+        broad = has("--all", "--force", "--no-ignore-removal") or short("A") or short("f") or not ops or any(
+            w in {".", "./", ":/", ":"} or w.startswith(":") or re.search(r"[*?\[]", w)
+            or (absjoin(w, cur) is not None and os.path.isdir(absjoin(w, cur))) for w in ops)
+        if broad:
+            secrets = [f for f in staged_by_add(rest, cur) if is_secret(f, cur)]
             if secrets:
-                raise Blocked(f"`git add -A/.` would stage secret-looking files {secrets[:3]}; add paths explicitly")
+                raise Blocked(f"`git add` would stage secret-looking untracked files {secrets[:3]}; add paths "
+                              f"explicitly")
 
 
 def git_dir_path(path: str, cur: str | None) -> bool:
@@ -165,9 +324,9 @@ def git_dir_path(path: str, cur: str | None) -> bool:
         return True
     if cur is None:
         return False
+    import subprocess
     try:
-        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=cur, capture_output=True,
-                             text=True, timeout=5).stdout.strip()
+        out = git_run(["rev-parse", "--git-common-dir"], cur)[1].strip()  # once per directory, not per operand
     except (OSError, subprocess.TimeoutExpired):
         return False
     return bool(out) and inside(absjoin(path, cur), os.path.join(cur, out))
@@ -217,8 +376,9 @@ def gh_api_mutates(args: list[str]) -> bool:
         elif a.startswith("--method="):
             method = a.split("=", 1)[1]
         elif a.startswith("-X") and len(a) > 2:
-            method = a[2:]
-        elif a in {"-f", "-F", "--field", "--raw-field", "--input"} or a.startswith(("-f", "-F")) and "=" in a:
+            method = a[2:].lstrip("=")
+        elif a in {"-f", "-F", "--field", "--raw-field", "--input"} \
+                or a.startswith(("--field=", "--raw-field=", "--input=", "-f", "-F")):
             fields = True
     mutating = (method or "").upper() in {"POST", "PUT", "PATCH", "DELETE"} or (method is None and fields)
     if mutating and "graphql" in args:
@@ -226,29 +386,108 @@ def gh_api_mutates(args: list[str]) -> bool:
     return mutating
 
 
-def check_deploy(words: list[str]) -> None:
-    """Publishing, deploys, infra changes: judged on the real tool, after its global options."""
+def http_mutates(tool: str, args: list[str]) -> bool:
+    """A curl/wget/httpie call that sends a change (a write method or a body)."""
+    if tool == "curl":
+        for i, a in enumerate(args):
+            method = args[i + 1] if a in {"-X", "--request"} and i + 1 < len(args) else (
+                a.split("=", 1)[1] if a.startswith("--request=") else a[2:] if a.startswith("-X") and len(a) > 2 else None)
+            if method and method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                return True
+            if a in {"-d", "-F", "-T", "--form", "--json", "--upload-file"} or a.startswith(
+                    ("--data", "--form", "--json", "--upload-file")) or re.match(r"^-[a-zA-Z]*[dFT]", a):
+                return True
+        return False
+    if tool == "wget":
+        return any(a.startswith(("--method", "--post-data", "--post-file", "--body-data", "--body-file"))
+                   and not re.match(r"^--method=(get|head)$", a, re.I) for a in args)
+    pos = [a for a in args if not a.startswith("-")]
+    if pos and pos[0].upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        return True
+    return any(re.match(r"^[^=:/]+(:=|=|@)", a) and "==" not in a for a in pos[1:]) or any(
+        a.startswith(("--raw", "-f", "--form", "--multipart")) for a in args)
+
+
+def deploy_words(args: list[str], takes_value: set) -> list[str]:
+    """The words that aren't options or known option values, up to `--`."""
+    if "--" in args:
+        args = args[:args.index("--")]
+    return positionals(args, takes_value)
+
+
+def contains_seq(words: list[str], seq: tuple) -> bool:
+    n = len(seq)
+    return any(tuple(words[k:k + n]) == seq for k in range(len(words) - n + 1))
+
+
+def dry_run(args: list[str]) -> bool:
+    return any(a == "--dry-run" or re.fullmatch(r"--dry-run=(client|server|true)", a) for a in args)
+
+
+def check_deploy(words: list[str], seg: Seg | None = None) -> None:
+    """Publishing, deploys, infra changes, merges and data loss on servers: judged on the real tool."""
     starts = [words]
     if prog_name(words[0]) in RUNNERS:  # npx vercel, pnpm dlx x, python -m twine, ...
         starts += [words[k:] for k in range(1, len(words))]
     for w in starts:
         tool = prog_name(w[0]).lower()
         args = w[1:]
-        if tool in {"psql", "mysql", "sqlite3", "mongosh"} and SQL_DESTRUCTIVE.search(" ".join(args)):
-            raise Blocked("destructive SQL needs explicit user approval")
-        if tool in {"vercel", "netlify"}:
+        if tool in SQL_CLIENTS:
+            text = " ".join(args) + ("\n".join(seg.herestrings + [b for b, _ in seg.heredocs]) if seg else "")
+            if SQL_DESTRUCTIVE.search(text):
+                raise Blocked("SQL that changes or drops data on a database server needs explicit user approval")
+        if tool == "vercel":
+            pos = deploy_words(args, {"--scope", "--token", "-t", "--cwd", "-A", "--local-config", "-S", "-e",
+                                      "--env", "-b", "--build-env", "-m", "--meta", "--regions", "-T", "--team"})
+            safe = {"dev", "build", "env", "login", "logout", "link", "logs", "inspect", "pull", "ls", "list",
+                    "whoami", "help", "domains", "dns", "certs", "secrets", "teams", "switch", "projects", "project",
+                    "git", "init", "bisect", "telemetry", "integration", "rollback-status"}
             prod = any(a in {"--prod", "--production"} or a.startswith("--prod=") for a in args)
-            if prod or (tool == "netlify" and positionals(args, set())[:1] == ["deploy"] and "-p" in args):
-                raise Blocked("deploys need explicit user approval")
-        if tool == "gh" and positionals(args, {"-R", "--repo"})[:1] == ["api"] and gh_api_mutates(args):
-            raise Blocked("`gh api` calls that change things (merge, release, delete) need explicit user approval")
+            info = args and all(a in {"--version", "-v", "--help", "-h"} for a in args)
+            if not info and (prod or not pos or pos[0] not in safe):
+                raise Blocked("`vercel` deploys (with no subcommand, `deploy`, `promote`, a folder); "
+                              "deploys need explicit user approval")
+        if tool in {"gh", "glab"} and "api" in deploy_words(args, {"-R", "--repo"})[:1] and gh_api_mutates(args):
+            raise Blocked(f"`{tool} api` calls that change things (merge, release, delete) need explicit user approval")
+        if tool in HTTP_CLIENTS and any(CODE_HOST_API.search(a) for a in args) and http_mutates(tool, args):
+            raise Blocked("changing things through a code host's API (merges, releases, refs) needs explicit user "
+                          "approval")
+        if tool == "gh" and contains_seq(deploy_words(args, {"-R", "--repo"}), ("pr", "review")) \
+                and any(a in {"--approve", "-a"} for a in args):
+            raise Blocked("approving a pull request is the user's call")
+        if tool == "aws":
+            pos = deploy_words(args, {"--profile", "--region", "--output", "--endpoint-url", "--query", "--cli-input-json"})
+            if pos[:1] == ["s3"] and pos[1:2] and (pos[1] in {"rm", "rb"} or (
+                    pos[1] in {"sync", "cp", "mv"} and pos[-1].lower().startswith("s3://"))):
+                raise Blocked("writing to S3 needs explicit user approval")
+            if any(p == "deploy" or re.match(r"^(update|delete|put|create|terminate)-", p) for p in pos[1:]):
+                raise Blocked("changing cloud resources needs explicit user approval")
+        if tool in SCRIPT_RUNNERS:
+            pos = deploy_words(args, PKG_OPTS)
+            name = pos[1] if pos[:1] and pos[0] in SCRIPT_RUNNERS[tool] and len(pos) > 1 else (
+                pos[0] if pos and tool != "npm" and pos[0] not in PKG_BUILTINS else None)
+            if name and deploy_name(name):
+                raise Blocked(f"`{tool} run {name}` looks like a deploy/release script; that needs explicit user "
+                              f"approval")
+        if tool in TASK_RUNNERS:
+            targets = [p for p in deploy_words(args, TASK_OPTS) if "=" not in p]
+            hit = next((t for t in targets if deploy_name(t)
+                        or (tool in {"gradle", "gradlew"} and re.search(r"(^|:)publish", t))), None)
+            if hit:
+                raise Blocked(f"`{tool} {hit}` looks like a deploy/release target; that needs explicit user approval")
         spec = DEPLOY_TOOLS.get(tool)
-        if spec:
-            pos = positionals(args, spec[0])
-            if any(tuple(pos[:len(sub)]) == sub for sub in spec[1]):
+        if not spec:
+            continue
+        pos = deploy_words(args, spec[0])
+        if tool in {"docker", "podman"}:
+            inner = next((k for k, p in enumerate(pos) if p in DOCKER_INNER), len(pos))
+            pos = pos[:inner]  # what follows `docker run IMAGE` is the container's command
+            if any(p == "build" for p in pos) and any(a == "--push" or re.search(r"type=registry", a) for a in args):
                 raise Blocked(spec[2])
-            if tool == "docker" and pos[:1] == ["buildx"] and "--push" in args:
-                raise Blocked(spec[2])
+        if tool in {"kubectl", "helm"} and dry_run(args):
+            continue
+        if any(contains_seq(pos, sub) for sub in spec[1]):
+            raise Blocked(spec[2])
 
 
 def write_operands(prog: str, args: list[str]) -> list[str]:
@@ -425,7 +664,7 @@ def posix_view(path: str) -> str:
 def shell_input(prog: str, args: list[str], cur: str | None) -> tuple[str, str | None]:
     """Where a shell gets its commands: ("script", text) for -c, ("stdin", None), or ("file", None)."""
     if prog in {"source", "."}:
-        if args[:1] and reads_stdin(args[0], cur):
+        if args[:1] and (reads_stdin(args[0], cur) or args[0].startswith(("<(", ">("))):
             return "stdin", None
         return "file", args[0] if args else None
     i, c_flag, s_flag = 0, False, False
@@ -453,8 +692,8 @@ def shell_input(prog: str, args: list[str], cur: str | None) -> tuple[str, str |
         if not operands:
             raise Blocked(f"`{prog} -c` without a script can't be checked")
         return "script", operands[0]
-    if s_flag or not operands or reads_stdin(operands[0], cur):
-        return "stdin", None
+    if s_flag or not operands or reads_stdin(operands[0], cur) or operands[0].startswith(("<(", ">(")):
+        return "stdin", None  # `bash <(...)` reads its script from a pipe
     return "file", operands[0]
 
 
@@ -486,7 +725,13 @@ def check_find(args: list[str], root: str, role: str, depth: int, cur: str | Non
 
 
 def load_protected(root: str) -> list[str]:
-    """`protected_paths` from <cwd>/.claude/engineering-team.json (a missing or unreadable file protects nothing)."""
+    """`protected_paths` from <root>/.claude/engineering-team.json (a missing or unreadable file protects nothing)."""
+    if root not in _PROTECTED:
+        _PROTECTED[root] = _read_protected(root)
+    return _PROTECTED[root]
+
+
+def _read_protected(root: str) -> list[str]:
     try:
         with open(os.path.join(root, ".claude", "engineering-team.json"), encoding="utf-8") as f:
             value = json.load(f).get("protected_paths")
@@ -564,6 +809,25 @@ def in_plugin_data(path: str, cur: str | None) -> bool:
     return inside(absjoin(p, cur), data)
 
 
+_TOOL_HOME: dict = {}
+
+
+def tool_home_dirs(home: str) -> tuple[str, list[str], set]:
+    """(home, guarded folders, PATH folders under home), resolved once per tool call."""
+    if home not in _TOOL_HOME:
+        h = os.path.realpath(home).lower()
+        whole = [os.path.join(h, os.path.normpath(d.lower())) for d in TOOL_HOME_DIRS]  # nothing in these is a subagent's
+        for var in ("PYENV_ROOT", "UV_PYTHON_INSTALL_DIR", "CLAUDE_CONFIG_DIR"):
+            v = os.environ.get(var, "")
+            if os.path.isabs(v):
+                whole.append(os.path.realpath(v).lower())
+        # Folders on PATH under HOME (`~/.local/bin`): only an interpreter name there can hijack the hook.
+        on_path = {os.path.realpath(x).lower() for x in os.environ.get("PATH", "").split(os.pathsep)
+                   if os.path.isabs(x)} | {os.path.join(h, ".local", "bin")}
+        _TOOL_HOME[home] = (h, whole, {d for d in on_path if d.startswith(h + os.sep)})
+    return _TOOL_HOME[home]
+
+
 def in_tool_home(path: str, cur: str | None) -> bool:
     """User-level files that decide what runs for the Lead and for this hook: Claude Code's own
     config (`~/.claude`, `~/.claude.json`, $CLAUDE_CONFIG_DIR), installed plugins (this hook's code
@@ -581,18 +845,10 @@ def in_tool_home(path: str, cur: str | None) -> bool:
         return re.match(r"^(\./)?\.(pyenv|asdf|local)(/|$)", p) is not None
     if WINDOWS:
         full = full.replace("/", os.sep)
-    h = os.path.realpath(home).lower()
-    whole = [os.path.join(h, os.path.normpath(d.lower())) for d in TOOL_HOME_DIRS]  # nothing in these is a subagent's
-    for var in ("PYENV_ROOT", "UV_PYTHON_INSTALL_DIR", "CLAUDE_CONFIG_DIR"):
-        v = os.environ.get(var, "")
-        if os.path.isabs(v):
-            whole.append(os.path.realpath(v).lower())
-    # Folders on PATH under HOME (`~/.local/bin`): only an interpreter name there can hijack the hook.
-    on_path = {os.path.realpath(x).lower() for x in os.environ.get("PATH", "").split(os.pathsep)
-               if os.path.isabs(x)} | {os.path.join(h, ".local", "bin")}
-    on_path = {d for d in on_path if d.startswith(h + os.sep)}
+    h, whole, on_path = tool_home_dirs(home)
     cands = [full]
     if re.search(r"[*?\[]", full):  # the shell expands these; look at every file they could name
+        import fnmatch, glob, itertools  # noqa: E401
         parts = full.split(os.sep)  # as written: normpath would fold a `..` that follows a wildcard
         wild = [i for i, c in enumerate(parts) if re.search(r"[*?\[]", c)]
         # `..`, or a part that can match it (`.*`, `.[.]`): where it lands depends on the matches.
@@ -628,6 +884,7 @@ def in_run_records(path: str, cur: str | None) -> bool:
     # Case-insensitive filesystems (macOS, Windows) treat `.ETK` as `.etk`; a glob such as
     # `.e*` can expand to it too.
     # Windows also reads `.etk.`, `.etk ` and `.etk::$DATA` as `.etk`, and `\` as a separator.
+    import fnmatch
     for v in (p, fs_spelling(p)):
         if re.search(r"(^|/)\.etk(/|$)", v, re.I) or any(
                 part.startswith(".") and re.search(r"[*?\[]", part) and fnmatch.fnmatch(".etk", part.lower())
@@ -650,9 +907,18 @@ def in_git_control(path: str, cur: str | None) -> bool:
             variants += [norm, fs_spelling(norm).lower()]  # `.GIT/Config`, `.git./config` on Windows
     for v in variants:
         parts = v.split("/")
-        if any(a == ".git" and b in {"config", "config.worktree", "hooks", "info"}
+        if parts[-1:] == [".git"]:
+            return True  # a `.git` file says where the repository is
+        if any(a == ".git" and b in {"config", "config.worktree", "hooks", "info", "refs", "HEAD", "head",
+                                     "packed-refs", "ORIG_HEAD", "orig_head"}
                for a, b in zip(parts, parts[1:])):
             return True
+        # A submodule's repository: `.git/modules/<path>/{config,hooks,info,refs,HEAD,packed-refs}`.
+        for k, a in enumerate(parts[:-2]):
+            if a == ".git" and parts[k + 1] == "modules" and any(
+                    p in {"config", "config.worktree", "hooks", "info", "refs", "HEAD", "head", "packed-refs"}
+                    for p in parts[k + 3:]):
+                return True
         if any(a == ".git" and b == "worktrees" and c in {"config", "config.worktree"}
                for a, b, c in zip(parts, parts[1:], parts[3:])):
             return True
@@ -663,7 +929,103 @@ def in_git_control(path: str, cur: str | None) -> bool:
     return False
 
 
-def check_protected(path: str, root: str, cur: str | None) -> None:
+def plugin_root() -> str | None:
+    """This plugin's install folder: $CLAUDE_PLUGIN_ROOT, else the folder above hooks/."""
+    env = os.environ.get("CLAUDE_PLUGIN_ROOT", "").strip()
+    if os.path.isabs(env):
+        return env
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def in_plugin_root(path: str, root: str, cur: str | None) -> bool:
+    """A path in the plugin's own code (this hook included), unless the project being worked on is the
+    plugin itself (a developer working on its source)."""
+    plug = plugin_root()
+    if not plug or inside(root, plug):
+        return False
+    full = absjoin(expand_home(path.strip().strip("'\""), os.environ.get("HOME") or None), cur)
+    return full is not None and inside(full, plug)
+
+
+PROJECT_SETTINGS = re.compile(r"(^|/)\.claude/(settings(\.local)?\.json|engineering-team\.json)$", re.I)
+
+
+def in_project_settings(path: str, cur: str | None) -> bool:
+    """Claude Code's project settings (hooks, permissions, `disableAllHooks`) and the plugin's project config
+    (`protected_paths`): a subagent changing them could switch this guard off."""
+    p = path.strip().strip("'\"")
+    spelled = [p, fs_spelling(p)]
+    full = absjoin(p, cur)
+    if full is not None:
+        spelled += [slashes(os.path.normpath(full)), fs_spelling(slashes(os.path.realpath(full)))]
+    return any(PROJECT_SETTINGS.search(v) for v in spelled)
+
+
+def key_files() -> list[str]:
+    """Where the ledger and binding keys live: ~/.claude/etk/ (or $ETK_KEY_FILE) and the data dir's binding.key."""
+    out = [os.path.join(os.path.expanduser("~"), ".claude", "etk")]
+    home = os.environ.get("HOME", "")
+    if os.path.isabs(home):
+        out.append(os.path.join(home, ".claude", "etk"))
+    for var in ("ETK_KEY_FILE",):
+        v = os.environ.get(var, "").strip()
+        if os.path.isabs(native(v)):
+            out.append(native(v))
+    data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
+    if os.path.isabs(native(data)):
+        out.append(os.path.join(native(data), "binding.key"))
+    return out
+
+
+def reads_key(path: str, cur: str | None, recursive: bool = False) -> bool:
+    """A path that is (or, for a recursive reader, holds) one of the keys that sign the run ledger and the
+    workflow profile. A subagent that read them could forge the Lead's records."""
+    p = path.strip().strip("'\"")
+    if not p or "\n" in p or "://" in p:
+        return False
+    flat = fs_spelling(p).lower()
+    if "etk_key_file" in flat or re.search(r"(^|/)binding\.key$", flat) or re.search(r"(^|/)\.claude/etk(/|$)", flat):
+        return True
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    full = absjoin(expand_home(p, home if os.path.isabs(home) else None), cur)
+    if full is None:
+        return False
+    cands = [full]
+    if re.search(r"[*?\[]", full):
+        import glob, itertools  # noqa: E401
+        cands += list(itertools.islice(glob.iglob(full), GLOB_CAP))
+    for cand in cands:
+        for key in key_files():
+            if inside(cand, key) or (recursive and inside(key, cand)):
+                return True
+    return False
+
+
+def in_etk_cache(path: str, cur: str | None) -> bool:
+    """etk.sh's own cache (`~/.cache/etk/`, `$XDG_CACHE_HOME/etk/`): it remembers which interpreter runs the
+    Lead's pre-approved etk.sh when no plugin data dir is set. A subagent writing it chooses that program."""
+    p = path.strip().strip("'\"")
+    flat = fs_spelling(p)
+    if re.search(r"(^|/)\.cache/etk(/|$)", flat, re.I) or re.search(r"XDG_CACHE_HOME\}?/etk(/|$)", flat, re.I):
+        return True
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    full = absjoin(expand_home(p, home if os.path.isabs(home) else None), cur)
+    if full is None:
+        return False
+    if re.search(r"/\.cache/etk(/|$)", fs_spelling(slashes(os.path.realpath(full))), re.I):
+        return True
+    bases = [os.path.join(os.path.expanduser("~"), ".cache", "etk")]
+    if os.path.isabs(home):
+        bases.append(os.path.join(home, ".cache", "etk"))
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if os.path.isabs(native(xdg)):
+        bases.append(os.path.join(native(xdg), "etk"))
+    return any(inside(full, b) for b in bases)
+
+
+def check_location(path: str, root: str, cur: str | None) -> None:
+    """Places no subagent writes, whatever the program: git's control files, run records, the plugin's data
+    and code, Claude Code's user and project settings, Python installs."""
     if WINDOWS:
         spelled = slashes(path.strip().strip("'\"")).lower()
         # `\\?\...` and `\\.\...` (long-path, device, volume GUID) and `\\localhost\C$\...` reach the same
@@ -676,7 +1038,8 @@ def check_protected(path: str, root: str, cur: str | None) -> None:
         if absjoin(path, cur) is None and re.search(r"(^|/)[^/.~]{1,6}~\d+(\.[^/.]{0,3})?(/|$)", spelled):
             raise Blocked(f"`{path}` uses a short (8.3) name after a `cd` that can't be resolved; use the long name")
     if in_git_control(path, cur):
-        raise Blocked(f"`{path}` is git's config or hooks; only the Lead changes where pushes go or what git runs")
+        raise Blocked(f"`{path}` is git's config, hooks or refs; only the Lead changes where pushes go, what git "
+                      f"runs or where branches point")
     if in_run_records(path, cur):
         raise Blocked(f"`{path}` is an ETK run record; only the Lead writes the ledger")
     if in_plugin_data(path, cur):
@@ -685,6 +1048,53 @@ def check_protected(path: str, root: str, cur: str | None) -> None:
     if in_tool_home(path, cur):
         raise Blocked(f"`{path}` is Claude Code's settings, an installed plugin or a Python install; "
                       "only the user changes those")
+    if in_etk_cache(path, cur):
+        raise Blocked(f"`{path}` is etk's cache (it picks the interpreter etk.sh runs); only etk itself writes it")
+    if in_project_settings(path, cur):
+        raise Blocked(f"`{path}` is Claude Code's project settings or the plugin's project config; they decide "
+                      f"which hooks and limits apply, so only the user changes them")
+    if in_plugin_root(path, root, cur):
+        raise Blocked(f"`{path}` is part of the engineering-team plugin itself; only the user changes it")
+    if shell_on_path(path, root, cur):
+        raise Blocked(f"`{path}` would put a shell or Python in a project folder on PATH (an activated venv), where "
+                      f"it could stand in for the one the hooks run; only the user changes those")
+
+
+SHELL_NAMES = re.compile(r"^(sh|bash|dash|zsh|ksh|mksh|busybox|py|pyw|python[0-9.]*|pythonw[0-9.]*)(\.exe)?$", re.I)
+
+
+_PATH_DIRS: dict = {}
+
+
+def project_path_dirs(root: str, cur: str | None) -> tuple[str, ...]:
+    """PATH folders inside the project or the working directory (an activated venv's bin), real paths."""
+    key = (root, cur, os.environ.get("PATH", ""))
+    if key not in _PATH_DIRS:
+        out = []
+        for d in key[2].split(os.pathsep):
+            if d and os.path.isabs(native(d)):
+                real = real_base(d)
+                if inside(real, root) or (cur and inside(real, cur)):
+                    out.append(real)
+        _PATH_DIRS[key] = tuple(out)
+    return _PATH_DIRS[key]
+
+
+def shell_on_path(path: str, root: str, cur: str | None) -> bool:
+    """`path` is a shell or Python (by name) in a project folder on PATH, or is such a folder itself."""
+    dirs = project_path_dirs(root, cur)
+    full = absjoin(path.strip().strip("'\""), cur)
+    if not dirs or full is None:
+        return False
+    real = real_base(full)
+    if any(_fold(real) == _fold(d) for d in dirs):
+        return True
+    return bool(SHELL_NAMES.match(os.path.basename(full))) and any(
+        _fold(real_base(os.path.dirname(full))) == _fold(d) for d in dirs)
+
+
+def check_protected(path: str, root: str, cur: str | None) -> None:
+    check_location(path, root, cur)
     if is_protected(path, root, cur):
         raise Blocked(f"`{path}` is listed in protected_paths (.claude/engineering-team.json); ask the user first")
 
@@ -692,8 +1102,14 @@ def check_protected(path: str, root: str, cur: str | None) -> None:
 def check_write_target(target: str, role: str, root: str, cur: str | None) -> None:
     """A file a redirect (or `time -o`) will write."""
     check_protected(target, root, cur)
-    if is_secret(target):
+    if is_secret(target, cur, content=_COMMAND[0]):
         raise Blocked(f"writing to `{target}` (looks like a secrets file)")
+    linked = _LINKS.get(os.path.normpath(target))
+    if linked is not None:
+        if is_secret(linked, cur):
+            raise Blocked(f"writing to `{target}`, a link made earlier in this command to `{linked}` (looks like "
+                          f"a secrets file)")
+        check_protected(linked, root, cur)
     if role in READ_ONLY_ROLES or role in DOCS_ONLY_ROLES:
         if target not in SAFE_SINKS and not scratch(target, root, cur):
             raise Blocked(f"{role} is read-only; it reports findings and the developer changes files")
@@ -910,17 +1326,310 @@ def etk_exec_command(words: list[str]) -> list[str] | None:
     return None
 
 
+def etk_verify(words: list[str]) -> bool:
+    """`etk.sh verify ...` (or etk_profile.py's `verify`): runs the workflow profile's confirmed command and
+    records it, like `etk exec`."""
+    run = etk_program(words)
+    for k in range(len(words)):
+        name = etk_name(words, k, run)
+        rest = words[k + 1:]
+        if (name == "etk.sh" and (rest[:1] == ["verify"] or (rest[:1] == ["profile"] and "verify" in rest))) \
+                or (name == "etk_profile.py" and "verify" in rest):
+            return True
+    return False
+
+
+def cmd_candidates(args: list[str]) -> list[list[str]]:
+    """Where the command in `args` may start: the first word that isn't an option, and the next one too
+    when an unknown option before it could have taken it as a value."""
+    out = []
+    for k, w in enumerate(args):
+        if w.startswith("-"):
+            continue
+        out.append(args[k:])
+        if k == 0 or not args[k - 1].startswith("-") or args[k - 1] == "--":
+            break
+    return out
+
+
+def runner_commands(prog: str, args: list[str]) -> list[tuple[str, object]]:
+    """What `flock`, `script`, `watch` and `parallel` run: ("script", shell text), ("words", argv) or
+    ("stdin", None) for commands read from input."""
+    out: list[tuple[str, object]] = []
+    if prog == "flock":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in {"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"} else 1
+        rest = args[i + 1:]  # after the lock file
+        if rest[:1] in (["-c"], ["--command"]):
+            out.append(("script", rest[1] if len(rest) > 1 else ""))
+        elif rest:
+            out.append(("words", rest))
+    elif prog == "script":
+        cmd, pos, i = None, [], 0
+        while i < len(args):
+            a = args[i]
+            if a in {"-c", "--command"} or re.fullmatch(r"-[a-zA-Z]*c", a):
+                cmd, i = (args[i + 1] if i + 1 < len(args) else ""), i + 2
+            elif a.startswith("--command="):
+                cmd, i = a.split("=", 1)[1], i + 1
+            elif re.match(r"^-c.", a):
+                cmd, i = a[2:], i + 1
+            elif a in {"-E", "--echo", "-I", "--log-in", "-O", "--log-out", "-B", "--log-io", "-T", "--log-timing",
+                       "-m", "--logging-format"}:
+                i += 2
+            elif a.startswith("-"):
+                i += 1
+            else:
+                pos.append(a)
+                i += 1
+        if cmd is not None:
+            out.append(("script", cmd))
+        elif len(pos) > 1:
+            out.append(("words", pos[1:]))  # BSD: script [-q] FILE COMMAND...
+        else:
+            out.append(("stdin", None))  # an interactive shell
+    elif prog == "watch":
+        out += [("script", " ".join(c)) for c in cmd_candidates(args)]
+    elif prog == "parallel":
+        end = next((k for k, a in enumerate(args) if a in {":::", "::::", ":::+", "::::+"}), len(args))
+        cands = cmd_candidates(args[:end])
+        out += [("script", " ".join(c)) for c in cands]
+        if not cands:
+            out.append(("stdin", None))
+    return out
+
+
+AWK = {"awk", "gawk", "mawk", "nawk"}
+
+
+def awk_program(args: list[str]) -> str | None:
+    """The program text of an awk call, or None when it comes from a file (`-f`)."""
+    i, texts = 0, []
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            i += 1
+            break
+        if a in {"-f", "--file"} or a.startswith(("--file=", "-f")):
+            return None
+        if a in {"-e", "--source"}:
+            texts.append(args[i + 1] if i + 1 < len(args) else "")
+            i += 2
+            continue
+        if a in {"-F", "-v", "--assign", "--field-separator", "-i", "--include", "-l", "--load"}:
+            i += 2
+            continue
+        if not a.startswith("-") or a == "-":
+            break
+        i += 1
+    if not texts and i < len(args):
+        texts.append(args[i])
+    return "\n".join(texts)
+
+
+def awk_effects(text: str) -> tuple[bool, bool]:
+    """(runs commands: system(), pipes to or from a command; writes files: print/printf > FILE)."""
+    t = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', text)  # strings
+    t = re.sub(r"(^|[\s(~!,{;&|])/(?:[^/\\\n]|\\.)+/", r"\1//", t)  # regex literals
+    runs = re.search(r"\bsystem\s*\(", t) is not None or re.search(r"(?<!\|)\|&?(?!\|)", t) is not None
+    writes = re.search(r"\bprintf?\b[^;}\n]{0,500}>", t) is not None
+    return runs, writes
+
+
+def sed_scripts(args: list[str]) -> list[str] | None:
+    """The scripts a sed call runs, or None when one comes from a file (`-f`)."""
+    scripts, first, i = [], None, 0
+    while i < len(args):
+        a = args[i]
+        if a in {"-e", "--expression"} or (re.fullmatch(r"-[a-zA-Z]*e", a) and a not in {"-ie"}):
+            scripts.append(args[i + 1] if i + 1 < len(args) else "")
+            i += 2
+        elif a.startswith("--expression="):
+            scripts.append(a.split("=", 1)[1])
+            i += 1
+        elif a in {"-f", "--file"} or a.startswith("--file=") or re.fullmatch(r"-[a-zA-Z]*f", a):
+            return None
+        elif a in {"-l", "--line-length"}:
+            i += 2
+        elif a.startswith("-") and a != "-":
+            i += 1
+        else:
+            first = a if first is None else first
+            i += 1
+    return scripts or ([first] if first is not None else [])
+
+
+def sed_effects(script: str) -> tuple[bool, bool]:
+    """(executes commands: the `e` command or `s///e`; writes files: `w`/`W` or `s///w`)."""
+    execs = writes = False
+    rest = []
+    pos = 0
+    for m in re.finditer(r"s([^\\\n;{}a-zA-Z0-9\s])((?:\\.|(?!\1).){0,4000}?)\1((?:\\.|(?!\1).){0,4000}?)\1([a-zA-Z0-9]*)",
+                         script):
+        flags = m.group(4)
+        execs = execs or "e" in flags
+        writes = writes or "w" in flags.lower()
+        rest.append(script[pos:m.start()])
+        pos = m.end()
+    rest.append(script[pos:])
+    t = re.sub(r"/(?:\\.|[^/\\\n]){0,4000}/", "//", "".join(rest))  # address regexes
+    if re.search(r"(?:^|[;{}\n!\d$,/])\s*e(?:\s|;|}|$)", t):
+        execs = True
+    if re.search(r"(?:^|[;{}\n!\d$,/])\s*[wW]\s*\S", t):
+        writes = True
+    return execs, writes
+
+
+def option_values(args: list[str], names: set) -> list[str]:
+    """Values given to these options: `-o FILE`, `-oFILE` (one-letter ones), `--output=FILE`."""
+    out = []
+    for k, a in enumerate(args):
+        if a in names and k + 1 < len(args):
+            out.append(args[k + 1])
+        elif a.startswith("--") and "=" in a and a.split("=", 1)[0] in names:
+            out.append(a.split("=", 1)[1])
+        elif not a.startswith("--") and len(a) > 2 and a[:2] in names:
+            out.append(a[2:])
+    return out
+
+
+GZIP_FAMILY = {"gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma", "zstd", "unzstd", "lz4"}
+
+
+def written_paths(prog: str, args: list[str]) -> list[str] | None:
+    """Paths these programs write (`.` = the current folder, for ones that write where they run), or None
+    for a program this doesn't model."""
+    ops = [a for a in args if not a.startswith("-") or a == "-"]
+    short = [a for a in args if a.startswith("-") and not a.startswith("--")]
+    if prog == "patch":  # without a file operand it patches the files the diff names, from here
+        return [] if "--dry-run" in args else (option_values(args, {"-o", "--output"}) or ops[:1] or ["."])
+    if prog in SHELL_WRITERS:
+        return write_operands(prog, args)
+    if prog in {"unlink", "rmdir", "mkdir", "shred"}:
+        return [a for a in ops if a != "-"]
+    if prog in GZIP_FAMILY:
+        if any(a in {"--stdout", "--to-stdout", "--list", "--test"} for a in args) or any(
+                re.search(r"[clt]", a[1:]) for a in short):
+            return option_values(args, {"-o", "--output"})
+        return [a for a in ops if a != "-"] + option_values(args, {"-o", "--output"})
+    if prog in {"rsync", "scp"}:
+        if prog == "rsync" and ("--dry-run" in args or any("n" in a[1:] for a in short)):
+            return []
+        return ops[-1:]
+    if prog == "sort":
+        return option_values(args, {"-o", "--output"})
+    if prog == "curl":
+        outs = option_values(args, {"-o", "--output"})
+        outs += [args[k + 1] for k, a in enumerate(args) if k + 1 < len(args) and re.fullmatch(r"-[a-zA-Z]+o", a)
+                 and a != "-o"]
+        if any(a in {"-O", "--remote-name", "--remote-name-all"} or (a in short and "O" in a) for a in args):
+            outs += [u.rstrip("/").rsplit("/", 1)[-1] or "." for u in ops if "://" in u] or ["."]
+        return [o for o in outs if o != "-"]
+    if prog == "wget":
+        if "--spider" in args:
+            return []
+        outs = option_values(args, {"-O", "--output-document", "-P", "--directory-prefix"})
+        outs += [args[k + 1] for k, a in enumerate(args) if k + 1 < len(args) and re.fullmatch(r"-[a-zA-Z]+[OP]", a)]
+        outs += [m.group(1) for m in (re.match(r"^-[a-zA-Z]+?[OP](.+)$", a) for a in short) if m]  # -qOFILE
+        outs = [o for o in outs if o != "-"]
+        if not option_values(args, {"-O", "--output-document"}) and not any(re.fullmatch(r"-[a-zA-Z]*O.*", a)
+                                                                               for a in short):
+            outs.append(".")
+        return outs
+    if prog in {"tar", "bsdtar"}:
+        first = args[0] if args else ""
+        modes = set(first.lstrip("-")) if first and not first.startswith("--") else set()
+        for a in short:
+            modes |= set(a[1:])
+        longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
+        archive = option_values(args, {"-f", "--file"})
+        if "f" in modes and not archive:  # `tar czf X ...` / `tar -czf X ...`: the value follows the cluster
+            k = next((k for k, a in enumerate(args) if not a.startswith("--") and "f" in a.lstrip("-")
+                      and re.fullmatch(r"-?[a-zA-Z]+", a)), None)
+            if k is not None and k + 1 < len(args):
+                archive = [args[k + 1]]
+        if modes & set("cruA") or longs & {"--create", "--append", "--update", "--delete", "--concatenate"}:
+            return [a for a in archive if a != "-"]
+        if "x" in modes or longs & {"--extract", "--get"}:
+            if "O" in modes or "--to-stdout" in longs:
+                return []
+            return option_values(args, {"-C", "--directory"}) or ["."]
+        return []
+    if prog == "zip":
+        return ops if "-m" in args else ops[:1]
+    if prog == "unzip":
+        if any(a in {"-l", "-p", "-t", "-Z", "-v", "-z"} for a in args):
+            return []
+        return option_values(args, {"-d"}) or ["."]
+    return None
+
+
+RECURSIVE_READERS = {"rg", "ag", "ack", "rsync", "tar", "bsdtar", "zip", "7z", "find", "fd"}
+
+
+def reads_recursively(prog: str, args: list[str]) -> bool:
+    short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    if prog in RECURSIVE_READERS:
+        return True
+    if prog in {"grep", "egrep", "fgrep", "zgrep"}:
+        return "r" in short or "R" in short or any(a in {"--recursive", "--dereference-recursive"} or
+                                                   a.startswith("--directories=recurse") for a in args)
+    if prog in {"cp", "scp"}:
+        return bool(set(short) & set("rRa")) or "--recursive" in args or "--archive" in args
+    return False
+
+
+def check_key_reads(prog: str, words: list[str], seg: Seg | None, cur: str | None) -> None:
+    """No subagent reads the keys that sign the ledger and the workflow profile."""
+    args = words[1:]
+    recursive = reads_recursively(prog, args)
+    names = [a.split("=", 1)[1] if a.startswith("-") and "=" in a else a for a in args]
+    names += [t for op, t in (seg.redirs if seg else []) if op in {"<", "<>"}]
+    for name in names:
+        if name.startswith("-") or not name:
+            continue
+        if reads_key(name, cur, recursive):
+            raise Blocked(f"`{name}` is (or holds) a key that signs the run ledger or the workflow profile; "
+                          f"subagents don't read it")
+
+
+def check_operand_locations(prog: str, words: list[str], root: str, cur: str | None) -> None:
+    """Any program can write a file it is given (`sort -o`, `curl -o`, `tar -C`, `rsync`, `unlink`): every
+    path it names or is told to write to must stay out of the places no subagent writes."""
+    args = words[1:]
+    paths = written_paths(prog, args)
+    if paths is None:
+        if prog in READERS or prog in {"git", "find", "cd", "pushd", "popd", "fd", "tree"} or etk_program(words):
+            return
+        ops = [a for a in args if not a.startswith("-") and "://" not in a and "\n" not in a]
+        if (INLINE_CODE.match(prog) or prog in SHELLS or prog in OTHER_SHELLS) and ops:
+            ops = ops[1:]  # the script it runs is read, not written
+        paths = ops + option_values(args, OUTPUT_OPTS)
+    elif prog in SHELL_WRITERS:
+        return  # checked in full (protected_paths too) by check_words
+    for p in paths:
+        if p in SAFE_SINKS or not p:
+            continue
+        check_location(p, root, cur)
+        if p != "." and is_secret(p, cur, content=_COMMAND[0]):
+            raise Blocked(f"writing to `{p}` (looks like a secrets file)")
+
+
 def check_words(words: list[str], root: str, role: str, depth: int, cur: str | None, seg: Seg | None = None,
                 outputs: list[str] | None = None, created: set | None = None,
-                assigns: list[str] | None = None) -> None:
+                assigns: list[str] | None = None, appended: bool = False) -> None:
     """Judge one simple command (already stripped of wrappers and shell keywords).
 
-    `assigns` are the NAME=VALUE words program_ex() stripped from in front of it."""
+    `assigns` are the NAME=VALUE words program_ex() stripped from in front of it; `appended` says `xargs`
+    or `parallel` will add arguments from its input."""
     read_only = role in READ_ONLY_ROLES or role in DOCS_ONLY_ROLES
     create_only = role == "qa-engineer"
     check_assigned(assigns or [], words, role)
+    check_name_tables(words, assigns or [])
     if not words:
         return
+    check_link_sources(words, cur)
     redirs = seg.redirs if seg else []
     outputs = outputs or []
     created = created or set()
@@ -928,12 +1637,28 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
     if prog in WINDOWS_LAUNCHERS:
         raise Blocked(f"`{words[0]}` runs commands the guard can't read (cmd, PowerShell, WSL or a new window); "
                       f"run them in this Bash shell directly")
+    if prog in CLAUDE_CLI:
+        raise Blocked("starting Claude Code from a subagent opens a session this guard doesn't cover; "
+                      "report what you need to the Lead")
+    if appended and prog in SUBCOMMAND_TOOLS and not positionals(words[1:], set()):
+        raise Blocked(f"`xargs {prog}` takes its subcommand from its input, so it can't be checked; "
+                      f"spell the command out")
+    check_key_reads(prog, words, seg, cur)
     if prog == "eval":
         check_bash(" ".join(words[1:]), root, role, depth + 1, cur)
         return
     for command in launched(words):
         inner_words, _, inner_assigns = program_ex(command)
         check_words(inner_words, root, role, depth + 1, cur, assigns=inner_assigns)
+    for kind, payload in runner_commands(prog, words[1:]) if prog in RUNNER_PROGRAMS else []:
+        if kind == "stdin":
+            raise Blocked(f"`{prog}` reading commands from its input can't be checked; give the command explicitly")
+        if kind == "script":
+            check_bash(str(payload), root, role, depth + 1, cur)
+        else:
+            inner_words, inner_out, inner_assigns = program_ex(list(payload))
+            check_words(inner_words, root, role, depth + 1, cur, None, inner_out, assigns=inner_assigns,
+                        appended=prog == "parallel")
     check_etk_state(words)
     inner = etk_exec_command(words)
     if inner is not None:
@@ -941,6 +1666,8 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
             raise Blocked(f"{role} is read-only; it can't run gate commands through `etk exec`")
         inner_words, _, inner_assigns = program_ex(inner)
         check_words(inner_words, root, role, depth + 1, cur, assigns=inner_assigns)
+    if etk_verify(words) and read_only:
+        raise Blocked(f"{role} is read-only; it can't run gate commands through `etk verify`")
     if prog == "trap":
         ops = [w for w in words[1:] if w != "--"]
         if ops[:1] not in (["-l"], ["-p"]):
@@ -950,6 +1677,10 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
                 check_bash(ops[0], root, role, depth + 1, None)  # runs later, from wherever we are then
     for script in callback_scripts(prog, words[1:]):
         check_bash(script, root, role, depth + 1, cur)
+    if prog in OTHER_SHELLS:
+        mode, _ = shell_input(prog, words[1:], cur)
+        if mode != "file":
+            raise Blocked(f"`{prog}` commands can't be checked (the guard reads POSIX shell only); use bash")
     if prog in SHELLS or prog in {"source", "."}:
         mode, script = shell_input(prog, words[1:], cur)
         if mode == "file" and script is not None and os.path.normpath(script) in created:
@@ -959,27 +1690,48 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
             check_bash(script, root, role, depth + 1, cur)
         elif mode == "stdin":
             if seg is None or not (seg.heredocs or seg.herestrings):
-                raise Blocked(f"`{prog}` reading commands from stdin can't be checked; pass a script file or use -c")
+                raise Blocked(f"`{prog}` reading commands from stdin or a pipe (`<(...)`) can't be checked; pass a "
+                              f"script file or use -c")
             for text in seg.herestrings + [body for body, _ in seg.heredocs]:
                 check_bash(text, root, role, depth + 1, cur)
+    if prog in AWK:
+        text = awk_program(words[1:])
+        if text is not None:
+            runs, writes = awk_effects(text)
+            if runs:
+                raise Blocked("awk running commands (`system()` or a pipe to a command) can't be checked; "
+                              "run the command directly")
+            if writes and read_only:
+                raise Blocked(f"{role} is read-only; awk `print > FILE` writes a file")
+    if prog == "sed":
+        for text in sed_scripts(words[1:]) or []:
+            execs, writes = sed_effects(text)
+            if execs:
+                raise Blocked("sed's `e` command runs a shell command that can't be checked")
+            if writes and read_only:
+                raise Blocked(f"{role} is read-only; sed `w` writes a file")
     if prog == "find":
         check_find(words[1:], root, role, depth, cur)
-    check_deploy(words)
+    check_deploy(words, seg)
     targets = dest_operands(prog, words[1:]) if prog in SHELL_WRITERS else []
     if prog == "sed" and any(w == "--in-place" or w.startswith(("--in-place=", "-i")) for w in words[1:]) \
             or (re.match(r"^(perl|ruby)[\d.]*$", prog) and any(PERL_INPLACE.match(w) for w in words[1:])):
         targets = [w for w in words[1:] if not w.startswith("-")]
     for t in targets:
-        if is_secret(t):
+        if is_secret(t, cur, content=_COMMAND[0]):
             raise Blocked(f"writing to `{t}` (looks like a secrets file)")
+        linked = _LINKS.get(os.path.normpath(t))
+        if linked is not None and is_secret(linked, cur):
+            raise Blocked(f"writing to `{t}`, a link made earlier in this command to `{linked}` (a secrets file)")
     if prog in SHELL_WRITERS:
         for t in write_operands(prog, words[1:]) + targets:
             check_protected(t, root, cur)
     else:
         for t in targets:
             check_protected(t, root, cur)
+    check_operand_locations(prog, words, root, cur)
     if prog == "git":
-        check_git(words[1:], root, cur)
+        check_git(words[1:], root, cur, role, depth, appended)
     if prog == "rm":
         check_rm(words[1:], root, cur)
     if prog == "mv" and any(git_dir_path(w, cur) for w in words[1:] if not w.startswith("-")):
@@ -997,8 +1749,8 @@ def check_words(words: list[str], root: str, role: str, depth: int, cur: str | N
     if read_only:
         words = real_tool(words)
         prog = prog_name(words[0])
-        ops = write_operands(prog, words[1:])
-        writes = prog in SHELL_WRITERS and not (ops and all(scratch(t, root, cur) for t in ops))
+        ops = written_paths(prog, words[1:]) if prog in SHELL_WRITERS or prog in READ_ONLY_WRITERS else None
+        writes = ops is not None and not all(scratch(t, root, cur) for t in ops)
         extra = rewrites_files(words) or read_only_extra_reason(words, root, cur)
         if writes or extra:
             raise Blocked(f"{role} is read-only; it reports findings and the developer changes files"
@@ -1032,13 +1784,35 @@ def git_read_only_reason(args: list[str], qa: bool = False) -> str | None:
     while i < len(args) and args[i].startswith("-"):
         if args[i] == "-C":
             i += 2
-        elif args[i] in {"--no-pager", "--no-optional-locks"}:
+        elif args[i] in GIT_GLOBAL_READ:
             i += 1
         else:
             return f"`git {args[i]}` can run programs or change which repository is read"
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1:]
+    if sub == "tag":
+        k, listing, names = 0, False, []
+        while k < len(rest):
+            a = rest[k]
+            name = a.split("=", 1)[0]
+            if name in LIST_VALUE_FLAGS and "=" not in a:
+                k += 2
+                continue
+            if a.startswith("-") and name not in LIST_FLAGS and name not in LIST_VALUE_FLAGS                     and not re.fullmatch(r"-n\d*", a):
+                return f"`git tag {a}` isn't an option the guard knows to be read-only"
+            listing = listing or name in {"-l", "--list"}
+            if not a.startswith("-"):
+                names.append(a)
+            k += 1
+        return None if listing or not names else "`git tag NAME` creates a tag"
+    if sub == "reflog":
+        verb = next((a for a in rest if not a.startswith("-")), None)
+        if verb in {"expire", "delete", "drop"}:
+            return f"`git reflog {verb}` changes the reflog"
+    if sub == "fetch":
+        if any(":" in a or a.startswith("+") for a in rest if not a.startswith("-")):
+            return "`git fetch` with a `src:dst` refspec updates local branches"
     bad = unknown_git_option(sub, rest)
     if bad:
         return f"`git {sub} {bad}` isn't an option the guard knows to be read-only"
@@ -1050,15 +1824,13 @@ def git_read_only_reason(args: list[str], qa: bool = False) -> str | None:
             and (not [a for a in rest if not a.startswith("-")] or set(rest) & {"-l", "--list", "--contains", "--merged",
                                                                                 "--no-merged", "--points-at"}):
         return None
-    if sub == "tag" and all(a.split("=", 1)[0] in LIST_FLAGS for a in rest):
-        return None
     if sub == "remote" and rest[:1] in ([], ["-v"], ["-vv"], ["show"], ["get-url"]):
         return None
     if sub == "worktree" and rest[:1] == ["list"]:
         return None
     if sub == "stash" and rest[:1] in (["list"], ["show"]):
         return None
-    if sub == "reflog" and rest[:1] in ([], ["show"], ["exists"]):
+    if sub == "reflog" or sub == "fetch":
         return None
     if sub == "submodule" and rest[:1] in ([], ["status"], ["summary"]):
         return None
@@ -1119,31 +1891,19 @@ def read_only_extra_reason(words: list[str], root: str, cur: str | None) -> str 
         if any(a in {"-O", "--remote-name", "--remote-name-all", "-T", "--upload-file"}
                or (re.match(r"^-[a-zA-Z]+$", a) and ("O" in a or "T" in a)) for a in args):
             return "`curl -O`/`-T` writes or uploads files"
-    if prog == "wget":
-        outs = [args[k + 1] for k, a in enumerate(args) if k + 1 < len(args) and (
-            a in {"-O", "--output-document", "-P", "--directory-prefix"}
-            or (re.match(r"^-[a-zA-Z]+$", a) and a[-1] in "OP"))]  # -qO FILE
-        outs += [a.split("=", 1)[1] for a in args if a.startswith(("--output-document=", "--directory-prefix="))]
-        outs += [m.group(1) for m in (re.match(r"^-[a-zA-Z]*[OP](.+)$", a) for a in args) if m]  # -O- / -qO-
-        if "--spider" not in args and (not outs or any(
-                o != "-" and o not in SAFE_SINKS and not scratch(o, root, cur) for o in outs)):
-            return "`wget` saves files"
-    if prog in {"tar", "bsdtar"}:
-        first = args[0] if args else ""
-        modes = set(first.lstrip("-")) if first and not first.startswith("--") else set()
-        if modes & set("xcruA") or any(a in {"--extract", "--get", "--create", "--append", "--update", "--delete"}
-                                       for a in args):
-            return "`tar` extracts or creates archives"
-    if prog == "unzip" and not any(a in {"-l", "-p", "-t", "-Z", "-v"} for a in args):
-        d = [args[k + 1] for k, a in enumerate(args) if a == "-d" and k + 1 < len(args)]
-        if not d or any(not scratch(x, root, cur) for x in d):
-            return "`unzip` extracts files"
     return None
 
 
 def files_created(seg: Seg) -> list[str]:
     """Paths this command may create or replace: link/copy/move destinations, tee, redirect targets."""
     words = program(seg.words)
+    if words and prog_name(words[0]) == "ln":
+        ops = [w for w in words[1:] if not w.startswith("-")]
+        if len(ops) == 2:
+            _LINKS[os.path.normpath(ops[1])] = ops[0]
+        elif ops:
+            for src in ops[:-1]:
+                _LINKS[os.path.normpath(os.path.join(ops[-1], os.path.basename(src)))] = src
     out = redirect_targets(seg.redirs)
     if words and prog_name(words[0]) in {"ln", "mv", "cp", "install", "tee", "touch", "dd"}:
         out += [w for w in words[1:] if not w.startswith("-")] + [w[3:] for w in words[1:] if w.startswith("of=")]
@@ -1154,6 +1914,9 @@ def check_assigned(assigns: list[str], words: list[str], role: str) -> None:
     """Variables a command sets that run code, redirect git, or rewrite snapshots."""
     assigned = variables_set(assigns, words)
     check_startup_hook_vars(assigned)
+    keyed = [w for w in assigned if re.match(r"ETK_KEY_FILE(\+?=|$)", w)]
+    if keyed:  # `ETK_KEY_FILE=x etk.sh ...` as well as `export ETK_KEY_FILE=x`
+        raise Blocked("`ETK_KEY_FILE` picks the key that signs the run ledger; subagents don't set it")
     if role in READ_ONLY_ROLES or role in DOCS_ONLY_ROLES or role == "qa-engineer":
         if any(GIT_ENV_HOOKS.match(w) for w in assigned):
             raise Blocked(f"{role} may not set git environment that runs programs or changes config")
@@ -1161,34 +1924,186 @@ def check_assigned(assigns: list[str], words: list[str], role: str) -> None:
             raise Blocked(f"{role} may not rewrite test snapshots")
 
 
+def inline_codes(words: list[str], seg: Seg | None) -> list[str | None]:
+    """Code an interpreter is given inline (`-c CODE`, `-e CODE`) or on stdin (a heredoc or here-string;
+    None for a pipe, whose code isn't in sight). Empty when it runs a script file."""
+    if not words or not INLINE_CODE.match(prog_name(words[0])):
+        return []
+    args = words[1:]
+    if args and all(a in {"--version", "-v", "-V", "--help", "-h"} for a in args):
+        return []
+    codes: list[str | None] = []
+    stdin = not args
+    for k, a in enumerate(args):
+        if a == "-":
+            stdin = True
+        elif INLINE_FLAG.match(a):
+            codes.append(args[k + 1] if k + 1 < len(args) else "")
+    if stdin:
+        codes += (seg.herestrings + [b for b, _ in seg.heredocs]) if seg and (seg.heredocs or seg.herestrings) else [None]
+    return codes
+
+
+class _Walk:
+    """Where the shell is while the guard walks a command: directory, pushd stack, ( ... ) groups."""
+    __slots__ = ("cur", "dirs", "groups", "pending", "pending_from", "taint", "trapped")
+
+    def __init__(self, cur):
+        self.cur, self.dirs, self.groups = cur, [], []
+        self.pending = False  # a cd whose success we assumed; a later `;`/`||` may run where it failed
+        self.pending_from: list = []  # where we were before each of those cds: (cur, dirs)
+        self.taint = False  # something may have set CDPATH through an expansion
+        self.trapped = False  # a trap handler is installed: it can fire from any directory
+
+    def copy(self) -> "_Walk":
+        w = _Walk(self.cur)
+        w.dirs, w.groups = list(self.dirs), list(self.groups)
+        w.pending, w.pending_from, w.taint, w.trapped = self.pending, list(self.pending_from), self.taint, self.trapped
+        return w
+
+    def unknown(self) -> None:
+        self.cur, self.dirs[:], self.pending = None, ["?"], False
+
+
+# How many times one command may be split into "the cd worked" / "the cd failed" before the guard stops
+# following both and treats the directory as unknown.
+FORK_BUDGET = 8
+
+
+SHELL_TABLES = re.compile(r"BASH_(CMDS|ALIASES)\b")
+DEFAULTED = re.compile(r"\$\{(?:\w+|[@*#?$!])(?:\[[^\]{}]*\])?:?[-=+]([^{}$`]*)\}")
+
+
+def check_shell_tricks(cmd: str) -> None:
+    """Ways to make a later word run something else than it says, found anywhere in the command."""
+    if re.search(r"@P\s*\}", cmd):
+        raise Blocked("`${var@P}` runs the command substitutions stored in the variable; write the command out "
+                      "instead")
+    found = SHELL_TABLES.search(cmd)
+    if found:
+        raise Blocked(f"`{found.group(0)}` makes a name run another program or text; call the program by its "
+                      f"own name instead")
+
+
+def check_name_tables(words: list[str], assigns: list[str]) -> None:
+    """alias definitions, `hash -p`, `enable -f` and the BASH_CMDS / BASH_ALIASES tables: each makes a later
+    name run something the guard never sees. Blocked for every subagent."""
+    for w in [*assigns, *words]:
+        found = SHELL_TABLES.search(w)
+        if found:
+            raise Blocked(f"`{found.group(0)}` makes a name run another program or text; call the program by "
+                          f"its own name instead")
+    if not words:
+        return
+    prog, args = prog_name(words[0]), words[1:]
+    opts = [a for a in args if a.startswith("-") and a != "--"]
+    if prog == "alias" and any("=" in a for a in args):
+        raise Blocked("subagents don't define aliases (bash may expand them, and the guard reads the command "
+                      "as written); run the command itself")
+    if prog == "hash" and any("p" in o[1:] for o in opts):
+        raise Blocked("`hash -p` makes a name run another program; call the program by its path instead")
+    if prog == "enable" and any("f" in o[1:] for o in opts):
+        raise Blocked("`enable -f` loads a builtin from a library the guard can't read")
+
+
+def makes_links(words: list[str]) -> bool:
+    """`ln` (hard or symbolic), or `cp` told to link instead of copy (`-l`, `-s`, `--link`, `--symbolic-link`)."""
+    prog = prog_name(words[0])
+    if prog == "ln":
+        return True
+    if prog != "cp":
+        return False
+    if long_opt(words[1:], "--link", "--symbolic-link"):
+        return True
+    for w in words[1:]:
+        if w == "--":
+            break
+        if w.startswith("-") and not w.startswith("--") and any(ch in "ls" for ch in w[1:]):
+            return True
+    return False
+
+
+def check_link_sources(words: list[str], cur: str | None) -> None:
+    """A link out of the ledger, the plugin data dir or the key folder lets a later write somewhere else change
+    it (a hard link) or a later read reach it. Every operand counts: the target is checked as a write anyway."""
+    if not makes_links(words):
+        return
+    for w in words[1:]:
+        if w.startswith("-") and w != "-":
+            continue
+        if (in_run_records(w, cur) or in_plugin_data(w, cur) or reads_key(w, cur, recursive=True)
+                or in_etk_cache(w, cur)):
+            raise Blocked(f"`{words[0]} {w}` would link to ETK's records, data or signing keys; a write through the "
+                          f"link would change them. Copy the file instead if you need to read it elsewhere")
+
+
 def check_bash(cmd: str, root: str, role: str, depth: int = 0, cur: str | None = UNSET) -> None:
     if depth > MAX_DEPTH:
         raise Blocked("command nests shells too deeply to check")
     if cur is UNSET:
         cur = root
+    # What bash parses: no carriage returns (Git Bash drops them) and no backslash-newlines. Nested
+    # `bash -c` / `eval` bodies come through here too.
+    cmd = splice(cmd.replace("\r", ""))
+    check_shell_tricks(cmd)
+    # `${x:-git} push` runs git when x is unset (and `${x:+git}` when it is set): check the command once
+    # more with each such expansion replaced by its word. Each pass removes them, so this ends.
+    alt = DEFAULTED.sub(lambda m: m.group(1), cmd)
+    if alt != cmd:
+        check_bash(alt, root, role, depth, cur)
     if depth == 0:
         global _CD_HOME
         _CD_HOME = safe_home(cmd)
+        _COMMAND[0] = cmd
     events = parse(cmd)
     read_only = role in READ_ONLY_ROLES or role in DOCS_ONLY_ROLES
-    if (read_only or role == "qa-engineer") and WRITE_CODE.search(cmd) and any(runs_inline_code(program(e.words)) for e in events if isinstance(e, Seg)):
-        raise Blocked(f"{role} may not change existing files; inline code that writes files isn't allowed")
+    if read_only or role == "qa-engineer":
+        for e in events:
+            if isinstance(e, Seg):
+                for code in inline_codes(program(e.words), e):
+                    if WRITE_CODE.search(cmd if code is None else code):
+                        raise Blocked(f"{role} may not change existing files; inline code that writes files isn't "
+                                      f"allowed")
     created = {os.path.normpath(t) for e in events if isinstance(e, Seg) for t in files_created(e)}
-    dirs: list = []
-    groups: list = []
-    pending = False  # a cd whose success we assumed; a later `;`/`||` may run where it failed
-    taint = False  # something may have set CDPATH through an expansion
-    trapped = False  # a trap handler is installed: it can fire from any directory
-    for seg in events:
+    _walk(events, 0, _Walk(cur), root, role, depth, created, [FORK_BUDGET])
+
+
+def _fork(events: list, i: int, alts: list, root: str, role: str, depth: int, created: set, budget: list) -> bool:
+    """Walk the rest of the command once per possible directory. False when that can't be done."""
+    if budget[0] <= 0 or any(a.cur is None for a in alts):
+        return False
+    budget[0] -= 1
+    for a in alts:
+        _walk(events, i, a, root, role, depth, created, budget)
+    return True
+
+
+def _walk(events: list, i: int, st: _Walk, root: str, role: str, depth: int, created: set, budget: list) -> None:
+    while i < len(events):
+        seg = events[i]
+        i += 1
         if seg is PUSH:
-            groups.append((cur, list(dirs), pending))
+            st.groups.append((st.cur, list(st.dirs), st.pending, list(st.pending_from)))
             continue
         if seg is POP:
-            if groups:
-                cur, dirs, pending = groups.pop()
+            if st.groups:
+                st.cur, dirs, st.pending, pending_from = st.groups.pop()
+                st.dirs, st.pending_from = list(dirs), list(pending_from)
             continue
-        if trapped:
-            cur = None
+        in_pipe = seg.sep in {"|", "|&"} or seg.after in {"|", "|&", "&"}
+        if st.pending and not in_pipe and seg.sep in {";", "||"}:
+            alts = [st.copy()]
+            for where, stack in st.pending_from:
+                alts.append(st.copy())
+                alts[-1].cur, alts[-1].dirs = where, list(stack)
+            for a in alts:
+                a.pending, a.pending_from = False, []
+            if _fork(events, i - 1, alts, root, role, depth, created, budget):
+                return
+            st.unknown()
+        if st.trapped:
+            st.cur = None
+        cur = st.cur
         for body in seg.subs:
             check_bash(body, root, role, depth + 1, cur)
         for body, expands in seg.heredocs:
@@ -1196,43 +2111,56 @@ def check_bash(cmd: str, root: str, role: str, depth: int = 0, cur: str | None =
                 for inner in find_subs(body):
                     check_bash(inner, root, role, depth + 1, cur)
         words, outputs, assigns = program_ex(seg.words)
-        in_pipe = seg.sep in {"|", "|&"} or seg.after in {"|", "|&", "&"}
-        bg_reset = pending and seg.after == "&"  # a backgrounded list runs in a subshell
-        if pending and not in_pipe and seg.sep in {";", "||"}:
-            cur, dirs[:], pending = None, ["?"], False
+        bg_reset = st.pending and seg.after == "&"  # a backgrounded list runs in a subshell
         first = prog_name(words[0]) if words else ""
         assignish = any(re.match(r"^\w+\+?=", w) for w in seg.words) or first in {
             "export", "declare", "typeset", "local", "readonly"}
         if (assignish and (seg.subs or any(re.search(r"[$`]", w) for w in seg.words))) \
                 or first == "read" or (first == "printf" and "-v" in words):
-            taint = True
+            st.taint = True
         if any(re.search(r"\bCDPATH\b", w) for w in seg.words) and not in_pipe:
-            cur = None  # `cd x` may land somewhere else entirely
-        if words and prog_name(words[0]) in {"cd", "pushd", "popd"}:
+            st.cur = cur = None  # `cd x` may land somewhere else entirely
+        if words and first in {"cd", "pushd", "popd"}:
             check_assigned(assigns, words, role)
             for t in [w for w in words[1:] if not w.startswith(("-", "+"))]:
                 for spelled in {t, expand_home(t, _CD_HOME)}:
-                    if in_run_records(spelled, cur) or in_plugin_data(spelled, cur):
-                        raise Blocked(f"`cd {t}` goes into ETK run records or the plugin data dir; only the Lead "
+                    if in_run_records(spelled, cur) or in_plugin_data(spelled, cur) or in_etk_cache(spelled, cur):
+                        raise Blocked(f"`cd {t}` goes into ETK run records, the plugin data dir or etk's cache; only the Lead "
                                       "works there (read files by their full path instead)")
-            new = next_dir(words, cur, list(dirs) if in_pipe else dirs, taint)
+            before = (cur, list(st.dirs))
+            new = next_dir(words, cur, list(st.dirs) if in_pipe else st.dirs, st.taint)
             if not in_pipe:
-                if seg.after in {";", "||"}:  # the cd may have failed, leaving us where we were
-                    cur, dirs[:], pending = None, ["?"], False
+                if bg_reset:
+                    st.unknown()
+                elif seg.after in {";", "||"}:  # the cd may have failed, leaving us where we were
+                    ok, failed = st.copy(), st.copy()
+                    ok.cur = new
+                    failed.cur, failed.dirs = before
+                    alts = [ok, failed]
+                    for where, stack in st.pending_from:  # an earlier cd in the chain may have failed too
+                        alts.append(st.copy())
+                        alts[-1].cur, alts[-1].dirs = where, list(stack)
+                    for a in alts:
+                        a.pending, a.pending_from = False, []
+                    if _fork(events, i, alts, root, role, depth, created, budget):
+                        return
+                    st.unknown()
                 else:
-                    cur, pending = new, True
-            if bg_reset:
-                cur, dirs[:], pending = None, ["?"], False
+                    st.pending_from.append(before)
+                    st.cur, st.pending = new, True
+            elif bg_reset:
+                st.unknown()
             continue
+        appended = any(prog_name(w) == "xargs" for w in seg.words[:max(len(seg.words) - len(words), 0)])
         if not in_pipe and any(prog_name(w) in {"cd", "pushd", "popd"} for w in words[1:]):
-            cur = None  # a cd we can't attribute (find -exec cd, xargs cd): stay strict
-        check_words(words, root, role, depth, cur, seg, outputs, created, assigns)
+            st.cur = cur = None  # a cd we can't attribute (find -exec cd, xargs cd): stay strict
+        check_words(words, root, role, depth, cur, seg, outputs, created, assigns, appended)
         if bg_reset:
-            cur, dirs[:], pending = None, ["?"], False
-        if words and prog_name(words[0]) == "trap" and not in_pipe:
-            trapped = True
-        if words and prog_name(words[0]) in {"eval", "source", ".", "trap"} and not in_pipe:
-            cur, dirs[:] = None, ["?"]  # whatever it did to the directory isn't visible to us
+            st.unknown()
+        if words and first == "trap" and not in_pipe:
+            st.trapped = True
+        if words and first in {"eval", "source", ".", "trap"} and not in_pipe:
+            st.cur, st.dirs[:] = None, ["?"]  # whatever it did to the directory isn't visible to us
 
 
 def check_mcp(tool: str) -> None:

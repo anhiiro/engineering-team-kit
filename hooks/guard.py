@@ -19,8 +19,15 @@ keywords (`then`, `do`, `{`, `!`), wrappers (`timeout`, `nice`, `sudo -u x`) and
 `find -exec/-delete` are seen through; a shell reading commands from a pipe can't be
 checked and is blocked.
 
+The project is the git work tree holding the hook's cwd (not cwd itself), so `protected_paths` and
+"inside the project" hold from a subfolder too. A `cd x;` that may fail is followed both ways.
+Commands over 64 KiB, and quotes or `$(` that never close, are refused before anything else.
+
 Blocks (exit 2, reason on stderr so the agent can adapt):
-  - pushing, merging PRs, publishing, deploying, infra changes
+  - pushing, merging PRs, publishing, deploying, infra changes, destructive SQL on a server
+  - writing the places that switch the guard off or redirect the Lead: project and user Claude
+    settings, the plugin's code and data, git config/hooks/refs, run records; reading the
+    ledger and profile signing keys; starting a `claude` session
   - discarding work: reset --hard, clean -f, checkout/restore of paths, switch -f,
     stash, branch -D, worktree remove --force
   - history rewrites: rebase, commit --amend, filter-branch
@@ -34,19 +41,9 @@ This is a seatbelt, not a sandbox: it stops the accidents agents actually make.
 """
 from __future__ import annotations
 
-import fnmatch
-import glob
-import itertools
 import json
 import os
-import re
-import shlex
-import signal
-import subprocess
 import sys
-import tempfile
-import threading
-from typing import Any
 
 # The parts live in guardlib/: rules.py (data tables), shell.py (tokenizer and parser) and
 # checks.py (the verdicts). This file reads the hook input, applies the time budget and decides.
@@ -54,10 +51,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from guardlib.rules import *  # noqa: E402,F401,F403
 from guardlib.shell import *  # noqa: E402,F401,F403
 from guardlib.checks import *  # noqa: E402,F401,F403
-from guardlib.checks import check_bash, check_mcp  # noqa: E402,F401  (decide uses these)
+from guardlib.checks import check_bash, check_mcp, reset_caches  # noqa: E402,F401  (decide uses these)
+
+# Read-style tools and the input fields that name what they read.
+READ_TOOLS = {"Read": ("file_path",), "NotebookRead": ("notebook_path",), "Grep": ("path",), "Glob": ("path",),
+              "LS": ("path",)}
 
 
-def has_nul(value: Any) -> bool:
+def has_nul(value: object) -> bool:
     if isinstance(value, str):
         return "\0" in value
     if isinstance(value, dict):
@@ -78,17 +79,29 @@ def decide(data: dict) -> str | None:
     tool = data.get("tool_name")
     inp = data.get("tool_input") or {}
     cwd = data.get("cwd") or os.getcwd()
+    reset_caches()
     try:
         if has_nul([inp.get(k) for k in ("command", "file_path", "notebook_path")] if isinstance(inp, dict) else inp):
             raise ValueError("embedded null byte")  # POSIX refuses such a path; Windows Python may not
+        root = project_root(cwd)
         if tool in SHELL_TOOLS:
-            check_bash(str(inp.get("command", "")), cwd, role)
+            command = str(inp.get("command", ""))
+            if len(command) > MAX_COMMAND:
+                raise Blocked(f"the command is {len(command) // 1024} KiB, over the guard's 64 KiB limit; put long "
+                              f"input in a file and pass the file instead")
+            check_bash(command, root, role, cur=cwd)
         elif isinstance(tool, str) and tool.startswith("mcp__"):
             check_mcp(tool)
+        elif tool in READ_TOOLS:
+            for key in READ_TOOLS[tool]:
+                value = inp.get(key) if isinstance(inp, dict) else None
+                if isinstance(value, str) and value and reads_key(tool_path(value, cwd), cwd, recursive=tool == "Grep"):
+                    raise Blocked(f"`{value}` is (or holds) a key that signs the run ledger or the workflow profile; "
+                                  f"subagents don't read it")
         elif tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
             path = tool_path(str(inp.get("file_path") or inp.get("notebook_path") or ""), cwd)
-            check_protected(path, cwd, cwd)
-            if is_secret(path):
+            check_protected(path, root, cwd)
+            if is_secret(path, cwd, content=written_text(inp)):
                 raise Blocked(f"writing `{path}` (looks like a secrets file); edit the .example version instead")
             if role in DOCS_ONLY_ROLES and not all(v.lower().endswith((".md", ".mdx")) for v in (path, fs_spelling(path))):
                 raise Blocked(f"{role} writes Markdown only; `{path}` is not a .md file")
@@ -96,7 +109,7 @@ def decide(data: dict) -> str | None:
             rels = []
             for spelled in (full, os.path.realpath(full)):  # realpath: links and short names (`CLAUDE~1`)
                 try:
-                    rels.append(os.path.relpath(spelled, os.path.realpath(cwd) if spelled != full else cwd))
+                    rels.append(os.path.relpath(spelled, os.path.realpath(root) if spelled != full else root))
                 except ValueError:  # another drive on Windows
                     rels.append(spelled)
             if role in DOCS_ONLY_ROLES and any(INSTRUCTION_MD.search(v) for r in rels for v in (slashes(r), fs_spelling(r))):
@@ -116,6 +129,13 @@ def decide(data: dict) -> str | None:
     except Exception as e:  # a guard that can't decide must not wave the call through
         return f"guard error ({type(e).__name__}: {e}); treating the call as unsafe"
     return None
+
+
+def written_text(inp: dict) -> str:
+    """The text a file tool call puts in the file (Write content, Edit/MultiEdit new strings)."""
+    parts = [inp.get("content"), inp.get("new_string"), inp.get("new_source")]
+    parts += [e.get("new_string") for e in inp.get("edits") or [] if isinstance(e, dict)]
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 # hooks.json gives the hook 10 s. Claude Code lets the tool call proceed when a hook times out, so the
@@ -153,10 +173,12 @@ def main() -> int:
                   "checked. Report it to the Lead.", file=sys.stderr)
             return verdict(2)
         return verdict(0)
+    import signal
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _out_of_time)
         signal.alarm(BUDGET_SECONDS)
     else:  # Windows: no SIGALRM, so a watchdog thread ends the process instead
+        import threading
         watchdog = threading.Timer(BUDGET_SECONDS, _out_of_time, args=(None, None))
         watchdog.daemon = True
         watchdog.start()

@@ -1,9 +1,9 @@
 ---
 name: init
-description: Set up this project once, up front. Detects the VCS, host, branches, commit style and test commands, then asks only what is missing (branching, commit, push, PR or merge, deploy) and saves the answers to the developer's workflow profile outside the repository.
+description: Set up this project once, up front. Detects the VCS, host, branches, commit style and test commands, then asks only what is missing (branching, commit, push, PR or merge, deploy, the test commands to trust) and saves the answers to the developer's workflow profile outside the repository.
 argument-hint: "[reset]"
 disable-model-invocation: true
-allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile:*), Bash(git remote get-url --push --all origin)
+allowed-tools: Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" discover:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile show:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile detect:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile missing:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile path:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile set:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile unset:*), Bash(sh "${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh" profile remember:*), Bash(git remote get-url --push --all origin)
 ---
 
 # /engineering-team:init
@@ -23,6 +23,7 @@ Don't copy them from memory.
 ## Rules
 
 - Lead only. Subagents never read, write or act on the profile. Start none.
+- `DATA` must be the real plugin data dir from the line above; `profile` refuses any other.
 - Never write into the repository: no CLAUDE.md edit, no `docs/agent` file, no config file.
   The only things you write are the profile (through `profile set`, `profile remember`
   and `profile confirm`) and your own answer to the user.
@@ -41,7 +42,7 @@ Don't copy them from memory.
    `profile missing --data DATA`.
    - If the argument is `reset`, say what will be replaced and that notes stay, ask once to
      confirm, then run `profile unset` for `vcs`, `host`, `branches`, `commit`, `release`,
-     `deploy` and `models`, run `profile missing --data DATA` again, and go to step 3 with that list.
+     `deploy`, `models` and `commands`, run `profile missing --data DATA` again, and go to step 3 with that list.
    - If a profile exists (the output is not `no workflow profile yet`), show it and ask one
      question: keep / change a field / reset. Reset: as above. Change a field: on a complete profile bound to this checkout, ask only
      about that field, then step 4, then steps 6 and 7. On a stale or incomplete profile, also
@@ -87,6 +88,12 @@ Don't copy them from memory.
    batches of up to 4 questions, the recommended option first and labelled `(Recommended)`.
    `branches.model` is never detected: always ask it when listed. The fields, their options
    and what to record for deploy targets are in `workflows/profile.md` §Onboarding.
+
+   **Test commands.** For each of `commands.test`, `commands.lint` and `commands.typecheck`
+   that is unset, take the command discover declared (package scripts, CI) and ask about all of
+   them in one question inside those batches, the detected command as the `(Recommended)`
+   answer. Never save a command the user didn't accept: `etk.sh verify` runs it without a
+   prompt once the profile is confirmed. Skip a command discover didn't find.
 4. **Save the fields.** Run `profile set <path> '<json>' --data DATA` for each answer, and for each
    detected fact that step 3 cleared for saving. On the change path of a complete profile
    bound to this checkout, write only the chosen field. For example `profile set release.integrate '"pr"' --data DATA`. An
@@ -99,16 +106,18 @@ Don't copy them from memory.
    - the most subagents to run in parallel, or a machine-load limit (for example one at a
      time, no worktrees);
    - anything that must never appear in commits or files (words, trailers, names);
-   - the test or lint command, only if discover found none.
+   - the test command, only if discover found none (save it as `commands.test`, not a note).
    Skip a note that `profile show --json --data DATA` already lists. Save a note with
-   `profile remember "<fact>" --data DATA` only after the user agrees to keep it. A test or
-   lint command goes in as a note too. Notes are free text. `team` runs read them through
+   `profile remember "<fact>" --data DATA` only after the user agrees to keep it. Notes are
+   free text. `team` runs read them through
    `profile show --json` as the user's preferences. `profile show --brief` prints only how
    many there are, and no hook or check enforces them. Say that when you save the first one.
    Never claim a note is enforced.
 6. **Confirm.** Run `profile show --brief --data DATA` and show the output to the user. Run
-   `profile confirm --data DATA` only after they have seen it and agree. Changing any field
-   undoes the confirmation, so confirm last.
+   `profile confirm --data DATA` only after they have seen it and agree. It is deliberately not
+   pre-approved, so Claude Code asks for permission: that click is the user's confirmation, so
+   say so before you run it. Changing any field undoes the confirmation, so confirm last. A
+   profile confirmed by an older version is upgraded on its own.
 7. **Summary.** Finish with exactly five lines: what was detected; what was saved or kept
    (and whether it is confirmed); where the profile file lives (`profile path --data DATA`);
    anything in the repository you ignored; the next command to try, such as
