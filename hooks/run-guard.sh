@@ -200,6 +200,7 @@ esac
 if [ -n "$cache" ] && [ -f "$cache" ]; then
   cached=
   IFS= read -r cached < "$cache" 2>/dev/null
+  cached=${cached%[[:cntrl:]]}  # a CRLF file (written by a Windows tool) leaves a carriage return
   to_unix "$cached"
   cached=$unix
   etk_in_folders "$cached" convert && cached=  # the project never chooses the interpreter

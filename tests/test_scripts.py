@@ -1183,17 +1183,10 @@ class LauncherPythonTests(unittest.TestCase):
         script = self.without_absolute_pythons(ROOT / "hooks" / "run-guard.sh")
         data = self.tmp / "data"
         data.mkdir()
-        (data / "guard-python").write_text(str(blocker) + "\n")
+        (data / "guard-python").write_bytes(str(blocker).encode() + b"\r\n")  # CRLF, as a Windows tool writes it
         r = self.guard_with_cache(script, data)
         self.assertEqual(r.returncode, 2)  # the cached interpreter's own verdict stands
-        if not (data / "guard-python").exists():  # say why: trace the run that dropped the cache
-            (data / "guard-python").write_text(str(blocker) + "\n")
-            env = {"PATH": bin_path(self.bin, *([] if WINDOWS else ["/usr/bin", "/bin"])), "CLAUDE_PLUGIN_DATA": str(data)}
-            t = subprocess.run([SH, "-x", str(script)], input='{"agent_type":"engineering-team:developer"}', env=env,
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-            lines = t.stderr.splitlines()
-            at = next((i for i, x in enumerate(lines) if "cache=" in x and "guard-python" in x), 0)
-            self.fail("cache dropped:\n" + "\n".join(lines[at:at + 90]))
+        self.assertTrue((data / "guard-python").exists())
         # without CLAUDE_PLUGIN_DATA nothing is read or written
         self.fake_python("python3", version_ok=False)
         self.fake_python("python3.13", version_ok=True)

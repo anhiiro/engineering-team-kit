@@ -189,6 +189,7 @@ esac
 if [ -n "$cache" ] && [ -z "${ETK_PYTHON:-}" ] && [ -f "$cache" ]; then
   cached=
   IFS= read -r cached < "$cache" 2>/dev/null
+  cached=${cached%[[:cntrl:]]}  # a CRLF file (written by a Windows tool) leaves a carriage return
   etk_in_folders "$cached" convert && cached=  # inside the project: the project must never choose the interpreter
   case $cached in
     /*|[A-Za-z]:/*|[A-Za-z]:'\'*)
