@@ -1,5 +1,5 @@
 {
-  "description": "Tells every session what etk is (SessionStart), and a seatbelt for engineering-team subagents: blocks push/deploy/destructive git, secret files and write-style MCP tools. No effect on the main session or other plugins.",
+  "description": "SessionStart injects the one-page using-etk skill (and the names of docs/agent/*.md files, if any). PreToolUse runs on every tool call in every session: the main session and other plugins' agents pay only a `sh` start and leave at once; engineering-team subagents get the guard, which blocks push/deploy/destructive git, secret files, ledger writes and write-style MCP tools.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
             "timeout": 5
           }
         ]
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run-guard.sh\"",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run-guard.sh\"",
             "timeout": 10
           }
         ]
