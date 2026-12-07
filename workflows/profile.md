@@ -52,7 +52,7 @@ itself. Build and fix don't onboard. When you do, add this line to the first que
    `profile set commands.test '"npm test"' --data …`. Then show the user
    `profile show --brief --data …` and run `profile confirm --data …`. `confirm` is
    deliberately not pre-approved: Claude Code asks for permission, and that click is the
-   user's confirmation. A profile saved by an older version needs one re-confirm.
+   user's confirmation. A profile confirmed by an older version is upgraded on its own; nothing to ask.
 
 ## Changing it later
 

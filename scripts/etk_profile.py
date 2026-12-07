@@ -813,9 +813,35 @@ def legacy_settings_hash(prof: dict) -> str:
     return hashlib.sha256(_settings_body(prof)).hexdigest()
 
 
+MIGRATED_FILE = "confirm-keyed"  # in the data dir: older unkeyed confirmations were upgraded once
+
+
+def migrate_legacy(data: Path) -> None:
+    """Upgrade, once per data dir, every profile confirmed in the old unkeyed format to the keyed
+    one, so an upgrade never asks the developer to confirm again. Afterwards (the marker file
+    exists) an unkeyed hash confirms nothing, so a hand-made one written later doesn't count.
+    Needs the data dir's binding key; without one, or on any error, nothing changes and the next
+    call tries again."""
+    try:
+        if (data / MIGRATED_FILE).exists():
+            return
+        key = _read_key(data / KEY_FILE)
+        if not key:
+            return
+        for path in sorted((data / "projects").glob("*/profile.json")):
+            with profile_lock(path, data):
+                prof = load(path)
+                if confirmation(prof, key) == "legacy":
+                    prof["confirmed_hash"] = settings_hash(prof, key)
+                    save(path, prof, data)
+        (data / MIGRATED_FILE).write_text("1\n", encoding="utf-8")
+    except (OSError, UsageError, ValueError):
+        return
+
+
 def confirmation(prof: dict, key: bytes | None = None) -> str:
-    """"confirmed", "never" (no confirm recorded), "legacy" (confirmed in the old unkeyed format:
-    re-confirm) or "changed" (edited since the confirm, or confirmed under another key)."""
+    """"confirmed", "never" (no confirm recorded), "legacy" (confirmed in the old unkeyed format and
+    not upgraded by `migrate_legacy`) or "changed" (edited since the confirm, or under another key)."""
     stored = prof.get("confirmed_hash")
     if not prof.get("confirmed_at") or not isinstance(stored, str):
         return "never"
@@ -1187,6 +1213,7 @@ def activate(data: Path) -> bytes:
     """Make `data`'s binding key the one `settings_hash` uses in this process (read only: a missing
     key gives a throwaway one, so nothing counts as confirmed)."""
     global _ACTIVE_KEY
+    migrate_legacy(data)
     _ACTIVE_KEY = binding_key(data)
     return _ACTIVE_KEY
 
@@ -1394,6 +1421,7 @@ def main(argv: list[str] | None = None) -> int:
         ident = identify(None, data)
         ident = keyed(ident, data, create=saving)
         global _ACTIVE_KEY
+        migrate_legacy(data)
         _ACTIVE_KEY = binding_key(data)  # created just above when saving
 
         def store(prof: dict) -> None:

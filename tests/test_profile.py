@@ -1626,7 +1626,29 @@ class ConfirmationTests(Base):
         r = self.authorize_push(d)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_an_old_format_profile_needs_a_reconfirm(self):
+    def test_an_upgrade_keeps_an_old_confirmation_without_asking_again(self):
+        """A data dir from before keyed confirmations: the first command upgrades it, once."""
+        d = self.repo(remote="https://github.com/o/r.git")
+        self.ok(d, "set", "release.push", "auto")
+        self.ok(d, "confirm")
+        path, prof = self.stored(d)
+        prof["confirmed_hash"] = etk_profile.legacy_settings_hash(prof)
+        path.write_text(json.dumps(prof), encoding="utf-8")
+        (self.data / etk_profile.MIGRATED_FILE).unlink()  # as an older version left it
+        brief = self.ok(d, "show", "--brief")
+        self.assertNotIn(etk_profile.LEGACY_CONFIRM, brief)
+        self.assertFalse(brief.strip().endswith("(unconfirmed)"), brief)
+        r = self.authorize_push(d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        _, upgraded = self.stored(d)
+        self.assertNotEqual(upgraded["confirmed_hash"], etk_profile.legacy_settings_hash(upgraded))
+        self.assertTrue((self.data / etk_profile.MIGRATED_FILE).exists())
+        # after the upgrade an unkeyed hash written by hand counts for nothing
+        upgraded["confirmed_hash"] = etk_profile.legacy_settings_hash(upgraded)
+        path.write_text(json.dumps(upgraded), encoding="utf-8")
+        self.assertEqual(self.authorize_push(d).returncode, 2)
+
+    def test_an_old_format_profile_written_after_the_upgrade_needs_a_reconfirm(self):
         """What an older version wrote: confirmed_hash = unkeyed SHA-256 of the settings."""
         d = self.repo(remote="https://github.com/o/r.git")
         self.ok(d, "set", "release.push", "auto")

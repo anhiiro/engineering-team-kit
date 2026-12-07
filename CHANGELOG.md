@@ -7,8 +7,9 @@ All notable changes to this plugin. Versions follow semver; the version in
 
 ### Behaviour changes to check when upgrading
 
-- Confirm your workflow profile again: `confirmed_hash` is now an HMAC keyed with the data dir's
-  `binding.key`, and older profiles show `re-confirm: profile confirmation format changed`.
+- `confirmed_hash` is now an HMAC keyed with the data dir's `binding.key`. A profile confirmed in
+  the old format is upgraded once, on the first command, so nobody has to confirm again; after that
+  an unkeyed hash confirms nothing.
 - `--data` must be a folder directly in `<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/data/` whose name
   contains `engineering-team`.
 - New ledgers are version 3 and signed (HMAC-SHA256 `mac`, key `$ETK_KEY_FILE` or

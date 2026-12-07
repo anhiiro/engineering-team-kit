@@ -117,7 +117,7 @@ Don't copy them from memory.
    `profile confirm --data DATA` only after they have seen it and agree. It is deliberately not
    pre-approved, so Claude Code asks for permission: that click is the user's confirmation, so
    say so before you run it. Changing any field undoes the confirmation, so confirm last. A
-   profile saved by an older version asks for one re-confirm.
+   profile confirmed by an older version is upgraded on its own.
 7. **Summary.** Finish with exactly five lines: what was detected; what was saved or kept
    (and whether it is confirmed); where the profile file lives (`profile path --data DATA`);
    anything in the repository you ignored; the next command to try, such as
