@@ -1,19 +1,10 @@
 """Data tables for the guard: roles, patterns, flag lists, tool lists. No logic."""
 from __future__ import annotations
 
-import fnmatch
-import glob
-import itertools
-import json
+# Only cheap modules at import time: the guard runs once per tool call, and most calls need
+# nothing heavier than `re`. Others (subprocess, tempfile, glob, shlex...) are imported where used.
 import os
 import re
-import shlex
-import signal
-import subprocess
-import sys
-import tempfile
-from typing import Any
-
 
 
 PREFIX = "engineering-team:"
@@ -36,9 +27,9 @@ INLINE_CODE = re.compile(r"^(python[\d.]*|pypy[\d.]*|node(js)?|ruby[\d.]*|perl[\
 
 WRITE_CODE = re.compile(
     r"writeFile|appendFile|writeSync|createWriteStream|copyFile|rmSync|unlinkSync|renameSync|"
-    r"\.write_(text|bytes)\(|open\([^)]*,\s*(mode\s*=\s*)?['\"](r\+|[wax])|"
+    r"\.write_(text|bytes)\(|open\([^)]{0,200},\s*(mode\s*=\s*)?['\"](r\+|[wax])|"
     r"os\.(remove|unlink|rename|replace|system|popen)|shutil\.|subprocess|child_process|"
-    r"file_put_contents|File\.write|open\s*\(?\s*\w+\s*,\s*['\"]\s*\+?>|print\s*>\s*['\"]", re.I)
+    r"file_put_contents|File\.write|open\s*\(?\s*\w{1,64}\s*,\s*['\"]\s*\+?>|print\s*>\s*['\"]", re.I)
 
 
 # Flags that make an interpreter run code given on the command line, or read it from stdin.
@@ -58,19 +49,44 @@ FORMATTER_WRITE = {("prettier", "-w"), ("gofmt", "-w"), ("rubocop", "-a"), ("rub
 
 
 SECRET_NAME = re.compile(
-    r"(^|/)(\.env(\.[\w-]+)?|id_rsa|id_ed25519|[^/]*\.pem|[^/]*\.p12|[^/]*\.key|credentials\.json"
-    r"|service-account[^/]*\.json|\.npmrc|\.pypirc)$"
+    r"(^|/)(\.env(\.[\w-]+)?|id_rsa|id_dsa|id_ecdsa|id_ed25519|[^/]*\.pem|[^/]*\.p12|[^/]*\.pfx|[^/]*\.key"
+    r"|credentials\.json|service-account[^/]*\.json|\.npmrc|\.pypirc|\.netrc|_netrc|\.git-credentials"
+    r"|\.aws/credentials|kubeconfig|\.kube/config)$", re.I
 )
 
 
-SECRET_OK = re.compile(r"\.(example|sample|template|dist)$")
+SECRET_OK = re.compile(r"\.(example|sample|template|dist)$", re.I)
 
 
-GIT_GLOBAL_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+# Key and certificate files under a test-fixture folder are test data, not secrets.
+SECRET_FIXTURE = re.compile(r"(^|/)(fixtures?|__fixtures__|testdata|test-data)/(.*/)?[^/]*\.(pem|key|crt|p12|pfx)$",
+                            re.I)
+
+
+# `.npmrc` is only a secret when it holds a token.
+NPMRC = re.compile(r"(^|/)\.npmrc$", re.I)
+NPMRC_TOKEN = re.compile(r"_auth", re.I)
+
+
+GIT_GLOBAL_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                       "--super-prefix"}
+
+
+# Global options git accepts without a value. git doesn't abbreviate these; anything else before the
+# subcommand is either an error or something the guard can't follow.
+GIT_GLOBAL_FLAGS = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects", "--no-lazy-fetch",
+                    "--no-optional-locks", "--no-advice", "--literal-pathspecs", "--glob-pathspecs",
+                    "--noglob-pathspecs", "--icase-pathspecs", "--html-path", "--man-path", "--info-path",
+                    "--exec-path", "--version", "-v", "--help", "-h"}
+
+
+# The ones a read-only role may use: display only.
+GIT_GLOBAL_READ = {"-P", "--no-pager", "--no-optional-locks", "--literal-pathspecs", "--no-advice", "--version",
+                   "--help"}
 
 
 WRAPPERS = {"sudo", "doas", "env", "command", "builtin", "nohup", "time", "exec", "xargs", "setsid", "timeout",
-            "nice", "ionice", "stdbuf", "caffeinate", "unbuffer"}
+            "nice", "ionice", "stdbuf", "caffeinate", "unbuffer", "busybox"}
 
 
 # Options that take a value, and the plain flags we know for each wrapper. An option we
@@ -99,6 +115,7 @@ WRAPPER_FLAGS = {
     "timeout": {"--preserve-status", "--foreground", "-v", "--verbose"}, "ionice": {"-t"},
     "caffeinate": dash("dimsu"), "time": dash("pva") | {"--append", "--portability", "--verbose"},
     "exec": dash("cl"), "setsid": dash("cfw"), "unbuffer": {"-p"}, "builtin": set(), "nohup": set(), "stdbuf": set(),
+    "busybox": set(),
     "xargs": dash("0rtpxo") | {"--null", "--no-run-if-empty", "--verbose", "--interactive"}, "nice": set(),
 }
 
@@ -111,7 +128,52 @@ SHELL_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "{", "}"
                   "esac", "select", "coproc"}
 
 
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "pdksh", "yash", "posh", "hush", "rbash", "lksh"}
+
+
+# Shells whose language this guard doesn't parse: their -c text and stdin can't be checked.
+OTHER_SHELLS = {"csh", "tcsh", "fish", "nu", "xonsh", "elvish", "rc", "es", "ion", "oil", "osh", "ysh"}
+
+
+# Programs that start another program from their arguments. `script`, `flock`, `watch` and `parallel`
+# hand it to a shell; checked in checks.runner_commands().
+RUNNER_PROGRAMS = {"script", "flock", "watch", "parallel"}
+
+
+# Programs that take a subcommand. Behind `xargs`/`parallel` the subcommand can come from stdin, so a
+# call with none visible can't be checked.
+SUBCOMMAND_TOOLS = {"git", "gh", "glab", "npm", "pnpm", "yarn", "bun", "docker", "podman", "kubectl", "helm",
+                    "terraform", "tofu", "terragrunt", "pulumi", "cargo", "twine", "poetry", "uv", "aws", "gcloud",
+                    "az", "vercel", "netlify", "fly", "flyctl", "firebase", "wrangler", "serverless", "sls", "make",
+                    "svn", "hg", "mvn", "gradle", "gradlew", "gem", "cdk", "shopify", "claude", "etk.sh"}
+
+
+# Programs that only read their operands (and print). A path they name isn't written.
+READERS = {"cat", "tac", "less", "more", "most", "head", "tail", "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack",
+           "ls", "dir", "vdir", "tree", "wc", "diff", "cmp", "comm", "stat", "file", "du", "df", "jq", "yq", "md5sum",
+           "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "cksum", "sum", "od", "xxd",
+           "hexdump", "strings", "realpath", "readlink", "basename", "dirname", "test", "[", "echo", "printf", "true",
+           "false", "pwd", "which", "type", "cut", "tr", "uniq", "nl", "fold", "column", "paste", "join", "expand",
+           "unexpand", "fmt", "rev", "bat", "batcat", "ps", "date", "id", "whoami", "uname", "hostname", "sleep",
+           "seq", "yes", "zcat", "gzcat", "bzcat", "xzcat", "zless", "look", "colordiff", "delta", "sort", "shasum",
+           "lsof", "pgrep", "command", "hash", "alias", "unalias", "set", "unset", "shift", "local", "export",
+           "declare", "typeset", "readonly", "read", "wait", "jobs", "exit", "return", "break", "continue", "let",
+           ":", "getconf", "nproc", "free", "uptime", "env", "printenv", "locale", "tput", "stty", "clear"}
+
+
+# Option spellings that name an output file or directory, for any program.
+OUTPUT_OPTS = {"-o", "--output", "-C", "--directory", "-t", "--target-directory", "--output-file", "--out-file",
+               "--outfile", "--output-dir", "--out-dir", "--outdir"}
+
+
+# Programs that write the paths they name; a read-only role may use them only on scratch paths.
+READ_ONLY_WRITERS = {"unlink", "rmdir", "mkdir", "shred", "gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma",
+                     "unlzma", "zstd", "unzstd", "lz4", "rsync", "scp", "zip", "unzip", "sort", "curl", "wget",
+                     "tar", "bsdtar"}
+
+
+# Programs that start an unguarded Claude Code session.
+CLAUDE_CLI = {"claude", "claude-code"}
 
 WINDOWS = os.name == "nt"
 # Extensions Windows adds when it looks a program up; `git.exe` runs git.
@@ -127,7 +189,12 @@ WINDOWS_LAUNCHERS = {"cmd", "powershell", "pwsh", "powershell_ise", "wsl", "wslg
 MAX_DEPTH = 4
 
 
-UNSET: Any = object()  # "not given", as opposed to None (= directory unknown)
+UNSET = object()  # "not given", as opposed to None (= directory unknown)
+
+
+# Longer commands are refused before parsing: a regex can't be interrupted by the time budget on
+# Windows, and no agent needs a command this long (write it to a script file instead).
+MAX_COMMAND = 64 * 1024
 
 
 OPERATORS = ["&>>", "<<<", "<<-", ">>", "&&", "||", ";;", "|&", "&>", ">&", "<&", ">|", "<<", "<>",
@@ -149,7 +216,9 @@ CHECKOUT_OK_FLAGS = {"-b", "-B", "--detach", "-q", "--quiet", "--track", "-t", "
 # Config that decides where a push goes or which programs git runs. A subagent changing it could
 # redirect the Lead's next push (or select another developer's workflow profile), so only reads pass.
 GIT_CONFIG_GUARDED = re.compile(r"^((remote|url|filter|diff|credential|include|includeif|branch|alias|pager|"
-                                r"sequence|gpg|merge|http|submodule)(\.|$)|core\.(hookspath|sshcommand|fsmonitor|pager|"
+                                r"sequence|gpg|merge|http|submodule|lfs|trailer|difftool|mergetool|sendemail|"
+                                r"uploadpack|receive|browser|web|man|guitool|interactive|protocol|ssh)(\.|$)|"
+                                r"core\.(hookspath|sshcommand|fsmonitor|pager|"
                                 r"editor|askpass|gitproxy|attributesfile|excludesfile|worktree)$|"
                                 r"commit\.gpgsign$|push\.)", re.I)
 
@@ -167,7 +236,13 @@ GIT_CONFIG_WITH_VALUE = {"-f", "--file", "--blob", "--type", "--default", "--com
 GIT_REMOTE_WRITES = {"add", "set-url", "rename", "remove", "rm", "set-branches"}
 
 
-SQL_DESTRUCTIVE = re.compile(r"\b(drop\s+(table|database)|truncate\s+table|dropdatabase)", re.I)
+# Statements that change or destroy data in a server database (a local sqlite file is the project's own).
+SQL_DESTRUCTIVE = re.compile(r"\b(drop|truncate|alter)\b|\bdelete\s+from\b|\bupdate\s+[\w.\"`\[\]]{1,128}\s+set\b|"
+                             r"dropdatabase|\.drop\s*\(|\bdelete(many|one)\b|\.remove\s*\(|\bflush(all|db)\b", re.I)
+
+
+SQL_CLIENTS = {"psql", "mysql", "mariadb", "mongosh", "mongo", "sqlcmd", "clickhouse-client", "cqlsh", "redis-cli",
+               "cockroach", "pgcli", "mycli", "usql"}
 
 
 PKG_OPTS = {"--prefix", "--workspace", "-w", "--filter", "-C", "--registry", "--cwd", "--userconfig", "--cache"}
@@ -185,37 +260,97 @@ HELM_OPTS = {"-n", "--namespace", "--kube-context", "--kubeconfig", "--kube-toke
 DOCKER_OPTS = {"-H", "--host", "--context", "-c", "-l", "--log-level", "--config", "--tlscacert", "--tlscert", "--tlskey"}
 
 
-# tool -> (global options that take a value, {first subcommand(s)}, reason)
+# tool -> (global options that take a value, {subcommand word sequences}, reason). A sequence counts
+# wherever it appears among the words that aren't options (up to `--`), so an option the guard doesn't
+# know (`npm --otp 1 publish`, `kubectl --v 5 apply`) can't hide it by shifting the subcommand.
+_PUBLISH = "publishing packages needs explicit user approval"
+_DEPLOY = "deploys need explicit user approval"
+_INFRA = "infrastructure changes need explicit user approval"
+_MERGE = "merging/releasing needs explicit user approval"
 DEPLOY_TOOLS = {
-    "npm": (PKG_OPTS, {("publish",), ("unpublish",)}, "publishing packages needs explicit user approval"),
-    "pnpm": (PKG_OPTS, {("publish",), ("unpublish",)}, "publishing packages needs explicit user approval"),
-    "yarn": (PKG_OPTS, {("publish",), ("npm", "publish")}, "publishing packages needs explicit user approval"),
-    "bun": (PKG_OPTS, {("publish",)}, "publishing packages needs explicit user approval"),
-    "cargo": ({"-Z", "--config", "--manifest-path"}, {("publish",)}, "publishing packages needs explicit user approval"),
-    "twine": (set(), {("upload",)}, "publishing packages needs explicit user approval"),
-    "gem": (set(), {("push",)}, "publishing packages needs explicit user approval"),
+    "npm": (PKG_OPTS, {("publish",), ("unpublish",), ("deprecate",)}, _PUBLISH),
+    "pnpm": (PKG_OPTS, {("publish",), ("unpublish",)}, _PUBLISH),
+    "yarn": (PKG_OPTS, {("publish",), ("npm", "publish")}, _PUBLISH),
+    "bun": (PKG_OPTS, {("publish",)}, _PUBLISH),
+    "cargo": ({"-Z", "--config", "--manifest-path"}, {("publish",), ("yank",)}, _PUBLISH),
+    "twine": (set(), {("upload",)}, _PUBLISH),
+    "poetry": ({"-C", "--directory", "-P", "--project"}, {("publish",)}, _PUBLISH),
+    "uv": ({"--directory", "--project", "--config-file", "--cache-dir"}, {("publish",)}, _PUBLISH),
+    "flit": (set(), {("publish",)}, _PUBLISH),
+    "hatch": (set(), {("publish",)}, _PUBLISH),
+    "gem": (set(), {("push",), ("yank",)}, _PUBLISH),
+    "dotnet": (set(), {("nuget", "push")}, _PUBLISH),
+    "mvn": ({"-f", "--file", "-s", "--settings", "-P", "--activate-profiles", "-pl", "--projects", "-D"},
+            {("deploy",), ("deploy:deploy",), ("deploy:deploy-file",), ("release:perform",), ("release:prepare",)},
+            _PUBLISH),
     "shopify": ({"--path", "--store", "-s"}, {("app", "deploy"), ("app", "release"), ("theme", "push"),
                                               ("theme", "publish"), ("theme", "delete")},
                 "deploying to a Shopify store needs explicit user approval"),
-    "fly": (set(), {("deploy",)}, "deploys need explicit user approval"),
-    "flyctl": (set(), {("deploy",)}, "deploys need explicit user approval"),
-    "firebase": (set(), {("deploy",)}, "deploys need explicit user approval"),
-    "serverless": (set(), {("deploy",)}, "deploys need explicit user approval"),
-    "sls": (set(), {("deploy",)}, "deploys need explicit user approval"),
-    "wrangler": (set(), {("deploy",), ("publish",)}, "deploys need explicit user approval"),
-    "cdk": (set(), {("deploy",), ("destroy",)}, "deploys need explicit user approval"),
-    "kubectl": (KUBE_OPTS, {(v,) for v in ("apply", "delete", "replace", "rollout", "patch", "scale", "create", "edit",
-                                           "drain")}, "infrastructure changes need explicit user approval"),
-    "helm": (HELM_OPTS, {(v,) for v in ("install", "upgrade", "uninstall", "rollback", "delete")},
-             "infrastructure changes need explicit user approval"),
-    "terraform": (set(), {("apply",), ("destroy",)}, "infrastructure changes need explicit user approval"),
-    "tofu": (set(), {("apply",), ("destroy",)}, "infrastructure changes need explicit user approval"),
-    "pulumi": ({"--cwd", "-C", "--stack", "-s"}, {("up",), ("destroy",)}, "infrastructure changes need explicit user approval"),
-    "docker": (DOCKER_OPTS, {("push",), ("image", "push"), ("manifest", "push"), ("compose", "push")},
-               "pushing images needs explicit user approval"),
-    "gh": ({"-R", "--repo"}, {("pr", "merge"), ("release", "create"), ("repo", "delete")},
-           "merging/releasing needs explicit user approval"),
+    "fly": (set(), {("deploy",)}, _DEPLOY),
+    "flyctl": (set(), {("deploy",)}, _DEPLOY),
+    "firebase": (set(), {("deploy",)}, _DEPLOY),
+    "serverless": (set(), {("deploy",), ("remove",)}, _DEPLOY),
+    "sls": (set(), {("deploy",), ("remove",)}, _DEPLOY),
+    "netlify": (set(), {("deploy",)}, _DEPLOY),
+    "wrangler": (set(), {("deploy",), ("publish",)}, _DEPLOY),
+    "cdk": (set(), {("deploy",), ("destroy",)}, _DEPLOY),
+    "gcloud": (set(), {("deploy",)}, _DEPLOY),
+    "az": (set(), {("deploy",), ("deployment", "create"), ("up",)}, _DEPLOY),
+    "kubectl": (KUBE_OPTS, {(v,) for v in ("apply", "delete", "replace", "patch", "scale", "create", "edit", "drain",
+                                           "set", "label", "annotate", "taint", "cordon", "uncordon", "autoscale",
+                                           "expose", "run")}
+                | {("rollout", v) for v in ("restart", "undo", "pause", "resume")}, _INFRA),
+    "helm": (HELM_OPTS, {(v,) for v in ("install", "upgrade", "uninstall", "rollback", "delete", "push")}, _INFRA),
+    "terraform": ({"-chdir"}, {("apply",), ("destroy",)}, _INFRA),
+    "tofu": ({"-chdir"}, {("apply",), ("destroy",)}, _INFRA),
+    "terragrunt": (set(), {("apply",), ("destroy",)}, _INFRA),
+    "pulumi": ({"--cwd", "-C", "--stack", "-s"}, {("up",), ("update",), ("destroy",)}, _INFRA),
+    "docker": (DOCKER_OPTS, {("push",)}, "pushing images needs explicit user approval"),
+    "podman": (DOCKER_OPTS, {("push",)}, "pushing images needs explicit user approval"),
+    "gh": ({"-R", "--repo"}, {("pr", "merge"), ("release", "create"), ("release", "upload"), ("release", "edit"),
+                              ("release", "delete"), ("repo", "delete"), ("repo", "edit"), ("alias", "set"),
+                              ("workflow", "run"), ("secret", "set"), ("secret", "delete"), ("variable", "set"),
+                              ("variable", "delete"), ("run", "rerun")}, _MERGE),
+    "glab": ({"-R", "--repo"}, {("mr", "merge"), ("mr", "approve"), ("release", "create"), ("release", "upload"),
+                                ("release", "delete"), ("repo", "delete"), ("alias", "set"), ("ci", "run")}, _MERGE),
+    "svn": (set(), {("commit",), ("ci",), ("import",)}, "committing to a Subversion server needs explicit user approval"),
+    "hg": (set(), {("push",)}, "pushing is up to the user; leave commits local"),
 }
+
+
+# Words after these docker subcommands belong to a container's command, not to docker.
+DOCKER_INNER = {"run", "exec", "create"}
+
+
+# Package-manager and task-runner targets that ship something (`npm run deploy:prod`, `make release`).
+DEPLOY_WORDS = {"deploy", "deploys", "deployment", "release", "releases", "publish", "ship", "shipit", "promote"}
+# Targets that only build or check something (`test:release-notes`, `build:release`) don't ship it.
+DEPLOY_SAFE_FIRST = {"test", "tests", "lint", "check", "checks", "typecheck", "build", "fmt", "format", "verify",
+                     "validate", "dry", "preview", "plan", "diff"}
+
+
+def deploy_name(name: str) -> bool:
+    words = [w for w in re.split(r"[:\-_./]+", name.lower()) if w]
+    return bool(words) and words[0] not in DEPLOY_SAFE_FIRST and any(w in DEPLOY_WORDS for w in words)
+TASK_RUNNERS = {"make", "gmake", "just", "task", "rake", "invoke", "fab", "cap", "mage", "gradle", "gradlew"}
+TASK_OPTS = {"-C", "--directory", "-f", "--file", "--makefile", "-I", "--include-dir", "-o", "-W", "-l", "-j",
+             "--justfile", "-d", "--working-directory", "-t", "--taskfile", "-p", "--project-dir", "-b",
+             "--build-file", "-g", "--gradle-user-home"}
+SCRIPT_RUNNERS = {"npm": {"run", "run-script", "rum", "urn"}, "pnpm": {"run"}, "yarn": {"run"}, "bun": {"run"}}
+# Package-manager commands that aren't scripts (`yarn add release-it` installs a package).
+PKG_BUILTINS = {"add", "install", "i", "ci", "remove", "rm", "uninstall", "un", "upgrade", "up", "update", "why",
+                "info", "init", "create", "dlx", "exec", "x", "test", "t", "link", "ln", "unlink", "outdated",
+                "audit", "cache", "config", "global", "workspace", "workspaces", "list", "ls", "pack", "version",
+                "import", "patch", "patch-commit", "prune", "store", "env", "setup", "licenses", "node", "bin",
+                "root", "help", "login", "logout", "whoami", "owner", "tag", "dedupe", "rebuild", "fetch", "explain",
+                "constraints", "plugin", "set", "search", "view", "show", "outdated", "doctor", "fund", "pm",
+                "upgrade-interactive", "build", "start"}
+
+
+# HTTP clients: a call that changes something on a code host's API is the same as `gh api -X POST`.
+HTTP_CLIENTS = {"curl", "wget", "http", "https", "xh", "xhs", "httpie"}
+CODE_HOST_API = re.compile(r"api\.github\.com|github\.[\w.-]+/api/v3|gitlab\.[\w.-]+/api/|api\.bitbucket\.org|"
+                           r"/api/v4/projects", re.I)
 
 
 RUNNERS = {"npx", "bunx", "pnpx", "pnpm", "yarn", "npm", "uvx", "pipx", "python", "python3"}
@@ -334,7 +469,7 @@ _DIFF = """--stat --shortstat --numstat --name-only --name-status --summary --pa
 --relative --text --submodule --dirstat --compact-summary --stat-width --stat-name-width --stat-count
 --inter-hunk-context --merge-base --cc --combined --dense-combined --no-ext-diff --indent-heuristic
 --no-indent-heuristic --irreversible-delete --pickaxe-all --pickaxe-regex --break-rewrites --find-object
---ws-error-highlight --line-prefix --no-color-moved --skip-to --rotate-to
+--ws-error-highlight --line-prefix --no-color-moved --skip-to --rotate-to --ignore-submodules
 -p -u -s -z -a -b -w -M -C -B -R -S -G -U -l -q -W -1 -2 -3 --""".split()
 
 
@@ -406,11 +541,18 @@ GIT_OPTION_ALLOW.update({
     "remote": {"-v", "--verbose", "--push", "--all"}, "worktree": {"--porcelain", "-z", "--verbose", "--detach", "--quiet", "-q", "-b", "-B"},
     "stash": set(_DIFF) | {"--include-untracked", "--only-untracked"},
     "reflog": set(_LOG) | {"--date"}, "submodule": {"--cached", "--recursive", "--quiet", "-q"},
+    "fetch": set("""--all --tags --no-tags -t -n -q --quiet -v --verbose --dry-run --progress --no-progress --depth
+        --deepen --shallow-since --shallow-exclude --multiple -j --jobs --filter --no-recurse-submodules
+        --no-write-fetch-head --prefetch --show-forced-updates --no-show-forced-updates --ipv4 --ipv6 -4 -6""".split()),
     "add": set("""-A --all -u --update -N --intent-to-add -v --verbose -n --dry-run --ignore-errors --renormalize
         --no-warn-embedded-repo --""".split()),
     "commit": set("""-m --message -F --file -a --all -q --quiet --allow-empty --no-verify -s --signoff --author --date
         -v --verbose --no-edit --allow-empty-message --""".split()),
 })
+
+
+# `git tag`/`git branch` listing options that take a value (`--contains HEAD`).
+LIST_VALUE_FLAGS = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format"}
 
 
 SHORT_WITH_VALUE = {"-n", "-U", "-S", "-G", "-L", "-M", "-C", "-x", "-A", "-B", "-e", "-f", "-m", "-u", "-l", "-c"}
@@ -429,7 +571,8 @@ MCP_BROWSER = re.compile(r"^mcp__(claude-in-chrome|[\w-]*chrome-devtools[\w-]*|[
 
 MCP_WRITE_VERBS = {"push", "merge", "create", "delete", "write", "update", "publish", "deploy", "remove", "edit",
                    "commit", "upload", "send", "post", "promote", "put", "patch", "insert", "add", "set", "move",
-                   "rename", "resolve", "reopen"}
+                   "rename", "resolve", "reopen", "start", "stop", "run", "execute", "exec", "submit", "replace",
+                   "batch", "close", "clone", "approve", "call", "str_replace"}
 
 
 MCP_READ = re.compile(r"^mcp__([\w-]*context7[\w-]*)__(resolve-library-id|get-library-docs)$")
