@@ -820,21 +820,26 @@ def migrate_legacy(data: Path) -> None:
     """Upgrade, once per data dir, every profile confirmed in the old unkeyed format to the keyed
     one, so an upgrade never asks the developer to confirm again. Afterwards (the marker file
     exists) an unkeyed hash confirms nothing, so a hand-made one written later doesn't count.
-    Needs the data dir's binding key; without one, or on any error, nothing changes and the next
-    call tries again."""
+    Needs the data dir's binding key; without one nothing changes. A profile that can't be read
+    or locked is skipped, the others still upgrade, and the marker waits so the next call retries."""
     try:
         if (data / MIGRATED_FILE).exists():
             return
         key = _read_key(data / KEY_FILE)
         if not key:
             return
+        done = True
         for path in sorted((data / "projects").glob("*/profile.json")):
-            with profile_lock(path, data):
-                prof = load(path)
-                if confirmation(prof, key) == "legacy":
-                    prof["confirmed_hash"] = settings_hash(prof, key)
-                    save(path, prof, data)
-        (data / MIGRATED_FILE).write_text("1\n", encoding="utf-8")
+            try:
+                with profile_lock(path, data):
+                    prof = load(path)
+                    if confirmation(prof, key) == "legacy":
+                        prof["confirmed_hash"] = settings_hash(prof, key)
+                        save(path, prof, data)
+            except (OSError, UsageError, ValueError):
+                done = False
+        if done:
+            (data / MIGRATED_FILE).write_text("1\n", encoding="utf-8")
     except (OSError, UsageError, ValueError):
         return
 
@@ -1210,8 +1215,8 @@ def command_argv(cmd) -> list[str] | None:
 
 
 def activate(data: Path) -> bytes:
-    """Make `data`'s binding key the one `settings_hash` uses in this process (read only: a missing
-    key gives a throwaway one, so nothing counts as confirmed)."""
+    """Make `data`'s binding key the one `settings_hash` uses in this process (a missing key gives a
+    throwaway one, so nothing counts as confirmed). Also runs the one-time `migrate_legacy`."""
     global _ACTIVE_KEY
     migrate_legacy(data)
     _ACTIVE_KEY = binding_key(data)

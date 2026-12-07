@@ -1648,6 +1648,24 @@ class ConfirmationTests(Base):
         path.write_text(json.dumps(upgraded), encoding="utf-8")
         self.assertEqual(self.authorize_push(d).returncode, 2)
 
+    def test_one_unreadable_profile_does_not_stop_the_others_upgrading(self):
+        d = self.repo(remote="https://github.com/o/r.git")
+        self.ok(d, "set", "release.push", "auto")
+        self.ok(d, "confirm")
+        path, prof = self.stored(d)
+        prof["confirmed_hash"] = etk_profile.legacy_settings_hash(prof)
+        path.write_text(json.dumps(prof), encoding="utf-8")
+        (self.data / etk_profile.MIGRATED_FILE).unlink()
+        broken = self.data / "projects" / "0-broken" / "profile.json"  # sorts first
+        broken.mkdir(parents=True)  # unreadable, unlike bad JSON which load() recovers
+        etk_profile.migrate_legacy(self.data)
+        _, upgraded = self.stored(d)
+        self.assertNotEqual(upgraded["confirmed_hash"], etk_profile.legacy_settings_hash(upgraded))
+        self.assertFalse((self.data / etk_profile.MIGRATED_FILE).exists())  # retried next time
+        broken.rmdir()
+        etk_profile.migrate_legacy(self.data)
+        self.assertTrue((self.data / etk_profile.MIGRATED_FILE).exists())
+
     def test_an_old_format_profile_written_after_the_upgrade_needs_a_reconfirm(self):
         """What an older version wrote: confirmed_hash = unkeyed SHA-256 of the settings."""
         d = self.repo(remote="https://github.com/o/r.git")
