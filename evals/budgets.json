@@ -1,0 +1,5 @@
+{
+  "_comment": "Optional per-case tool-call budgets for evals/summarize.py. A case whose average tool calls exceed max_tool_calls is flagged OVER. Kept out of case.yaml so the eval runner never sees an unknown key.",
+  "small-fix-stays-small": {"max_tool_calls": 30},
+  "question-does-not-start-a-run": {"max_tool_calls": 6}
+}

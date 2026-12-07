@@ -6,6 +6,9 @@
 Only fields the runner records are shown. Token counts are not in result.json, so they are
 not reported; the tool-call count comes from the run's trace when that file still exists
 ("n/a" otherwise). Several runs of one case are averaged.
+
+The budget column compares the average tool calls with `max_tool_calls` from evals/budgets.json:
+`ok`, `OVER <max>`, or `n/a` (no budget for the case, or no trace to count).
 """
 from __future__ import annotations
 
@@ -17,6 +20,21 @@ from pathlib import Path
 def load(arg: Path) -> dict:
     p = arg / "result.json" if arg.is_dir() else arg
     return json.loads(p.read_text(encoding="utf-8"))
+
+
+def budgets() -> dict[str, int]:
+    p = Path(__file__).resolve().parent / "budgets.json"
+    if not p.is_file():
+        return {}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    return {k: int(v["max_tool_calls"]) for k, v in data.items()
+            if isinstance(v, dict) and isinstance(v.get("max_tool_calls"), int)}
+
+
+def budget_cell(calls: float | None, limit: int | None) -> str:
+    if calls is None or limit is None:
+        return "n/a"
+    return "ok" if calls <= limit else f"OVER {limit}"
 
 
 def tool_calls(trace: str | None) -> int | None:
@@ -55,8 +73,9 @@ def main(argv: list[str]) -> int:
     if not args:
         print("no results", file=sys.stderr)
         return 1
-    print("| case | runs | score | turns | tool calls | cost $ | seconds | failed graders |")
-    print("|---|---|---|---|---|---|---|---|")
+    limits = budgets()
+    print("| case | runs | score | turns | tool calls | budget | cost $ | seconds | failed graders |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for a in args:
         res = load(a)
         ver = (res.get("suite", {}).get("plugins") or [{}])[0].get("version", "?")
@@ -64,6 +83,7 @@ def main(argv: list[str]) -> int:
         for name, n, score, turns, cost, secs, calls, failed in rows(res):
             f = lambda v, fmt: "n/a" if v is None else format(v, fmt)
             print(f"| {name} | {n} | {f(score, '.2f')} | {f(turns, '.0f')} | {f(calls, '.0f')} | "
+                  f"{budget_cell(calls, limits.get(name))} | "
                   f"{f(cost, '.2f')} | {f(secs, '.0f')} | {', '.join(failed) or 'none'} |")
     return 0
 
