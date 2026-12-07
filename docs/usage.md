@@ -22,15 +22,18 @@ test and lint commands) and reports that in a few lines. Then it:
    branch model, commit automatically or ask, push automatically or ask, PR / merge
    directly / leave the branch (with the merge method and whether to wait for CI), the
    deploy target (none, a command, CI on merge, CI on tag; a name, production flag, verify
-   and rollback step only if you give them), and a commit style only when there is no
-   commit tooling and your history is mixed.
+   and rollback step only if you give them), a commit style only when there is no
+   commit tooling and your history is mixed, and the test, lint and typecheck commands it
+   found (the detected command is the recommended answer). Those become `commands.*` in the
+   profile, which `etk.sh verify` runs and records without a permission prompt.
 3. Asks one more round at most for notes the profile has no field for: the language for
    docs, how many subagents may run at once (or "one at a time, no worktrees"), things
-   that must never appear in commits or files, and the test or lint command only if none
-   was found. The commit language is a profile field: it is saved from detection and not
+   that must never appear in commits or files, and the test command only if none was
+   found. The commit language is a profile field: it is saved from detection and not
    asked unless detection found none. A note is saved only if you agree.
 4. Shows the saved profile (`profile show --brief`) and marks it confirmed only after you
-   agree.
+   agree. Claude Code asks your permission for `profile confirm` on purpose: that click is
+   the confirmation. A profile saved by an older version asks for it once more.
 5. Ends with five lines: what was detected, what was saved or kept, where the profile file
    lives, anything in the repository it ignored, and the next command to try.
 
@@ -69,15 +72,19 @@ also just ask: "use etk to fix this".
 
 What you'll see:
 
-1. A short restatement of the goal and 2–7 acceptance criteria (with any assumptions).
-2. The size it picked and why ("lean: developer + one reviewer; full when it touches auth or money").
+1. A short restatement of the goal and 1–7 acceptance criteria (with any assumptions).
+2. The size it picked and why. Tiny: the Lead alone. Standard: the Lead implements and one
+   fresh reviewer checks. Large, or anything touching auth, money, migrations, security or
+   user data: developer agents and the full review loop.
 3. One status line per phase, then the developer, reviewer and QA/UX agents' findings the
    Lead accepted or rejected and why.
 4. A final report: what changed, ACs met or not, a gate table, findings, the commands
    that ran with exit codes, and what wasn't verified.
 
 Changes are left uncommitted unless you said otherwise. The run ledger is in
-`.etk/runs/<id>/gates.json`; `run status` shows where a run is.
+`.etk/runs/<id>/gates.json`, signed so a hand edit is refused; `run status` shows where a run
+is and how many minutes each phase took. `run close` ends a run, runs the final check and
+prints the tables, optionally with `--lesson "…"` lines that `run stats` and `retro` read.
 
 - **fix**: the Lead reproduces the bug with a failing test before changing code. If it
   can't reproduce it, it says what it tried and asks, instead of guessing.

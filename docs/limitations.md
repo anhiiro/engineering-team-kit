@@ -27,6 +27,13 @@ Honest list. If one of these bites you, an issue is welcome.
   Lead following the protocol, on reviewers re-running things, and on you reading the
   report. In the end-to-end runs the Lead did re-run claimed tests and opened screenshots
   itself, but a model can still make mistakes.
+- **The ledger signature catches accidents, not forgery.** Version 3 ledgers carry an
+  HMAC-SHA256 `mac` keyed with `~/.claude/etk/ledger.key` (or `$ETK_KEY_FILE`). Any code running
+  as your user, including a test suite started by `exec`, can read that key and sign a forged
+  ledger, and can edit the `ledger.key.runs` list beside it that catches a rewrite to version 2.
+  So it stops casual and accidental edits, not a deliberate one. A lost or replaced key makes
+  every version 3 run read `TAMPERED`: start a new run. Version 1 and 2 ledgers are unsigned
+  (a warning says so) and lose the etk writes made while an `exec` ran.
 
 ## Learning and evals
 
@@ -53,9 +60,18 @@ Honest list. If one of these bites you, an issue is welcome.
 
 - **It's a seatbelt, not a sandbox.** It parses commands and blocks the destructive things
   agents actually do (push, deploy, reset/stash/clean, `rm -rf` outside the project,
-  secret files, writes by reviewers). A deliberately obfuscated command, or code inside a
-  test file that `npm test` then runs, can still get past it. Use your normal Claude Code
+  writing or staging secret files, writes by reviewers). A deliberately obfuscated command, or code inside a
+  test file that `npm test` then runs, can still get past it: a program name built at run time
+  (`x=git; $x push`, `"$@"`, `$(echo push)`, `read`/`printf -v`, IFS splitting) or by brace
+  expansion (`{git,} push`, `git pus{h,}`) is not resolved. Use your normal Claude Code
   permission settings and, for untrusted code, a container.
+- **It doesn't stop a subagent reading secrets.** `Read` on `.env` and `cat .env` pass for every
+  role, and a developer's `gh auth token` or `git credential fill` passes too (the read-only roles
+  are held to a short list of git subcommands, which excludes `credential`). The only reads it blocks are the keys that sign the
+  ledger and the profile (`~/.claude/etk/`, `$ETK_KEY_FILE`, any `binding.key`), also through
+  `Grep` or `grep -r` over a folder that holds them. Secret files are judged by name (after
+  resolving links and 8.3 names), except `.npmrc`, which counts only when it holds a token;
+  `.env.example`-style names and key files under a test-fixture folder are allowed.
 - **It is a best-effort tripwire built on a static shell parse, not a sandbox.** It reads the
   command text and guesses what the shell will do (which directory later segments run in,
   what a wrapper or option swallows, what `eval`, `trap` or a here-string will execute).
@@ -70,8 +86,8 @@ Honest list. If one of these bites you, an issue is welcome.
   passes. Anything else is blocked for our agents. If Claude Code adds a harmless tool and
   an agent needs it, add it to `SAFE_TOOLS` in `hooks/guardlib/rules.py`. The main session only pays
   for a `sh` start per tool call; the wrapper exits before Python runs. A subagent call pays for the
-  guard itself (about 65 ms on the dev machine, 149 ms before the interpreter was cached in
-  `guard-python` in the plugin data dir; delete that file to force a fresh search). A cached
+  guard itself (see [What the guard costs](#what-the-guard-costs)), with the interpreter cached in
+  `guard-python` in the plugin data dir; delete that file to force a fresh search. A cached
   interpreter must answer through a handshake from `guard.py` itself, which catches a stale or
   nonsense cache. It is not proof against code that deliberately plants a program imitating it.
 - **Only some launchers are looked through.** The command behind `uv run`, `uvx`, `poetry run`,
@@ -83,13 +99,13 @@ Honest list. If one of these bites you, an issue is welcome.
 - **Profile and release records are protected by name, not by a secret.** Subagents can't
   write into the plugin data dir or `.etk/` (or `cd` into them), and can't run `profile set…`
   or any `etk run` subcommand that writes (they may run `check`, `render`, `status`, `latest`,
-  `ready`, `preflight`, `stats`, and `etk exec` where their role allows the command). They also can't change remotes, branch push
+  `ready`, `preflight`, `stats`, and `etk.sh exec` or `etk.sh verify` where their role allows the command). They also can't change remotes, branch push
   targets, URL rewrites, proxy and TLS settings (`http.*`), submodule settings, hooks, filters, diff and merge drivers, credentials, includes,
   aliases, pagers, editors or signing programs through `git config`/`git remote`, or write
   `.git/config`, `.git/hooks/`, `.git/info/`, `~/.gitconfig` or `~/.config/git/`, because those
   decide where the Lead pushes or what git runs for it. The profile is looked up by the
   origin URL; its `auto` settings only count in the checkout and for the push URL it was
-  confirmed with (keyed hashes, never stored as text, of the raw list of every push URL and fetch URL of `origin`, in order, never parsed, and of the git settings that decide where a push goes: `remote.origin.*` other than the URLs, refspecs and fetch housekeeping, `core.sshCommand`, `core.gitProxy`, `http.*`, `push.*`, `submodule.recurse` and `submodule.*.url`, but not `remote.origin.gh-resolved`, which `gh repo set-default` writes and which does not change where a push goes (it does choose the repository `gh pr create` targets, see Not covered); `release.push: auto` also needs a plain `git push` to go to `origin`). The hash key is a random per-data-dir secret (`binding.key`, mode 0600); if it is lost or unusable a new one is made and every profile is stale until you confirm it again. The `team` Lead is instructed to run `etk run preflight --action push|pr --data DATA RUN` immediately before `git push` and `gh pr create`, and when it runs it fails, before anything is sent, if a profile-authorized push or PR no longer matches. Running it is a step the Lead follows: the guard does not enforce it and nothing records that it ran, so a Lead that skips it is caught only by the audit in `act`, after the push. `etk run act` repeats the check when it records the step, and that record is only an audit: it stores `binding_ok: false` (also with `--force-record`) and `run check` then fails the run. Known limits: `git remote get-url` does not see a push configured outside git (a wrapper or alias), and the check compares what `git` reports at that moment, not what the push command finally does. `submodule.*.url` is kept because `git submodule sync` copies it into the submodule's own remote, which a recursive push uses; the cost is one false "stale" the first time `git submodule update --init` or `sync` writes it, cured by `profile confirm`. Only the submodule URLs in the repository's git config are hashed, not `.gitmodules` or the submodule's own config. A `--data` dir inside the repository's work tree is refused by `profile`, `etk run authorize|preflight|act` (exit 2) and `discover` (profile shown as unknown), for git and svn working copies. The check is against the current work tree only: not the main worktree when run from a linked worktree, not the superproject from inside a submodule, and on a case-insensitive file system paths compare as typed. The settings text that is hashed is the matching `key=value` lines sorted and joined with newlines, so contrived configs (values containing newlines, repeated keys where the last one wins) can alias one another. If the binding key cannot be stored (a data dir that is unwritable or on a file system without hard links), the saving profile commands warn on stderr and the profile will be stale next time. Not covered: for a `pr`, the repository `gh pr create` targets (`remote.*.gh-resolved`, the `GH_REPO` variable); environment variables (`GIT_SSH_COMMAND`, `GIT_SSH`, `HTTPS_PROXY`), `~/.ssh/config`, `.git/hooks/pre-push` and `core.hooksPath`, `credential.*`, `remote.origin.push` and other refspecs (which refs go, not where), and a change made between `preflight` and the push. A copy of the scripts, or inline code that builds the
+  confirmed with (keyed hashes, never stored as text, of the raw list of every push URL and fetch URL of `origin`, in order, never parsed, and of the git settings that decide where a push goes: `remote.origin.*` other than the URLs, refspecs and fetch housekeeping, `core.sshCommand`, `core.gitProxy`, `http.*`, `push.*`, `submodule.recurse` and `submodule.*.url`, but not `remote.origin.gh-resolved`, which `gh repo set-default` writes and which does not change where a push goes (it does choose the repository `gh pr create` targets, see Not covered); `release.push: auto` also needs a plain `git push` to go to `origin`). The hash key is a random per-data-dir secret (`binding.key`, mode 0600), which also keys the `confirmed_hash` that `profile confirm` stores; if it is lost or unusable a new one is made and every profile is stale until you confirm it again. Profiles confirmed before 0.9.0 show `re-confirm: profile confirmation format changed`. `--data` must be a folder directly in `<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/data/` whose name contains `engineering-team`; a caller that controls `CLAUDE_CONFIG_DIR` can still point it elsewhere. The `team` Lead is instructed to run `etk run preflight --action push|pr --data DATA RUN` immediately before `git push` and `gh pr create`, and when it runs it fails, before anything is sent, if a profile-authorized push or PR no longer matches. Running it is a step the Lead follows: the guard does not enforce it and nothing records that it ran, so a Lead that skips it is caught only by the audit in `act`, after the push. `etk run act` repeats the check when it records the step, and that record is only an audit: it stores `binding_ok: false` (also with `--force-record`) and `run check` then fails the run. Known limits: `git remote get-url` does not see a push configured outside git (a wrapper or alias), and the check compares what `git` reports at that moment, not what the push command finally does. `submodule.*.url` is kept because `git submodule sync` copies it into the submodule's own remote, which a recursive push uses; the cost is one false "stale" the first time `git submodule update --init` or `sync` writes it, cured by `profile confirm`. Only the submodule URLs in the repository's git config are hashed, not `.gitmodules` or the submodule's own config. A `--data` dir inside the repository's work tree is refused by `profile`, `etk run authorize|preflight|act` (exit 2) and `discover` (profile shown as unknown), for git and svn working copies. The check is against the current work tree only: not the main worktree when run from a linked worktree, not the superproject from inside a submodule, and on a case-insensitive file system paths compare as typed. The settings text that is hashed is the matching `key=value` lines sorted and joined with newlines, so contrived configs (values containing newlines, repeated keys where the last one wins) can alias one another. If the binding key cannot be stored (a data dir that is unwritable or on a file system without hard links), the saving profile commands warn on stderr and the profile will be stale next time. Not covered: for a `pr`, the repository `gh pr create` targets (`remote.*.gh-resolved`, the `GH_REPO` variable); environment variables (`GIT_SSH_COMMAND`, `GIT_SSH`, `HTTPS_PROXY`), `~/.ssh/config`, `.git/hooks/pre-push` and `core.hooksPath`, `credential.*`, `remote.origin.push` and other refspecs (which refs go, not where), and a change made between `preflight` and the push. A copy of the scripts, or inline code that builds the
   path at runtime, gets past that, like any other guard gap. `run check` still requires
   every release action to match a permission that quotes your words, and the Lead,
   not a subagent, runs every outward step.
@@ -112,44 +128,62 @@ Honest list. If one of these bites you, an issue is welcome.
     "permissions": { "deny": ["Edit(~/.claude/**)"] }
   }
   ```
+- **Project settings are guarded, project hooks aren't.** Subagents can't write
+  `.claude/settings.json`, `.claude/settings.local.json`, `.claude/engineering-team.json` or the
+  plugin's own code, but scripts under `.claude/hooks/` are not guarded, and the plugin's code is
+  protected only when the project isn't the plugin itself.
 - **A slow check blocks.** Claude Code lets a tool call through when a hook times out, so the
   guard stops itself after 8 seconds (the hook's limit is 10) and blocks with a message.
 - **`etk exec` keeps the command's hands off the ledger, not off the file.** The command
-  `exec` runs is repository code (a test suite). `exec` snapshots the ledger first and
-  afterwards restores everything but appended gate command records, so a test can't add
-  authorizations or flip a gate. Same-uid code can still write `.etk/runs/<id>/gates.json`
-  directly outside `exec` (a background process it leaves behind, a later build step); only
-  OS-level isolation stops that.
-- **A cd the guard can't follow hides where relative paths land.** `cd ~/…` and `cd $HOME/…`
-  are expanded from the hook's own HOME, unless the command mentions `HOME` in any other way
-  (`HOME=/x cd ~/…`, `export HOME=…`); then, like `cd $X`, later relative writes can't be
-  placed and aren't attributed to the plugin data dir.
-- **`etk.sh exec` is only as guarded as the guard's wrapper handling.** `exec <gate> --type t
-  -- <cmd>` runs `<cmd>` itself, so for a guarded role the command text is only checked to
-  the extent the guard looks through that wrapper. It refuses an empty command, and no skill
-  pre-approves it in `allowed-tools`, so the main session is asked before it runs. Treat it
-  like any other command runner.
+  `exec` runs is repository code (a test suite). On a version 3 ledger, `exec` keeps the etk
+  writes made while it ran (they are signed) and discards, with a warning, any unsigned change;
+  on older ledgers it restores everything but appended gate command records. Either way a test
+  can't quietly add authorizations or flip a gate, but same-user code can read the signing key
+  (see Verification) or write `.etk/runs/<id>/gates.json` after `exec` ends (a background
+  process it leaves behind, a later build step); only OS-level isolation stops that.
+- **A cd the guard can't follow hides where relative paths land.** `cd x; cmd` (or `||`) is
+  judged both as if the `cd` worked and as if it failed, at most 8 times per command; after that,
+  and for `cd $X`, later relative paths are treated as outside the project. `cd ~/…` and
+  `cd $HOME/…` are expanded from the hook's own HOME, unless the command mentions `HOME` in any
+  other way (`HOME=/x cd ~/…`, `export HOME=…`); then they can't be placed either and aren't
+  attributed to the plugin data dir.
+- **`etk.sh exec` and `etk.sh verify` are only as guarded as the guard's wrapper handling.**
+  `exec <gate> --type t -- <cmd>` runs `<cmd>` itself, so for a guarded role the command text is
+  only checked to the extent the guard looks through that wrapper. It refuses an empty command,
+  and no skill pre-approves it in `allowed-tools`, so the main session is asked before it runs.
+  `verify` is pre-approved in the `team` skill: it runs only a `commands.<name>` from a profile
+  the developer confirmed for this checkout, split like a POSIX shell would but not run through
+  one (write `["sh", "-c", "…"]` for pipes). Treat both like any other command runner.
 - **MCP tools are judged by name only.** For the plugin's subagents the guard blocks MCP
   tools whose name contains a write-style word (`push`, `merge`, `create`, `delete`,
-  `write`, `update`, `publish`, `deploy` and a few more), and lets browser tools
-  (`mcp__claude-in-chrome__*`, Chrome DevTools, Playwright) through. Words that are usually
-  reads, such as `resolve` in context7's `resolve-library-id`, are not on the list. A tool with a neutral name that
-  changes things anyway (`mcp__x__run`, `mcp__x__execute`) passes, and so does anything a
-  browser tool does on a page (submitting a form on a deploy dashboard). Only permissions
-  you set in Claude Code, or leaving the server out of the session, close that gap.
+  `write`, `update`, `run`, `execute`, `start`, `stop`, `submit`, `replace`, `batch`, `resolve`
+  and more; list in `MCP_WRITE_VERBS`, `hooks/guardlib/rules.py`), and lets browser tools
+  (`mcp__claude-in-chrome__*`, Chrome DevTools, Playwright) and context7's two read tools
+  through. A tool with a neutral name that changes things anyway still passes, and so does
+  anything a browser tool does on a page (submitting a form on a deploy dashboard). Only
+  permissions you set in Claude Code, or leaving the server out of the session, close that gap.
 - **`git -c` is refused for the read-only roles and QA**, even for display-only keys like
   `git -c color.ui=never log`: a `-c` can also set aliases and pagers that run programs, and
   the guard can't tell them apart. Use `git log --no-color` or set the config in the repo.
+  For every role, `-c` or `--config-env` with an alias, remote, hook or other guarded key is
+  refused, and so is a git global option the guard doesn't know.
 - **Known gaps in the guard** (found in review, not fixed):
   - `protected_paths` is matched against the paths a command names, so an operation on an
     ancestor (`rm -rf .`, moving a parent directory) isn't caught, and the match is
-    case-sensitive (`LICENSE` doesn't protect `license` on a case-insensitive filesystem).
+    case-sensitive except on Windows (`LICENSE` doesn't protect `license` on macOS).
   - A shell script created earlier in the command through a symlinked parent directory isn't
     recognised as "created in this run".
   - `cp`/`mv` into a directory (`cp .env somedir/`) isn't resolved to the file it creates, so
     the secret-file check misses it when the destination is only a directory.
   - `gh api` and npm option spellings beyond the common ones (abbreviated or unusual
     forms) can slip past the publish/merge checks.
+  - `git submodule sync` isn't checked. Code that `awk -f` or `sed -f` reads from a file isn't
+    seen. The sed `w` check can also match text after an `a`, `i` or `c` command, and awk regex
+    literals are found by a heuristic.
+  - An unknown program given a protected path is blocked even if it only reads it; known
+    readers (`cat`, `grep`, …) are exempt.
+  - Deploy and release scripts are recognised by name (`npm run deploy:prod`, `make release`),
+    so `make release-notes` is blocked too.
 - **It judges the filesystem as it is before the command runs.** A script created earlier
   in the same command line (`ln -s /dev/stdin x && bash x`) is blocked when the guard can
   see it being created. A script or link made by an earlier tool call, or by a program the
@@ -170,8 +204,12 @@ Honest list. If one of these bites you, an issue is welcome.
   asdf and mise under your home directory; on Windows, last, the `py` launcher and the
   python.org, pyenv-win and uv folders under your profile. Each candidate is run first, so a
   pyenv/asdf shim without its root, a deleted venv, the Microsoft Store stub or an old system
-  Python is skipped. The project folder is
-  never searched. Without a suitable Python, calls from the plugin's subagents are blocked with
+  Python is skipped, and a match under `WindowsApps` (the Store stub) is tried last. The project folder is
+  never searched. `etk.sh` remembers the interpreter it found only in the plugin data dir
+  (`$CLAUDE_PLUGIN_DATA/etk-python`, which subagents can't write); without that variable (as in
+  plain Bash tool calls) it searches every time. A remembered path inside the current directory is
+  ignored. The cached path runs next time without probing, so anyone else who can write that file
+  chooses the interpreter; one older than 3.12 exits 86 and the search runs again. Without a suitable Python, calls from the plugin's subagents are blocked with
   "engineering-team needs Python 3.12+ for its guard; install it or disable the plugin" plus the
   install options (the guard fails closed); the main session is unaffected. The snapshot step
   fails visibly. Nothing is downloaded or installed for you, and there is no reduced mode without
@@ -224,7 +262,14 @@ it, and plain prompts for trivial edits.
 ## What the guard costs
 
 For an `engineering-team:*` subagent every tool call starts the guard once (`hooks.json`, timeout 10 s,
-matcher `*`; it stops itself after 8 s and blocks). Measured on 2026-12-01 with `python3.12`, a `git status &&
-ls src` call, median of 30 runs: 78 ms for the single 1800-line `guard.py`, 62 ms after the split into
-`guard.py` + `guardlib/` (the modules are byte-compiled and cached, the entry script is not). The main session
-and other plugins' agents pay only for a `sh` start; the wrapper exits before Python runs.
+matcher `*`; it stops itself after 8 s and blocks). The main session and other plugins' agents pay only
+for a `sh` start; `hooks/run-guard.sh` reads its input with shell builtins and exits before Python runs.
+Commands over 64 KiB are refused without being parsed.
+
+On Windows, process starts dominate. Measured 2026-12-07 on the dev machine (Git Bash, median of 11,
+0.8.0 and 0.9.0 side by side in the same session, plugin data dir outside the project): a subagent
+call `git status && ls src` took 230 ms with 0.8.0 and 185 ms with 0.9.0; the main session's early
+exit took 75 ms and 55 ms. A bare `sh -c true` cost about 46 ms on that machine at the time, so most
+of what is left is process starts. A plugin data dir inside the project disables the interpreter
+cache by design, and a working directory Git Bash spells without a drive letter (`/tmp/...`) costs
+one extra `cygpath` call. `etk.sh run status` took 490 ms with 0.8.0 and 345 ms with 0.9.0.

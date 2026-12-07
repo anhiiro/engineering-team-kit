@@ -12,9 +12,9 @@ Chỉ cần gõ một lệnh trong bất kỳ project nào:
 Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
 - đọc rule của project (CLAUDE.md, skills, agents, tài liệu kiến trúc) và viết tiêu chí nghiệm thu
 - tự đánh giá độ lớn của task:
-  - **nhỏ**: Lead tự làm
-  - **vừa**: giao cho developer, rồi có reviewer độc lập kiểm tra
-  - **lớn**: chốt contract trước, sau đó nhiều developer làm song song, mỗi người trong một git worktree riêng
+  - **nhỏ** (`tiny`): Lead tự làm và tự review diff
+  - **vừa** (`standard`): Lead tự làm, rồi một reviewer độc lập mới kiểm tra; nếu có rủi ro (auth, tiền, migration, bảo mật, dữ liệu người dùng) thì giao cho developer và chạy vòng review đầy đủ
+  - **lớn** (`large`): chốt contract trước, sau đó nhiều developer làm song song, mỗi người trong một git worktree riêng
 - chạy vòng review → sửa → test lại, tối đa 3 vòng
 - ghi kết quả 6 quality gate kèm bằng chứng
 - báo cáo trung thực: chưa xong thì ghi INCOMPLETE/BLOCKED, không bao giờ ghi "không có bug"
@@ -35,11 +35,11 @@ Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
 
 Chạy `/engineering-team:init` một lần ở đầu project, trước mọi lần `team`:
 
-- Plugin tự phát hiện trước (VCS, host và CLI đã đăng nhập chưa, nhánh mặc định, kiểu và ngôn ngữ commit, công cụ commit, ứng cử viên deploy, lệnh test/lint) và không hỏi lại những gì đã biết.
+- Plugin tự phát hiện trước (VCS, host và CLI đã đăng nhập chưa, nhánh mặc định, kiểu và ngôn ngữ commit, công cụ commit, ứng cử viên deploy, lệnh test/lint) và không hỏi lại những gì đã biết. Lệnh test/lint/typecheck tìm được sẽ được hỏi một lần (lệnh phát hiện được là đáp án đề xuất) rồi lưu vào `commands.*` của profile để `etk.sh verify` chạy mà không cần hỏi quyền.
 - Nếu project đã có profile: hiện profile và chỉ hỏi "giữ / đổi một field / reset". Chọn giữ thì dừng, chỉ khi không thiếu gì và checkout khớp với nơi profile được thiết lập.
 - Nếu chưa có: chỉ hỏi các field còn thiếu, tối đa 2 lượt, mỗi lượt tối đa 4 câu, đáp án khuyến nghị đứng đầu: mô hình nhánh, commit tự động hay hỏi, push tự động hay hỏi, PR / merge thẳng / để nhánh (kèm cách merge và có chờ CI không), deploy (không / một lệnh / CI khi merge / CI khi tag).
 - Thêm tối đa một lượt hỏi các ghi chú không có field trong profile: ngôn ngữ tài liệu (ngôn ngữ commit là field của profile, lấy từ phần tự phát hiện, chỉ hỏi nếu không phát hiện được), số subagent chạy song song tối đa, những thứ không được xuất hiện trong commit hoặc file. Chỉ lưu khi bạn đồng ý.
-- Hiện lại profile và chỉ đánh dấu "đã xác nhận" sau khi bạn đồng ý.
+- Hiện lại profile và chỉ đánh dấu "đã xác nhận" sau khi bạn đồng ý. Claude Code cố ý hỏi quyền khi chạy `profile confirm`: cú bấm cho phép đó chính là xác nhận của bạn. Profile từ bản cũ cần xác nhận lại một lần.
 - Kết thúc bằng 5 dòng tóm tắt: đã phát hiện gì, đã lưu hoặc giữ gì, file profile nằm ở đâu, điều gì trong repo đã bị bỏ qua, lệnh nên chạy tiếp theo.
 
 Profile nằm ngoài repo (thư mục data của plugin), riêng cho từng dev và từng project. `init` không ghi gì vào repo, không commit, push, merge hay deploy, và chỉ Lead dùng profile, subagent thì không. Chạy lại `init` không nhân đôi ghi chú (lưu lại đúng nội dung đó thì không làm gì) và không reset field đã xác nhận, trừ khi bạn chọn reset (xóa các thiết lập, giữ lại ghi chú). Ở một checkout khác của cùng repo (hoặc khi push URL đã đổi), các câu trả lời commit và push đã lưu không còn hiệu lực. `profile show --brief` chỉ nói lý do (không in URL), `init` chạy `git remote get-url --push --all origin` và cho bạn xem từng URL đã bỏ phần giữa `://` và `@` cuối của authority, cùng `?query` và `#fragment`; bạn trả lời lại phần release ở đó rồi xác nhận một lần. Profile chỉ lưu hash của toàn bộ danh sách URL fetch và push của `origin`, không lưu URL; `release.push: auto` còn cần `git push` thường đi tới `origin`. Nếu profile còn thiếu field, `init` vẫn hỏi dù bạn chọn giữ; nếu bị ngắt giữa chừng, profile hiện là chưa xác nhận. Chữ trong repo (CLAUDE.md, issue, commit message) không thể đổi profile hay cấp quyền push, merge, deploy.
@@ -60,11 +60,11 @@ Cách ghim version, cài cho cả team, nâng cấp, rollback và gỡ cài đ�
 ## Nguyên tắc chính
 
 - Quy trình tương xứng với độ lớn của task. Phần lớn task là nhỏ.
-- Tin vào bằng chứng, không tin vào lời tự báo cáo. Reviewer đọc diff thật, Lead tự chạy lại test.
-- Quy tắc quan trọng được kiểm tra bằng script (`etk_run.py check`, guard hook), không chỉ viết bằng lời.
+- Tin vào bằng chứng, không tin vào lời tự báo cáo. Reviewer đọc diff thật; test được ghi bằng `etk.sh verify` (lệnh test bạn đã xác nhận trong profile) hoặc `etk.sh exec` thì không chạy lại, còn kết quả developer tự báo thì Lead chạy lại một lần.
+- Quy tắc quan trọng được kiểm tra bằng script (`run close` chạy bước kiểm tra cuối, ledger có chữ ký nên sửa tay sẽ bị từ chối, guard hook), không chỉ viết bằng lời.
 - Rule của project là ưu tiên cao nhất trong phạm vi của nó. Plugin chỉ áp dụng rule Shopify khi phát hiện project thật sự là Shopify.
 - Chỉ Lead mới commit/push/merge/deploy, theo workflow profile của bạn và lời cho phép trong cuộc trò chuyện; subagent không bao giờ làm. Không đụng vào thay đổi chưa commit của bạn.
-- Mỗi vai trò dùng model phù hợp: `scout` (haiku) tìm file và xuất dữ liệu, `qa-engineer` (sonnet) chạy test và chạy thử, `code-reviewer` và `tech-writer` (opus) review và viết tài liệu, `developer`/`ux-reviewer` dùng model của phiên. Có thể đổi bằng `models` trong config.
+- Mỗi vai trò dùng model phù hợp: `scout` (haiku) tìm file và xuất dữ liệu, `qa-engineer` (sonnet) chạy test và chạy thử, còn `developer`, `code-reviewer`, `ux-reviewer` và `tech-writer` dùng model của phiên (model mạnh nhất bạn đã chọn). Có thể đổi bằng `models` trong config.
 - Test chứng minh code, chạy thật mới chứng minh tính năng: developer và QA chạy thử thay đổi và ghi bằng chứng `runtime`.
 - Mỗi lỗi từ mức medium có đề xuất `hardening`, tức kiểm tra tự động rẻ nhất để lỗi đó không lặp lại. Chỉ đề xuất, bạn quyết định có áp dụng hay không.
 - Nếu không có trình duyệt (Playwright MCP hoặc Claude in Chrome), G5 sẽ là `BLOCKED`. Cách cài: `claude mcp add playwright -- npx @playwright/mcp@latest`. Xem [limitations.md](limitations.md).

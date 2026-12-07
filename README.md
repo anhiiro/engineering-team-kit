@@ -23,8 +23,9 @@ a developer, an independent reviewer, and QA and UX reviewers when they're worth
 - **Independent review.** The reviewer sees the diff and the acceptance criteria, never
   the developer's summary, and can't edit files.
 - **Evidence for every "passed".** Each gate needs written evidence, and the test and
-  regression gates need a recorded command and exit code. A PASS without it fails
-  `etk run check`.
+  regression gates need a recorded command and exit code, from `etk.sh verify` (your
+  confirmed test commands) or `etk.sh exec`. A PASS without it fails the check `run close`
+  runs.
 - **Shipping on your terms.** Commit and push follow your own workflow profile. Merge
   and deploy need your words in the conversation, and production must be named.
 - **Your project's rules win.** CLAUDE.md, rules, skills and CI come first.
@@ -75,11 +76,13 @@ Only `team` can be started by Claude on its own; the others, `init` included, ru
 
 ## How it works
 
-- **Sizing.** One or two obvious files: the Lead does it. Real logic or anything
-  security-sensitive: developer plus independent reviewer. Several independent parts: a
-  contract first, then parallel developers. ([routing](workflows/routing.md))
-- **Review loop.** Findings go to a fresh developer and a fresh reviewer verifies the
-  fix, for up to `max_cycles` rounds (3 by default), then it escalates to you.
+- **Sizing.** One or two obvious files: the Lead does it and reviews its own diff. A
+  standard change: the Lead implements it and one fresh reviewer checks. Large or
+  security-sensitive work: developer agents plus independent reviewers; several independent
+  parts get a contract first, then parallel developers. ([routing](workflows/routing.md))
+- **Review loop.** Findings go back to whoever implemented (the Lead, or a fresh developer)
+  and a fresh reviewer verifies the fix, for up to `max_cycles` rounds (3 by default), then
+  it escalates to you.
   ([review loop](workflows/review-loop.md))
 - **Gates.** Requirements, review, tests, regression, UI and security, each PASS, FAIL,
   BLOCKED, NOT_RUN or NOT_APPLICABLE with evidence. ([gates](quality/gates.md))

@@ -6,19 +6,62 @@ procedure is in `workflows/ship.md`; the gate semantics are in `quality/gates.md
 ## Ledger files and gate fields
 
 The ledger is `.etk/runs/<id>/gates.json`; `scripts/etk_run.py check` refuses an inconsistent one.
-Without a path, `check`/`render`/`exec`/`latest` use the newest run this session could have
-made: never a symlink, a future-dated run name, or a ledger git tracks. If `.etk` or
-`.etk/runs` is a symlink, or git tracks anything under `.etk/`, `init` and the no-path
-commands refuse (exit 2). An explicit path must lie inside the repo's real `.etk/runs/`.
+Without a path, commands use the run `init` last named in `.etk/current`, else the newest run this
+session could have made: never a symlink or junction, a run name dated more than 10 minutes ahead,
+or a ledger git tracks. If `.etk` or `.etk/runs` is a symlink, or git tracks anything under
+`.etk/`, `init` and the no-path commands refuse (exit 2); with no run at all they exit 1. An
+explicit path must be `.etk/runs/<id>` or `.etk/runs/<id>/gates.json` of this repository.
 
 Each acceptance criterion is an object:
 `{"id": "AC-1", "text": "…", "status": "open | partial | met | unmet", "evidence": "test `…`"}`.
-`check` refuses `COMPLETE` unless every one is `met`.
+`check` refuses `COMPLETE` unless every one is `met`. `init --ac "…"` (repeatable) adds them up front.
 
 `check` warns about G3/G4 `PASS` commands that were not recorded by `exec` (a warning, so older
 ledgers still validate). `exec` is deliberately not in any skill's `allowed-tools`: it runs
 arbitrary commands, so pre-approving it would skip the permission prompt. Ledgers from before G7
 may lack that gate.
+
+### Signed ledgers (version 3)
+
+`init` writes `"ledger_version": 3`. Every etk write adds `mac`, an HMAC-SHA256 over the ledger's
+canonical JSON (sorted keys, no `mac`). The key is `$ETK_KEY_FILE` or `~/.claude/etk/ledger.key`:
+32 random bytes, mode 0600, made by the first `init`, refused if it lies inside the repository.
+`<key>.runs` beside it lists the runs created signed, so a copy rewritten as version 2 is caught.
+
+- Writing commands, and `ready`, `preflight`, `act`, `close` and `exec`, refuse (exit 2) a ledger
+  whose `mac` is missing or wrong. `check`, `render` and `status` print `TAMPERED` and exit 1.
+  `stats` leaves such runs out.
+- Version 1 and 2 ledgers still work for `check`, `render` and `status`, with a warning that they are
+  unsigned. For a release step (`ready`, `preflight`, `act`, `close`) an unsigned ledger is accepted
+  only if it existed, unchanged, when the key was made: `<key>.legacy`, signed with the key, lists
+  those runs by path and content digest. A key made before that list existed has none, so every
+  unsigned run is refused for release; start a new run.
+- An `exec` started by the command under test (it inherits `ETK_EXEC_PARENT`) is recorded as
+  `nested-exec` and is not test evidence.
+- What this does and doesn't prove: [limitations.md](limitations.md#verification).
+
+### Recording test runs
+
+```sh
+etk.sh exec G3 G4 --type test [--timeout 30m] [--via TEXT] [--run DIR] -- npm test
+etk.sh verify G3 G4 --name test --data "${CLAUDE_PLUGIN_DATA}" [--type T] [--timeout D] [--run DIR]
+```
+
+- `exec` streams the output, closes stdin, and records `cmd`, `type`, `exit_code`, `last_line`,
+  `at`, `duration_s`, `head`, `tree` (a fingerprint of the work tree, taken through a temporary
+  index: untracked files count, ignored files and `.etk/` don't, clean filters apply) and
+  `tree_after` when the command changed it. One run can be recorded in several gates.
+- `--timeout` kills the command and its children, records exit 124 and `timed_out`; on POSIX the
+  command then runs in its own session, so Ctrl+C doesn't reach it. An exit code above 255 is
+  returned as 1 (the real one is recorded). A background process still holding the output is
+  waited for 2 seconds at most.
+- `verify` runs the profile's `commands.<name>` through `exec` with `--via profile:<name>`, only
+  when the profile is confirmed and bound to this checkout; otherwise it prints the commands that
+  fix it. A string is split like a POSIX shell would, not run through one (use
+  `["sh", "-c", "…"]` for pipes). Only `etk.sh verify` runs it, not `etk.sh profile … verify`.
+- `ready` and `preflight` refuse with "code changed since the tests ran" when the work tree
+  matches neither `tree` nor `tree_after` of the newest passing, not superseded G3/G4 `exec`
+  record. Records without `tree` (older ones, `command add`) aren't compared.
 
 A G4 command entry with failures proven pre-existing, when no baseline is recorded:
 
@@ -34,7 +77,7 @@ No release action exited non-zero without a later successful retry (same action,
 repository), and no L4 decision is `pending`. `check` also rejects an L4 decision that is `autonomous`, or
 `approved` without the user's words in `answer_quote`.
 
-In a version 2 ledger, each `pr`, `merge`, `tag` or `deploy` authorization from the user's words
+In a version 2 or later ledger, each `pr`, `merge`, `tag` or `deploy` authorization from the user's words
 (`prompt` or `answer`) also needs a successful (exit 0) action, or a skip record:
 
 ```sh
@@ -64,6 +107,7 @@ different command needs `--quote` with the user's approval, unless the first nev
 etk.sh run phase release                         # intake|implement|review|test|release|deploy|report|done
 etk.sh run ready                                 # exit 0 only when a release step may run now
 etk.sh run authorize --action merge --source prompt --quote "merge it when green" [--target main] [--condition pass]
+etk.sh run authorize --action push --action pr --source prompt --quote "push it and open a PR"   # one record per action
 etk.sh run authorize --action push --source profile --data "${CLAUDE_PLUGIN_DATA}"
 etk.sh run authorize --action push --source answer --quote "do all of it yourself" --quote-scope blanket
 etk.sh run authorize --action push --source answer --question "Push main to origin?" --quote "ok" --target main
@@ -74,12 +118,19 @@ etk.sh run act --action deploy --target web-eu --production --data "${CLAUDE_PLU
 etk.sh run decide --id D1 --level L4 --question "Drop the legacy table?" --options "yes|no" --recommended no \
                   [--status pending|approved|autonomous|superseded] [--answer-quote "no, keep it"]
 etk.sh run decide --id D1 --status approved --answer-quote "no, keep it"   # update: level/question optional
+etk.sh run close --outcome COMPLETE [--reason "why"] [--lesson "text" ...]   # final check, then the report tables
 ```
 
-## Version 2 ledgers
+`init` prints the run directory on stdout and a "Next:" card of steps for the phase on stderr;
+`phase` prints the card on stdout. `close` refuses an outcome the ledger doesn't support, keeps
+`--lesson` texts for `run stats`, and prints what `render` prints. `status` and `render` show the
+minutes spent per phase; `stats` adds medians per phase and per kind, the median `exec` time and
+the latest lessons.
 
-`init` writes `"ledger_version": 2`. The rules in this section apply only to such ledgers; older ones
-pass or fail `check` as before.
+## Version 2 and 3 ledgers
+
+The rules in this section apply to ledgers at `ledger_version` 2 or later; older ones pass or fail
+`check` as before.
 
 ```sh
 etk.sh run baseline record --ref <sha> --cmd "npm test" [--failed ID...] [--repo DIR]   # records, runs nothing
@@ -104,9 +155,15 @@ etk.sh run gate set G2 G6 --status PASS --ref S1 --evidence "…"
 - In full mode a G2 or G6 `PASS` needs `--ref S<n>` naming a recorded spawn whose role contains
   "review". With risk `auth`, G6 (except on a `review` run) also needs a `runtime`/`e2e` command that exited 0, not weak and not
   nested. A ref only proves that a spawn record exists: not that the reviewer ran, read this diff or
-  approved it. A `spawn` recorded while an `exec` was running is discarded like other edits (the
-  command could have forged it); record it again.
+  approved it. In a version 2 ledger a `spawn` recorded while an `exec` was running is discarded
+  like other edits (the command could have forged it); record it again. Version 3 keeps it.
 - `render` counts fixed medium findings that nothing has verified; they don't block.
+
+Version 3 also requires:
+
+- for G1 `PASS`, at least one acceptance criterion, each `met` with `evidence`;
+- for G7 `PASS`, at least one recorded release action, on every kind of run (before, only `ship`);
+- for runtime evidence, a command that exited 0 and is not superseded.
 
 ## Several repositories
 
@@ -122,7 +179,7 @@ work tree only.
 
 ```sh
 etk.sh run finding import --file F.json --source-review reviewer --cycle 1   # all or nothing
-etk.sh run spawn --role developer --model sonnet [--cycle 1] [--agent-id ID] [--resumed]
+etk.sh run spawn --role developer --model sonnet [--cycle 1] [--agent-id ID] [--resumed]   # last line: the id (S1)
 etk.sh run decide --id D2 --level L2 --question "…" --source planner --tag security|behavior
 etk.sh run note add --text "resumed after a crash"
 ```
@@ -149,11 +206,14 @@ Each takes an optional trailing run path (or `--run DIR`). New ledger fields: `p
 words in `quote`) or `profile` (the workflow profile; only for commit, push, pr).
 `authorize --source profile` needs `--data DIR` and checks the profile: `release.<action>`
 must be `auto` (a PR needs `release.integrate: pr` and `release.push: auto`), and the
-profile must be confirmed with no change since (`confirmed_at >= updated_at`). `auto`
-values from a profile set up in another checkout or for another push URL don't count until
-the developer runs `profile confirm` here. A `--data` that is not a plugin data dir, or is inside the
-repository (git or svn work tree), is refused (exit 2) by `authorize`, `preflight`, `act` and every
-`profile` command whenever it is given, also for an action authorized by the user's own words.
+profile must be confirmed with no change since: its `confirmed_hash`, an HMAC of the settings keyed
+with the data dir's `binding.key`, must match. A profile confirmed before 0.9.0 needs `profile
+confirm` again. `auto` values from a profile set up in another checkout or for another push URL
+don't count until the developer runs `profile confirm` here. `--data` must be a folder directly in
+`<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/data/` whose name contains `engineering-team`, outside the
+repository (git or svn work tree); anything else is refused (exit 2) by `authorize`, `preflight`,
+`act` and every `profile` command whenever it is given, also for an action authorized by the
+user's own words.
 
 A `prompt` or `answer` authorization for `push`, `pr`, `merge`, `tag`, `deploy` or `rollback` is
 refused unless the quote names the action (`push`/`đẩy`, `PR`/`pull request`/`merge
