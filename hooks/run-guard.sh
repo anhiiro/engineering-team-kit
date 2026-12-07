@@ -1,24 +1,20 @@
 #!/bin/sh
 # Entry point for the PreToolUse hook. Cheap exit for anything that isn't an
 # engineering-team subagent, so the main session never pays for a Python start.
-# The common path uses shell builtins only: on Windows every fork (`$(...)`, a pipe, cygpath)
+# The common path forks only once, for `cat`: on Windows every fork (`$(...)`, a pipe, cygpath)
 # costs tens of milliseconds, and this runs before every tool call.
-# Read all of stdin with `read` (a builtin). Every line is kept, the last one even without a
-# newline, so the agent_type test below sees the whole input.
-input=
-nl='
-'
-while IFS= read -r line || [ -n "$line" ]; do
-  input=$input$line$nl
-done
+# One fork for all of stdin: `read` in a loop is a builtin but goes byte by byte, which costs
+# seconds on a large tool payload.
+input=$(cat)
 case "$input" in
   *'"agent_type"'*'engineering-team:'*) ;;
   *) exit 0 ;;
 esac
-# Only absolute PATH entries: an empty or relative one (`.`, `bin`) would run the project's own `rm`,
-# `mv`, `cygpath` or `python3` in place of the real one.
+# Only absolute PATH entries (a literal `~/...` is expanded): an empty or relative one (`.`, `bin`)
+# would run the project's own `rm`, `mv`, `cygpath` or `python3` in place of the real one.
 etk_p=; etk_ifs=$IFS; IFS=:; set -f
-for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;; esac; done
+for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;;
+  '~'/*) case $HOME in /?*) etk_p=${etk_p:+$etk_p:}$HOME/${etk_d#??} ;; esac ;; esac; done
 set +f; IFS=$etk_ifs; PATH=${etk_p:-/usr/bin:/bin}; export PATH
 
 # This script's folder, as `dirname` would give it, without the fork. On Windows $0 can be `C:\x\run-guard.sh`.
