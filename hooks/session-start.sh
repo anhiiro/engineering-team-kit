@@ -37,7 +37,7 @@ if [ -n "$proj" ] && [ -d "$proj/docs/agent" ]; then
     [ "$n" -lt 8 ] || break
     n=$((n + 1))
     # The first heading only: a file's content never goes into the context from here.
-    h=$(sed -n -e '/^#/{s/^#*[[:space:]]*//p;q;}' "$m" 2>/dev/null | tr '\t' ' ' | tr -d '\000-\037')
+    h=$(sed -n -e '/^#/{s/^#*[[:space:]]*//p;q;}' "$m" 2>/dev/null | LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\037')
     line="- ${m##*/}"
     [ -n "$h" ] && line="$line: $h"
     mem="$mem$line
@@ -51,6 +51,6 @@ if [ -n "$mem" ]; then
 $mem"
 fi
 
-esc=$(printf '%s\n' "$body" | tr -d '\000-\010\013\014\016-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
+esc=$(printf '%s\n' "$body" | LC_ALL=C tr -d '\000-\010\013\014\016-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
   awk '{ printf "%s\\n", $0 }')
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"etk is installed.\\n\\n%s"}}\n' "$esc"

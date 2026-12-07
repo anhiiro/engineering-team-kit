@@ -31,6 +31,8 @@ jobs:
           sh -n scripts/etk.sh
           sh -n hooks/run-guard.sh
           sh -n evals/run.sh
+          sh -n scripts/find-python.sh
+          sh -n hooks/session-start.sh
       - name: Unit and structure tests
         run: python -m unittest discover -s tests -v
       - name: Validate plugin and marketplace manifests

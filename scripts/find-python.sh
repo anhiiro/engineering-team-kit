@@ -14,7 +14,8 @@
 # own `uname`, `py` or `cygpath` run in place of the real one.
 case $- in *f*) etk_nf=1 ;; *) etk_nf= ;; esac
 etk_p=; etk_ifs=$IFS; IFS=:; set -f
-for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;; esac; done
+for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;;
+  '~'/*) case $HOME in /?*) etk_p=${etk_p:+$etk_p:}$HOME/${etk_d#??} ;; esac ;; esac; done
 [ -n "$etk_nf" ] || set +f
 IFS=$etk_ifs; PATH=${etk_p:-/usr/bin:/bin}; export PATH
 
@@ -161,6 +162,7 @@ etk_which() {
   _etk_wa=
   _etk_ifs=$IFS
   IFS=:
+  set -f
   for _etk_d in $PATH; do
     case $_etk_d in /*|[A-Za-z]:/*|[A-Za-z]:'\'*) ;; *) continue ;; esac  # never the project (empty or relative)
     [ -n "${ETK_SKIP_PROJECT:-}" ] && etk_in_folders "$_etk_d" && continue  # the project's venv
@@ -173,6 +175,7 @@ etk_which() {
       fi
     fi
   done
+  set +f
   IFS=$_etk_ifs
   [ -n "$ETK_WHICH" ] || ETK_WHICH=$_etk_wa
   [ -n "$ETK_WHICH" ]

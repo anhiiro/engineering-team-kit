@@ -21,7 +21,8 @@
 # Only absolute PATH entries: an empty or relative one (`.`, `bin`) would run the project's own `rm`,
 # `mkdir`, `mv` or `cygpath` in place of the real one.
 etk_p=; etk_ifs=$IFS; IFS=:; set -f
-for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;; esac; done
+for etk_d in $PATH; do case $etk_d in /*) etk_p=${etk_p:+$etk_p:}$etk_d ;;
+  '~'/*) case $HOME in /?*) etk_p=${etk_p:+$etk_p:}$HOME/${etk_d#??} ;; esac ;; esac; done
 set +f; IFS=$etk_ifs; PATH=${etk_p:-/usr/bin:/bin}; export PATH
 
 # The script's folder without forking `dirname`: cut at the last `/` or (Git Bash called with a
