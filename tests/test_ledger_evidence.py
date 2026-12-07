@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_ledger_release import ETK, git, sh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ledger_release import ETK, git, sh, store
 
 OK = [sys.executable, "-c", "print('1 passed')"]
 RED = [sys.executable, "-c", "import sys; print('1 failed'); sys.exit(1)"]
@@ -47,7 +48,7 @@ class Base(unittest.TestCase):
         return json.loads((self.run_dir / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, led):
-        (self.run_dir / "gates.json").write_text(json.dumps(led))
+        store(self.run_dir / "gates.json", led)
 
     def edit(self, change):
         led = self.ledger()
@@ -67,7 +68,8 @@ class Base(unittest.TestCase):
         """A lean ship run with every gate but G7 settled through the CLI and an uncommitted change."""
         self.init("--kind", "ship", *init)
         (self.dir / "app.py").write_text("a = 2\n")
-        self.ok("ac", "set", "--id", "AC-1", "--text", "a is two", "--status", "met")
+        self.ok("ac", "set", "--id", "AC-1", "--text", "a is two", "--status", "met",
+                "--evidence", "app.py sets a = 2; the suite passes")
         self.assertEqual(self.run_exec("G3").returncode, 0)
         self.assertEqual(self.run_exec("G4").returncode, 0)
         self.gate("G1", "G2", "G3", "G4", "G6")
@@ -75,8 +77,8 @@ class Base(unittest.TestCase):
 
 
 class VersionTests(Base):
-    def test_new_ledgers_are_version_2(self):
-        self.assertEqual(self.init()["ledger_version"], 2)
+    def test_new_ledgers_are_version_3(self):
+        self.assertEqual(self.init()["ledger_version"], 3)
 
     def test_a_version_that_is_not_a_number_is_rejected(self):
         self.init()
@@ -296,7 +298,8 @@ class ReviewerRefTests(Base):
 
     def test_a_full_ui_run_still_completes(self):
         self.init("--kind", "improve-ui", "--mode", "full", task="Tidy the form")
-        self.ok("ac", "set", "--id", "AC-1", "--text", "fits 375px", "--status", "met")
+        self.ok("ac", "set", "--id", "AC-1", "--text", "fits 375px", "--status", "met", "--evidence",
+                "e2e run at 375px shows no horizontal scroll")
         self.run_exec("G3")
         self.run_exec("G4", OK, "--type", "e2e")
         self.spawn("code-reviewer")

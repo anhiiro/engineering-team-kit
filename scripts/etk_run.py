@@ -1,55 +1,60 @@
 #!/usr/bin/env python3
 """Run ledger for ETK: create a run, check its gates, render the report.
 
-    etk_run.py init "<task>" [--complexity tiny|standard|large] [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
-    etk_run.py check [--final] [RUN_DIR|gates.json]   # exit 1 if the ledger is inconsistent; --final also if still IN_PROGRESS
-    etk_run.py close --outcome COMPLETE|INCOMPLETE|BLOCKED [--reason "why"] [RUN]   # set the final outcome
-    etk_run.py render [RUN_DIR|gates.json]    # markdown summary for the final report
-    etk_run.py stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust
-    etk_run.py latest                         # print the newest run dir
-    etk_run.py exec G3 --type test [--weak] [--run RUN_DIR] -- <cmd>   # run <cmd>, record its real exit code
-                                              # --weak: dry run, fake or inner call, not the real entry point
-    etk_run.py phase <name> [RUN]             # move the run to a phase (intake ... done)
-    etk_run.py ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
-    etk_run.py preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
+    etk.sh run init "<task>" [--complexity tiny|standard|large] [--mode lean|full] [--risk auth,money,migration,security,data] [--kind build|fix|review|test|improve-ui|ship]
+                      [--ac "criterion" ...] [--timebox 45m] [--scope "the user's words"]   # prints the run dir, then a "Next:" card
+    etk.sh run check [--final] [RUN_DIR|gates.json]   # exit 1 if the ledger is inconsistent; --final also if still IN_PROGRESS
+    etk.sh run close --outcome COMPLETE|INCOMPLETE|BLOCKED [--reason "why"] [--lesson "text" ...] [RUN]
+                      # runs the `check --final` checks, sets the outcome, then prints the report tables
+    etk.sh run render [RUN_DIR|gates.json]    # markdown summary for the final report
+    etk.sh run stats [--json] [--last N]      # aggregate all runs: categories, ratchet candidates, trust, timing, lessons
+    etk.sh run latest                         # print the run commands use without a path (exit 1 when there is none)
+    etk.sh exec G3 [G4] --type test [--weak] [--timeout 30m] [--via TEXT] [--run RUN_DIR] -- <cmd>
+                      # run <cmd>, stream its output, record its real exit code, when it ran and the code state
+                      # --weak: dry run, fake or inner call, not the real entry point
+    etk.sh run phase <name> [RUN]             # move the run to a phase (intake ... done); prints status and a card
+    etk.sh run ready [RUN]                    # exit 0 only if a release step may run now (else lists why)
+    etk.sh run preflight --action push|pr [--data DIR] [RUN]   # run right before `git push` / `gh pr create`
                       # stops a default-branch push when the task or scope asked for a PR or no merge/push,
                       # unless an authorization with --target <branch> has the user's words allowing it
-    etk_run.py authorize --action A --source S --quote "Q" [--question "asked"] [--target T] [--condition C]
-                   [--data DIR] [RUN]
+    etk.sh run authorize --action A [--action B ...] --source S --quote "Q" [--question "asked"] [--target T]
+                   [--condition C] [--data DIR] [RUN]   # one record per --action
                       # a prompt/answer quote (not for commit), or the question it answers, names the action or
                       # target, else --quote-scope blanket
-    etk_run.py act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
+    etk.sh run act --action A [--target T] [--ref R] [--url U] [--command C] --exit N [--production]
                    [--repo DIR] [--data DIR] [--force-record] [RUN]   # --data is required for deploy/rollback;
                                               # --repo: a commit made in another repository
-    etk_run.py skip --action pr|merge|tag|deploy [--target T] --reason "why" [RUN]
+    etk.sh run skip --action pr|merge|tag|deploy [--target T] --reason "why" [RUN]
                       # an authorized step deliberately not done; COMPLETE needs it done or skipped
-    etk_run.py decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
+    etk.sh run decide --id ID [--level L0..L4 --question Q] [--options "a|b"] [--recommended R]
                       [--status S] [--answer-quote Q] [--changes scope|cycles] [--extend-cycles N]
                       [--source planner] [--tag security|behavior] [RUN]
-    etk_run.py status [RUN]                   # phase, minutes spent, open findings, the command running now
-    etk_run.py finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
+    etk.sh run status [RUN]                   # phase, minutes per phase, open findings, the commands running now
+    etk.sh run finding add|update|resolve --id F1 --severity S --location L --evidence E --expected X
                       --actual A --remediation R [--status S --resolution T --cycle N --source-review R1] [RUN]
-    etk_run.py finding import --file F.json --source-review ROLE --cycle N [RUN]   # all or nothing
-    etk_run.py ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--entry-point E] [--status open|partial|met|unmet] [RUN]
-    etk_run.py gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
+    etk.sh run finding import --file F.json --source-review ROLE --cycle N [RUN]   # all or nothing
+    etk.sh run ac set --id AC-1 [--text T] [--id AC-2 --text T2 ...] [--entry-point E] [--status open|partial|met|unmet]
+                      [--evidence E] [RUN]
+    etk.sh run gate set G2 [G5 G6 ...] --status PASS --evidence "what was checked" [--reason-code C] [--ref R] [RUN]
                                               # full mode: G2/G6 PASS need --ref S<n>, a recorded reviewer spawn
-    etk_run.py command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [--weak] [RUN]
+    etk.sh run command add G3 [G4] --type test --cmd "npm test" --exit 0 --tail "last output line" [--weak] [RUN]
                                               # a test run the Lead did directly (when `exec` isn't approved)
-    etk_run.py command supersede G3 --index N --reason "why this record no longer counts" [RUN]
-    etk_run.py baseline record --ref SHA --cmd "npm test" [--failed ID...] [--repo DIR] [RUN]   # runs nothing
-    etk_run.py command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--repo DIR] [--run RUN]
-    etk_run.py spawn --role R --model M [--cycle N] [--agent-id ID] [--resumed] [RUN]
-    etk_run.py note add --text "what happened" [RUN]
-    etk_run.py followup add --text "work outside the agreed scope, for the user to decide" [RUN]
-    etk_run.py init ... [--timebox 45m] [--scope "the user's words"]   # soft time limit; scope lock
+    etk.sh run command supersede G3 --index N --reason "why this record no longer counts" [RUN]
+    etk.sh run baseline record --ref SHA --cmd "npm test" [--failed ID...] [--repo DIR] [RUN]   # runs nothing
+    etk.sh run command baseline G4 --index N --failed ID... [--flaky ID --reason "why"] [--repo DIR] [--run RUN]
+    etk.sh run spawn --role R --model M [--cycle N] [--agent-id ID] [--resumed] [RUN]   # last line: the id (S1)
+    etk.sh run note add --text "what happened" [RUN]
+    etk.sh run followup add --text "work outside the agreed scope, for the user to decide" [RUN]
 
-Wherever a run directory is positional, `--run DIR` means the same.
-Without a path, the newest run under `.etk/runs/` is used. Runs that git tracks, symlinks
-and future-dated run names are never picked, and explicit paths must lie inside `.etk/runs/`.
+Wherever a run directory is positional, `--run DIR` means the same, and it may come anywhere.
+Without a path, the run `init` last wrote to `.etk/current` is used, else the newest run under
+`.etk/runs/`. Runs that git tracks, symlinks, junctions and future-dated run names are never picked,
+and an explicit path must be `.etk/runs/<id>` or `.etk/runs/<id>/gates.json` of this repository.
 
-The ledger (`.etk/runs/<id>/gates.json`) is the single source of truth for
-gate status and findings. `check` is deliberately strict: it is the thing that
-stops "all tests pass" from being claimed when nothing ran.
+The ledger (`.etk/runs/<id>/gates.json`) is the single source of truth for gate status and
+findings. From version 3 every write is signed (HMAC-SHA256, key in $ETK_KEY_FILE or
+~/.claude/etk/ledger.key); a ledger changed outside etk is refused. `check` is deliberately
+strict: it is the thing that stops "all tests pass" from being claimed when nothing ran.
 
 Standard library only.
 """
@@ -59,16 +64,22 @@ import argparse
 from collections import Counter
 import contextlib
 import datetime as dt
+import functools
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
+import signal
 import stat
+import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -122,7 +133,56 @@ AC_MET = {"met", "pass"}
 G3_NA_REASONS = {"docs_only", "no_test_setup"}
 FINDING_FIELDS = ["id", "severity", "location", "evidence", "expected", "actual", "remediation", "status"]
 MIN_EVIDENCE = 12
-LEDGER_VERSION = 2  # checks added after version 1 apply only to ledgers that say they are at least this
+LEDGER_VERSION = 3  # checks added after version 1 apply only to ledgers that say they are at least this
+SIGNED_VERSION = 3  # from this version every write carries `mac`, and a ledger whose mac fails is refused
+KEY_ENV = "ETK_KEY_FILE"
+TAMPERED = "ledger was changed outside etk ({why}); start a new run with `etk.sh run init`"
+UNSIGNED = "unsigned ledger (older version): changes made outside etk can't be detected"
+
+# The run card `init` and `phase` print: the next steps for this phase, at most CARD_LINES of them.
+# (phase, when, step): every tag in `when` must hold, `!tag` must not. Tags: the run's kind (build, fix,
+# improve-ui, review, test, ship), its complexity (tiny, standard, large), risk/norisk, lean/full, change (a
+# kind that changes code and may release), self (tiny without risk: the Lead reviews it alone).
+CARD_LINES = 5
+VERIFY = "etk.sh verify G3 G4 --name test --data DATA (fallback: etk.sh exec G3 G4 --type test -- <cmd>)"
+CARD = [
+    ("intake", "change", 'etk.sh run ac set --id AC-1 --text "<criterion>" (skip what `init --ac` already set)'),
+    ("intake", "change", 'etk.sh run authorize --action push --action pr --source prompt --quote "<their words>" '
+                         "(each permission the request gives)"),
+    ("intake", "change !tiny", "etk.sh run phase plan"),
+    ("intake", "change tiny", "etk.sh run phase implement"),
+    ("intake", "review", "etk.sh run phase review"),
+    ("intake", "test", "etk.sh run phase test"),
+    ("plan", "", 'guesses: etk.sh run decide --id D1 --level L1 --question "<what you chose>" --status autonomous'),
+    ("plan", "", "etk.sh run phase implement"),
+    ("implement", "", "make the change, then test: " + VERIFY),
+    ("implement", "self", "etk.sh run phase review (self-review)"),
+    ("implement", "!self", "etk.sh run phase review"),
+    ("review", "self", 'self-review the diff: etk.sh run gate set G2 --status PASS --evidence "self-review: <what>"'),
+    ("review", "!self", "spawn the reviewer, then etk.sh run spawn --role code-reviewer --model <model> (prints S<n>)"),
+    ("review", "!self", "etk.sh run finding import --file F.json --source-review S<n> --cycle <n>"),
+    ("review", "full", 'etk.sh run gate set G2 --ref S<n> --status PASS --evidence "<what it read>" (G6: the security '
+                       "reviewer's S<n>)"),
+    ("review", "lean !self", 'etk.sh run gate set G2 G6 --status PASS --evidence "<what the reviewer read>"'),
+    ("review", "change", "fixes needed: etk.sh run phase implement (one more cycle); else etk.sh run phase test"),
+    ("review", "review", 'etk.sh run phase report, then etk.sh run close --outcome COMPLETE --lesson "<one>"'),
+    ("test", "", VERIFY),
+    ("test", "full change", "run the feature for real: etk.sh exec G4 --type runtime -- <cmd>"),
+    ("test", "change", 'etk.sh run ac set --id AC-1 --status met --evidence "<how it was proven>"'),
+    ("test", "change", 'etk.sh run gate set G1 G3 G4 --status PASS --evidence "<suite, counts>" (G5 NOT_APPLICABLE '
+                       "without UI)"),
+    ("test", "change", "etk.sh run phase release (or report when nothing ships)"),
+    ("test", "!change", 'etk.sh run gate set G3 G4 --status PASS --evidence "<suite, counts>"; etk.sh run phase report'),
+    ("release", "", "etk.sh run ready; commit; etk.sh run act --action commit --ref <sha> --exit 0"),
+    ("release", "", "right before git push / gh pr create: etk.sh run preflight --action push|pr"),
+    ("release", "", "after it: etk.sh run act --action push|pr --exit N (pr: --url U --base B)"),
+    ("release", "", "etk.sh run phase deploy (no deploy target: etk.sh run phase report)"),
+    ("deploy", "", "etk.sh run act --action deploy --target <name> --data DATA --exit N"),
+    ("deploy", "", "etk.sh run phase report"),
+    ("report", "", 'etk.sh run gate set G7 --status PASS|NOT_APPLICABLE --evidence "<actions, or why none>"'),
+    ("report", "", 'etk.sh run close --outcome COMPLETE|INCOMPLETE|BLOCKED [--reason "<why>"] --lesson "<one lesson>" '
+                   "(prints the report tables)"),
+]
 COMMAND_TYPES = {"test", "lint", "typecheck", "build", "runtime", "e2e", "static", "other"}
 HARDENING_LAYERS = {"architecture", "static", "runtime", "test", "prose", "none"}
 RUNTIME_TYPES = {"runtime", "e2e"}
@@ -177,7 +237,7 @@ UNTIL = r"(?:until|till|unless|before|khi chưa|trước khi|cho đến khi|đ�
 # Where a clause ends: punctuation, or a "then" ("no errors -> deploy prod", "không lỗi thì deploy prod").
 CLAUSE_END = re.compile(r"[.;,!?\n]|->|→|=>|(?<![\w-])(?:then|thì)(?![\w-])", re.I)
 # How far ahead `latest` accepts a run name (clock skew); discover.previous_run uses the same.
-FUTURE_SLACK = dt.timedelta(days=1)
+FUTURE_SLACK = dt.timedelta(minutes=10)
 DECISION_LEVELS = {"L0", "L1", "L2", "L3", "L4"}
 DECISION_STATUSES = {"pending", "approved", "autonomous", "superseded"}
 MIN_QUOTE = 3
@@ -218,27 +278,49 @@ GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FIL
 LEDGER_DOC = Path(__file__).resolve().parent.parent / "docs" / "release-ledger.md"
 
 
-def git_root() -> Path:
+GIT_TIMEOUT = 10  # seconds; a git call that takes longer is refused cleanly, never a traceback
+
+
+def git_env(**extra: str) -> dict:
+    """The environment of every git call: offline, and without inherited variables that point git at another
+    repository or index than the directory it runs in."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_ENV}
+    return {**env, **OFFLINE, **extra}
+
+
+def run_git(args: list, cwd, timeout: int = GIT_TIMEOUT, env: dict | None = None, text: bool = True):
+    """The finished git call, or None when git can't be started. Refuses (exit 2) when it doesn't answer in time."""
+    opts = {"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}
     try:
-        out = subprocess.run([*etk_profile.GIT, "rev-parse", "--show-toplevel"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
-        if out.returncode == 0:
-            return Path(out.stdout.strip())
-    except OSError:
-        pass
-    return Path.cwd()
+        return subprocess.run([*etk_profile.GIT, *args], cwd=cwd, capture_output=True, timeout=timeout,
+                              env=env or git_env(), stdin=subprocess.DEVNULL, **opts)
+    except subprocess.TimeoutExpired:
+        refuse(f"`git {' '.join(map(str, args[:2]))}` did not answer within {timeout} s in {cwd}; nothing was "
+               "changed. Try again (is the repository very large, or locked by another git?)")
+    except (OSError, ValueError):
+        return None
+
+
+@functools.cache
+def _toplevel(cwd: str) -> str | None:
+    out = run_git(["rev-parse", "--show-toplevel"], cwd)
+    return out.stdout.strip() if out is not None and out.returncode == 0 and out.stdout.strip() else None
+
+
+def in_git() -> bool:
+    return _toplevel(os.getcwd()) is not None
+
+
+def git_root() -> Path:
+    """The work tree's top level (memoized per directory), or the current directory outside git."""
+    top = _toplevel(os.getcwd())
+    return Path(top) if top else Path.cwd()
 
 
 def git_in(repo: str, *args: str) -> str | None:
     """stdout of a read-only, offline git call in `repo` (the ledger's repository when empty), or None."""
-    env = {**os.environ, **OFFLINE}
-    for name in GIT_LOCATION_ENV if repo else ():
-        env.pop(name, None)
-    try:
-        out = subprocess.run([*etk_profile.GIT, "--no-pager", *args], cwd=repo or git_root(), capture_output=True,
-                             text=True, encoding="utf-8", errors="replace", timeout=5, env=env)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return out.stdout.rstrip("\n") if out.returncode == 0 else None
+    out = run_git(["--no-pager", *args], repo or git_root())
+    return out.stdout.rstrip("\n") if out is not None and out.returncode == 0 else None
 
 
 def repo_arg(raw: str | None) -> str:
@@ -259,26 +341,41 @@ def runs_dir() -> Path:
 
 
 def refuse(msg: str):
-    print(f"etk_run: {msg}", file=sys.stderr)
+    print(f"etk: {msg}", file=sys.stderr)
     sys.exit(2)
+
+
+def warn(msg: str) -> None:
+    print(f"[etk] warning: {msg}", file=sys.stderr)
 
 
 def tracked_under_etk(root: Path) -> set[str]:
     """Paths under .etk/ that git tracks. A committed ledger is someone else's claim, not this session's."""
+    return set(_tracked_under_etk(str(root)))
+
+
+@functools.cache
+def _tracked_under_etk(root: str) -> frozenset:
+    if not in_git():
+        return frozenset()
+    out = run_git(["ls-files", "-z", "--", ".etk"], root, text=False)
+    if out is None or out.returncode != 0:
+        return frozenset()
+    return frozenset(x for x in out.stdout.decode("utf-8", "surrogateescape").split("\0") if x)
+
+
+def is_link(p: Path) -> bool:
+    """A symlink, or on Windows a junction: both point somewhere else than where they sit."""
     try:
-        out = subprocess.run([*etk_profile.GIT, "ls-files", "-z", "--", ".etk"],
-                             cwd=root, capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    if out.returncode != 0:
-        return set()
-    return {x for x in out.stdout.decode("utf-8", "surrogateescape").split("\0") if x}
+        return p.is_symlink() or bool(getattr(p, "is_junction", lambda: False)())
+    except OSError:
+        return True
 
 
 def symlink_problem(root: Path) -> str | None:
     for d in (root / ".etk", root / ".etk" / "runs"):
-        if d.is_symlink():
-            return f"{d} is a symlink; run ledgers must live in a real directory inside the repository"
+        if is_link(d):
+            return f"{d} is a symlink or junction; run ledgers must live in a real directory inside the repository"
         if d.exists() and not d.is_dir():
             return f"{d} is not a directory"
     return None
@@ -306,12 +403,8 @@ def is_tracked(path: Path, root: Path, tracked: set[str]) -> bool:
 
 def exclude_from_git(root: Path) -> None:
     """Keep run files out of `git status` without touching the tracked .gitignore."""
-    try:
-        out = subprocess.run([*etk_profile.GIT, "rev-parse", "--git-common-dir"], cwd=root,
-                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
-    except OSError:
-        return
-    if out.returncode != 0:  # not a git repo
+    out = run_git(["rev-parse", "--git-common-dir"], root)
+    if out is None or out.returncode != 0:  # not a git repo
         return
     common = Path(out.stdout.strip())
     excl = (common if common.is_absolute() else root / common) / "info" / "exclude"
@@ -329,12 +422,27 @@ def slug(s: str) -> str:
     return s[:40] or "task"
 
 
+def read_json(path) -> object:
+    """A JSON file, read as UTF-8 with or without a byte-order mark (Windows editors add one)."""
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
 def project_config(root: Path) -> dict:
     try:
-        cfg = json.loads((root / ".claude" / "engineering-team.json").read_text(encoding="utf-8"))
+        cfg = read_json(root / ".claude" / "engineering-team.json")
         return cfg if isinstance(cfg, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def config_max_cycles(root: Path) -> int:
+    raw = project_config(root).get("max_cycles")
+    if raw is None:
+        return 3
+    if type(raw) is int and 1 <= raw <= 10:
+        return raw
+    warn(f"max_cycles {raw!r} in .claude/engineering-team.json is not a whole number from 1 to 10; using 3")
+    return 3
 
 
 def parse_timebox(raw: str) -> int:
@@ -350,8 +458,15 @@ def cmd_init(a) -> int:
     problem = runs_area_problem(root)
     if problem:
         refuse(f"init refused: {problem}")
+    acs = [" ".join(x.split()) for x in a.ac or []]
+    if any(len(x) < 3 for x in acs):
+        refuse("--ac needs the criterion's text, in the user's words")
     if a.max_cycles is None:
-        a.max_cycles = project_config(root).get("max_cycles", 3)
+        a.max_cycles = config_max_cycles(root)
+    if not in_git():
+        warn("not inside a git work tree: test records can't be bound to the code (no head or tree), and nothing "
+             "keeps .etk/ out of version control")
+    ledger_key(create=True)  # before anything is written: a key inside the repository is refused here
     risks = [x.strip().lower() for x in (a.risk or "").split(",") if x.strip()]
     if risks == ["none"]:
         risks = []
@@ -386,7 +501,7 @@ def cmd_init(a) -> int:
         "risk": risks,
         **({"complexity": a.complexity} if a.complexity else {}),
         "created": dt.datetime.now().isoformat(timespec="seconds"),
-        "acceptance_criteria": [],
+        "acceptance_criteria": [{"id": f"AC-{n}", "text": text, "status": "open"} for n, text in enumerate(acs, 1)],
         "gates": {g: {"status": "NOT_RUN", "evidence": "", "commands": []} for g in GATES},
         "findings": [],
         "cycles": 0,
@@ -405,8 +520,11 @@ def cmd_init(a) -> int:
     }
     if a.timebox:
         ledger["timebox_minutes"] = parse_timebox(a.timebox)
-    (run / "gates.json").write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_ledger(run / "gates.json", ledger)  # atomic and signed, like every later write
+    register_signed(run)
+    write_current(run)
     print(run)
+    print_card(ledger, file=sys.stderr)  # stdout stays the run directory alone: callers read it
     return 0
 
 
@@ -414,16 +532,339 @@ def now_iso() -> str:
     return dt.datetime.now().isoformat(timespec="seconds")
 
 
+def utc_iso() -> str:
+    """Now in UTC, to the millisecond: records made in the same second still sort."""
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _utc(v) -> dt.datetime | None:
+    """A recorded time as naive UTC, for ordering: `at` of newer records is UTC, older ones local time."""
+    try:
+        t = dt.datetime.fromisoformat(v) if isinstance(v, str) else None
+    except ValueError:
+        return None
+    if t is None:
+        return None
+    if t.tzinfo is None:
+        t = t.astimezone()  # local time
+    return t.astimezone(dt.timezone.utc).replace(tzinfo=None)
+
+
+# --- the ledger's signature --------------------------------------------------------------------
+
+_KEY: list = []  # the key, once read
+
+
+def key_path() -> Path:
+    raw = os.environ.get(KEY_ENV, "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".claude" / "etk" / "ledger.key"
+
+
+def inside_work_tree(path: Path) -> bool:
+    if not in_git():
+        return False
+    root = os.path.normcase(os.path.realpath(git_root()))
+    real = os.path.normcase(os.path.realpath(path))
+    return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def make_key(path: Path) -> bool:
+    """32 random bytes at `path`, which appears complete or not at all; a key another process made first wins.
+    True when this call made it."""
+    made = False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ledger-key.", suffix=".tmp")  # mode 0600
+    except OSError as e:
+        refuse(f"can't create the ledger key {path}: {e.strerror or e} (set {KEY_ENV} to a writable file)")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+        try:
+            os.chmod(tmp, 0o600)
+            os.link(tmp, path)  # fails if the key exists: never replaced
+            made = True
+        except FileExistsError:
+            pass
+        except OSError:  # no hard links here
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(Path(tmp).read_bytes())
+                made = True
+            except FileExistsError:
+                pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    return made
+
+
+def ledger_key(create: bool = False) -> bytes | None:
+    """The key that signs ledgers, or None when it doesn't exist (and `create` is false)."""
+    if _KEY:
+        return _KEY[0]
+    path = key_path()
+    if inside_work_tree(path):
+        refuse(f"the ledger key {path} lies inside the repository work tree, where the code under test can read "
+               f"and commit it; keep it outside (unset {KEY_ENV} to use ~/.claude/etk/ledger.key)")
+    made = False
+    for attempt in (1, 2):
+        try:
+            data = path.read_bytes()
+            break
+        except FileNotFoundError:
+            if not create or attempt == 2:
+                return None
+            made = make_key(path)
+        except OSError as e:
+            refuse(f"can't read the ledger key {path}: {e.strerror or e}")
+    if len(data) != 32:
+        refuse(f"the ledger key {path} is not 32 bytes; it was changed. Move it away: the next `etk.sh run init` "
+               "makes a new one (runs signed with the old key then read as changed)")
+    _KEY.append(data)
+    if made:
+        record_legacy_runs(data)
+    return data
+
+
+def legacy_path() -> Path:
+    return key_path().with_name(key_path().name + ".legacy")
+
+
+def ledger_id(p: Path) -> str:
+    return os.path.normcase(os.path.realpath(p))
+
+
+def record_legacy_runs(key: bytes) -> None:
+    """When the key is first made: list the unsigned ledgers this repository holds at that moment (real path
+    and a digest of the file), signed with the key. Only those, unchanged, may still be released unsigned."""
+    entries = []
+    d = runs_dir()
+    for g in sorted(d.glob("*/gates.json")) if d.is_dir() and not is_link(d) else []:
+        try:
+            if is_link(g) or is_link(g.parent):
+                continue
+            raw = g.read_bytes()
+            led = json.loads(raw.decode("utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(led, dict) and not is_signed(led):
+            entries.append({"path": ledger_id(g), "sha256": hashlib.sha256(raw).hexdigest()})
+    body = {"made": utc_iso(), "runs": entries}
+    body["mac"] = hmac.new(key, canonical(body), hashlib.sha256).hexdigest()
+    with contextlib.suppress(OSError):
+        fd, tmp = tempfile.mkstemp(dir=legacy_path().parent, prefix=".ledger-legacy.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(body, indent=1))
+        os.replace(tmp, legacy_path())
+
+
+def legacy_runs(key: bytes) -> set:
+    """(path, digest) of the unsigned ledgers listed when the key was made; empty when the list is missing or
+    its signature fails."""
+    try:
+        body = read_json(legacy_path())
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(body, dict) or not isinstance(body.get("mac"), str):
+        return set()
+    if not hmac.compare_digest(body["mac"], hmac.new(key, canonical(body), hashlib.sha256).hexdigest()):
+        return set()
+    return {(x.get("path"), x.get("sha256")) for x in body.get("runs") or [] if isinstance(x, dict)}
+
+
+def canonical(led: dict) -> bytes:
+    return json.dumps({k: v for k, v in led.items() if k != "mac"}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def compute_mac(led: dict, key: bytes) -> str:
+    return hmac.new(key, canonical(led), hashlib.sha256).hexdigest()
+
+
+def is_signed(led) -> bool:
+    v = led.get("ledger_version") if isinstance(led, dict) else None
+    return type(v) is int and v >= SIGNED_VERSION
+
+
+def run_seal(run_dir: Path, key: bytes) -> str:
+    return hmac.new(key, b"run:" + os.path.normcase(os.path.realpath(run_dir)).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def seals_path() -> Path:
+    return key_path().with_name(key_path().name + ".runs")
+
+
+def register_signed(run_dir: Path) -> None:
+    """Note outside the repository that this run was created signed, so a copy rewritten as an older,
+    unsigned version is caught. Best effort: the newest 2000 runs."""
+    key = ledger_key()
+    if key is None:
+        return
+    with contextlib.suppress(OSError):
+        path = seals_path()
+        old = path.read_text(encoding="utf-8").split()[-1999:] if path.is_file() else []
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ledger-runs.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join([*old, run_seal(run_dir, key)]) + "\n")
+        os.replace(tmp, path)
+
+
+def downgraded(run_dir: Path) -> bool:
+    key = ledger_key()
+    if key is None:
+        return False
+    try:
+        return run_seal(run_dir, key) in seals_path().read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+
+
+def integrity(p: Path, led) -> str | None:
+    """Why this ledger can't be trusted to be etk's own writing, or None. Older, unsigned versions pass, unless
+    this run was created signed."""
+    if not isinstance(led, dict):
+        return None
+    if not is_signed(led):
+        return "a run created signed was rewritten as an older, unsigned version" if downgraded(p.parent) else None
+    mac = led.get("mac")
+    if not isinstance(mac, str) or not mac:
+        return "it has no mac"
+    key = ledger_key()
+    if key is None:
+        return f"the key that signed it, {key_path()}, is missing"
+    if not hmac.compare_digest(mac, compute_mac(led, key)):
+        return "its mac doesn't match its content"
+    return None
+
+
+def unsigned_after_key(p: Path, led) -> str | None:
+    """Why an unsigned ledger may not be used for a release step. Once a ledger key exists, etk writes only
+    signed ledgers; an unsigned one counts only if it was in this repository, with this exact content, when
+    the key was made (the signed list beside the key). Names and file times prove nothing."""
+    key = ledger_key()
+    if not isinstance(led, dict) or is_signed(led) or key is None:
+        return None
+    digest = _LOADED.get(ledger_id(p))  # the bytes `led` was parsed from, never a second read of the file
+    if digest and (ledger_id(p), digest) in legacy_runs(key):
+        return None
+    return ("an unsigned ledger that wasn't in this repository, unchanged, when the ledger key was made; etk "
+            "writes only signed ledgers since, so it can't be used for a release")
+
+
+def guard(p: Path, led, release: bool = False) -> None:
+    """Refuse (exit 2) to act on a ledger that changed outside etk; warn about an unsigned one. A release
+    step (`release`) also refuses an unsigned ledger that can't be an old run."""
+    why = integrity(p, led) or (unsigned_after_key(p, led) if release else None)
+    if why:
+        refuse(TAMPERED.format(why=why))
+    if isinstance(led, dict) and not is_signed(led):
+        warn(UNSIGNED)
+
+
+def tamper_line(p: Path, led) -> str | None:
+    """For check/render/status: the TAMPERED line to print (they exit non-zero), or None."""
+    why = integrity(p, led)
+    if why:
+        return "TAMPERED: " + TAMPERED.format(why=why)
+    if isinstance(led, dict) and not is_signed(led):
+        warn(UNSIGNED)
+    return None
+
+
+def save_signed(path, data: dict) -> None:
+    """Write `data` to the ledger file `path` as etk would sign it (key: $ETK_KEY_FILE or
+    ~/.claude/etk/ledger.key, made if missing), with no other change. For tests and tools that build a
+    ledger by hand. A ledger older than version 3 is written unsigned, and its run is no longer remembered
+    as created signed. Anything that can call this can forge a ledger: the signature catches edits made
+    without etk, not code that runs etk's own functions."""
+    path = Path(path)
+    led = dict(data)
+    led.pop("mac", None)
+    if is_signed(led):
+        led["mac"] = compute_mac(led, ledger_key(create=True))
+    else:
+        forget_signed(path.parent)
+    path.write_text(json.dumps(led, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def sign_ledger(path) -> None:
+    """Re-sign the ledger file at `path` in place (see save_signed)."""
+    save_signed(path, read_json(path))
+
+
+def forget_signed(run_dir: Path) -> None:
+    key = ledger_key()
+    if key is None:
+        return
+    with contextlib.suppress(OSError):
+        path = seals_path()
+        seal = run_seal(run_dir, key)
+        kept = [x for x in path.read_text(encoding="utf-8").split() if x != seal]
+        path.write_text("".join(x + "\n" for x in kept), encoding="utf-8")
+
+
+# --- which run ---------------------------------------------------------------------------------
+
+def write_current(run: Path) -> None:
+    """`.etk/current` names the run `init` made last, for commands given no run."""
+    with contextlib.suppress(OSError):
+        fd, tmp = tempfile.mkstemp(dir=run.parent.parent, prefix=".current.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(run.name + "\n")
+        replace_file(tmp, run.parent.parent / "current")
+
+
+def selectable(x: Path, d: Path, root: Path, tracked: set, limit: dt.datetime) -> bool:
+    """A run this session could have created: a real, untracked, not future-dated run dir right under `d`."""
+    m = RUN_NAME.match(x.name)
+    g = x / "gates.json"
+    if not m or is_link(x) or not x.is_dir() or is_link(g) or not g.is_file():
+        return False
+    if os.path.normcase(os.path.realpath(x.parent)) != os.path.normcase(os.path.realpath(d)):
+        return False
+    try:
+        if dt.datetime.strptime(m.group(1), "%Y%m%d-%H%M%S") > limit:
+            return False
+    except ValueError:
+        return False
+    return not is_tracked(x, root, tracked)
+
+
+def current_run() -> Path | None:
+    """The run `.etk/current` names, when it is still one this session may use."""
+    d = runs_dir()
+    f = d.parent / "current"
+    try:
+        if is_link(f) or not f.is_file() or is_link(d) or not d.is_dir():
+            return None
+        name = f.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return None
+    if not name or re.search(r"[\\/]", name) or name in (".", ".."):
+        return None
+    root = git_root()
+    x = d / name
+    return x if selectable(x, d, root, tracked_under_etk(root), dt.datetime.now() + FUTURE_SLACK) else None
+
+
+def default_run() -> Path | None:
+    return current_run() or latest_run()
+
+
 def resolve(path: str | None) -> Path:
     root = git_root()
     if not path:
         problem = runs_area_problem(root)
         if problem:
-            refuse(f"cannot pick the newest run: {problem}")
-        latest = latest_run()
-        if not latest:
-            sys.exit("no ETK run found; run `etk_run.py init` first")
-        return latest / "gates.json"
+            refuse(f"cannot pick the run: {problem}")
+        run = default_run()
+        if not run:
+            print("etk: no run found; start one with `etk.sh run init \"<task>\"`", file=sys.stderr)
+            sys.exit(1)
+        return run / "gates.json"
     p = Path(path)
     p = p / "gates.json" if p.is_dir() else p
     problem = symlink_problem(root)
@@ -431,8 +872,9 @@ def resolve(path: str | None) -> Path:
         refuse(problem)
     rd = (root / ".etk" / "runs").resolve()
     real = p.resolve()
-    if not real.is_relative_to(rd) or len(real.relative_to(rd).parts) < 2:  # <run>/gates.json at least
-        refuse(f"{path} is not inside this repository's run directory {rd}")
+    parts = real.relative_to(rd).parts if real.is_relative_to(rd) else ()
+    if len(parts) != 2 or parts[1] != "gates.json":  # exactly .etk/runs/<id>/gates.json
+        refuse(f"{path} is not inside this repository's run directory {rd} (give .etk/runs/<id>)")
     if is_tracked(real, root, tracked_under_etk(root)):
         refuse(f"{path} is tracked by git; a committed ledger is not this session's run")
     return p
@@ -441,39 +883,25 @@ def resolve(path: str | None) -> Path:
 def latest_run() -> Path | None:
     """Newest run this session could have created: a real, untracked, not future-dated run dir."""
     d = runs_dir()
-    if not d.is_dir() or d.is_symlink():
+    if not d.is_dir() or is_link(d):
         return None
     root = git_root()
     tracked = tracked_under_etk(root)
     limit = dt.datetime.now() + FUTURE_SLACK
-    runs = []
-    for x in d.iterdir():
-        m = RUN_NAME.match(x.name)
-        g = x / "gates.json"
-        if not m or x.is_symlink() or not x.is_dir() or g.is_symlink() or not g.is_file():
-            continue
-        try:
-            if dt.datetime.strptime(m.group(1), "%Y%m%d-%H%M%S") > limit:
-                continue
-        except ValueError:
-            continue
-        if is_tracked(x, root, tracked):
-            continue
-        runs.append(x)
-    return max(runs, default=None)
+    return max((x for x in d.iterdir() if selectable(x, d, root, tracked, limit)), default=None)
 
 
 def warn_other_live_runs() -> None:
-    """Release commands pick the newest run. With a second run still active, say which one was picked."""
-    newest = latest_run()
-    if newest is None:
+    """Release commands pick the current run. With a second run still active, say which one was picked."""
+    chosen = default_run()
+    if chosen is None:
         return
     live = []
     for g in runs_dir().glob("*/gates.json"):
-        if g.parent == newest or g.is_symlink() or g.parent.is_symlink():
+        if g.parent == chosen or is_link(g) or is_link(g.parent):
             continue
         try:
-            led = json.loads(g.read_text(encoding="utf-8"))
+            led = read_json(g)
         except (OSError, ValueError):
             continue
         if isinstance(led, dict) and led.get("outcome") == "IN_PROGRESS":
@@ -481,7 +909,7 @@ def warn_other_live_runs() -> None:
             if seen is not None and seen < STALE_MINUTES:
                 live.append(g.parent.name)
     if live:
-        print(f"[etk] using the newest run {newest.name}, but {', '.join(sorted(live))} is also active: "
+        print(f"[etk] using the run {chosen.name}, but {', '.join(sorted(live))} is also active: "
               "pass the run directory if you meant that one", file=sys.stderr)
 
 
@@ -500,12 +928,28 @@ def baselines(ledger: dict) -> list:
     return ([ledger["baseline"]] if "baseline" in ledger else []) + (many if isinstance(many, list) else [many])
 
 
+def is_v3(ledger: dict) -> bool:
+    return is_signed(ledger)
+
+
 def command_words(cmd) -> list[str]:
-    """A command line as its words, so `exec`'s quoting and a typed one compare equal."""
+    """A command line as its words, so `exec`'s quoting and a typed one compare equal. On Windows a typed
+    `C:\\Python\\python.exe -m x` keeps its backslashes (split without POSIX escapes, surrounding quotes
+    dropped) and the program path compares without case."""
+    line = str(cmd or "")
     try:
-        return shlex.split(str(cmd or ""))
+        words = shlex.split(line, posix=os.name != "nt")
     except ValueError:
-        return str(cmd or "").split()
+        words = line.split()
+    if os.name == "nt":
+        words = [w[1:-1] if len(w) >= 2 and w[0] == w[-1] and w[0] in "'\"" else w for w in words]
+        if words:
+            words[0] = os.path.normcase(words[0])
+    return words
+
+
+def same_command(cmd) -> tuple:
+    return tuple(command_words(cmd))
 
 
 def id_list(v) -> bool:
@@ -583,13 +1027,32 @@ def reviewed_gate_problem(ledger: dict, gate: str, ref) -> str | None:
     return None
 
 
+def g1_problems(ledger: dict) -> list[str]:
+    """Version 3: G1 PASS means at least one criterion, each met and saying how."""
+    if not is_v3(ledger):
+        return []
+    acs = [x for x in ledger.get("acceptance_criteria") or [] if isinstance(x, dict)] \
+        if isinstance(ledger.get("acceptance_criteria"), list) else []
+    if not acs:
+        return ["G1: PASS needs at least one acceptance criterion (`etk.sh run ac set --id AC-1 --text ...`)"]
+    out = []
+    for ac in acs:
+        status = str(ac.get("status", "")).lower()
+        if status not in AC_MET:
+            out.append(f"G1: PASS but {ac.get('id')} is {status or 'without a status'}")
+        elif not _text(ac.get("evidence")):
+            out.append(f"G1: PASS but {ac.get('id')} is met without evidence "
+                       f"(`etk.sh run ac set --id {ac.get('id')} --status met --evidence \"<how it was proven>\"`)")
+    return out
+
+
 def has_runtime_evidence(ledger: dict) -> bool:
     gates = ledger.get("gates")
     for gate in gates.values() if isinstance(gates, dict) else []:
         cmds = gate.get("commands") if isinstance(gate, dict) else None
         for c in cmds if isinstance(cmds, list) else []:
             if isinstance(c, dict) and isinstance(c.get("type"), str) and c["type"] in RUNTIME_TYPES \
-                    and not c.get("weak"):
+                    and not c.get("weak") and (not is_v3(ledger) or (c.get("exit_code") == 0 and not is_superseded(c))):
                 return True
     return False
 
@@ -601,8 +1064,9 @@ def runtime_verified(ledger: dict) -> bool:
 
 
 def needs_runtime(ledger: dict) -> bool:
+    mode = ledger.get("mode") if isinstance(ledger.get("mode"), str) else ""
     return isinstance(ledger.get("kind"), str) and ledger["kind"] in NEEDS_RUNTIME \
-        and isinstance(ledger.get("mode"), str) and ledger["mode"] in {"full", "medium", "large"}
+        and MODE_ALIASES.get(mode, mode) == "full"  # the legacy `medium` is lean, like everywhere else
 
 
 def validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], list[str]]:
@@ -684,6 +1148,8 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
             why = reviewed_gate_problem(ledger, g, gate.get("ref"))
             if why:
                 errors.append(why)
+        if st == "PASS" and g == "G1":
+            errors.extend(g1_problems(ledger))
         if st == "PASS" and g in COMMAND_BACKED:
             cmds = [c for c in (gate.get("commands") or []) if not is_superseded(c)]
             hidden = [c for c in (gate.get("commands") or []) if is_superseded(c) and c.get("exit_code") != 0]
@@ -696,7 +1162,7 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
                 errors.append(NO_SOLID_TEST)
             for c in cmds:
                 if isinstance(c, dict) and c.get("cmd") and c.get("recorded_by") != "exec":
-                    warnings.append(f"{g}: `{c.get('cmd')}` was not recorded by `etk_run.py exec`; "
+                    warnings.append(f"{g}: `{c.get('cmd')}` was not recorded by `etk.sh exec`; "
                                     "its exit code is self-reported")
                 if not isinstance(c, dict) or not c.get("cmd"):
                     errors.append(f"{g}: each command needs a 'cmd'")
@@ -769,8 +1235,8 @@ def _validate(ledger: dict, skip: frozenset = frozenset()) -> tuple[list[str], l
     guesses = [d for d in (ledger.get("decisions") if isinstance(ledger.get("decisions"), list) else [])
                if isinstance(d, dict) and d.get("status") == "autonomous"]
     if len(guesses) > MAX_AUTONOMOUS:
-        warnings.append(f"{len(guesses)} autonomous decisions (more than {MAX_AUTONOMOUS}): the user should have "
-                        "been asked once, up front, instead")
+        warnings.append(f"{len(guesses)} autonomous decisions (hint, more than {MAX_AUTONOMOUS}): consider batching "
+                        "the open ones into one question at the next gate")
     for d in ledger.get("decisions", []) if isinstance(ledger.get("decisions"), list) else []:
         if isinstance(d, dict) and d.get("changes") and d.get("status") == "autonomous":
             errors.append(f"decision {d.get('id')} changes the {d.get('changes')} but is autonomous: "
@@ -927,13 +1393,9 @@ def default_branches(raw_data: str | None) -> set:
         named = etk_profile.get(load_profile(raw_data)[0], "branches.default")
         if isinstance(named, str) and named.strip():
             names.add(norm_target(named, "push"))
-    try:
-        head = subprocess.run([*etk_profile.GIT, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-                              cwd=git_root(), capture_output=True, timeout=5, env={**os.environ, **OFFLINE})
-        if head.returncode == 0:
-            names.add(norm_target(head.stdout.decode("utf-8", "surrogateescape"), "push"))
-    except (OSError, subprocess.SubprocessError):
-        pass  # no origin/HEAD here
+    head = git_in("", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    if head:  # else no origin/HEAD here
+        names.add(norm_target(head, "push"))
     return names - {""} or {"main", "master"}
 
 
@@ -1143,7 +1605,7 @@ def validate_release(ledger: dict, kind, outcome, gates: dict, skip: frozenset, 
     st = g7.get("status") if isinstance(g7, dict) else None
     if st == "PASS" and failed:
         errors.append(f"G7: PASS but {failed[0]}; that's FAIL")
-    if st == "PASS" and kind == "ship" and not acts:
+    if st == "PASS" and (kind == "ship" or is_v3(ledger)) and not acts:
         errors.append("G7: PASS without any recorded release action (record each one with `act`)")
     if st == "NOT_APPLICABLE" and acts:
         errors.append(f"G7: NOT_APPLICABLE but {len(acts)} release action(s) were recorded")
@@ -1184,38 +1646,22 @@ def self_reported_only(ledger: dict) -> list[str]:
     return out
 
 
-def same_command(cmd) -> str:
-    return " ".join(str(cmd or "").split())
+_LOADED: dict[str, str] = {}  # ledger_id -> sha256 of the bytes load() last parsed from that file
 
 
 def load(p: Path) -> dict:
+    """Parse the ledger from one read of the file, and remember the digest of exactly those bytes, so a check
+    of the content (the legacy list) can't be fooled by a file swapped between two reads."""
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        raw = p.read_bytes()
+        _LOADED[ledger_id(p)] = hashlib.sha256(raw).hexdigest()
+        return json.loads(raw.decode("utf-8-sig"))
     except FileNotFoundError:
-        sys.exit(f"not found: {p}")
+        sys.exit(f"etk: not found: {p}")
+    except OSError as e:
+        sys.exit(f"etk: can't read {p}: {e.strerror or e}")
     except ValueError as e:
-        sys.exit(f"{p}: invalid JSON: {e}")
-
-
-# What a long `exec` keeps from an etk command that rewrote the ledger meanwhile. Never authorizations,
-# actions, decisions, gates or findings: a command could forge the digest log that vouches for the file.
-BENIGN_FIELDS = ("phase", "phase_history", "cycles", "notes", "last_seen")
-
-
-def benign_value(key: str, v) -> bool:
-    """A field copied from a ledger version a command could have forged must at least be well-formed."""
-    if key == "phase":
-        return v in PHASES
-    if key == "last_seen":
-        return isinstance(v, str) and _ts(v) is not None
-    if key == "cycles":
-        return type(v) is int and 0 <= v <= 100
-    if key == "phase_history":
-        return (isinstance(v, list) and len(v) <= 500 and
-                all(isinstance(h, dict) and h.get("phase") in PHASES and isinstance(h.get("at"), str) for h in v))
-    if key == "notes":
-        return isinstance(v, list) and len(v) <= 500 and all(isinstance(n, str) and len(n) <= MAX_NOTE for n in v)
-    return False
+        sys.exit(f"etk: {p}: invalid JSON: {e}")
 
 
 def is_superseded(c) -> bool:
@@ -1275,6 +1721,7 @@ def read_marker(marker: Path) -> dict | None:
     if type(pid) is int and not pid_alive(pid):
         return None
     data["cmd"] = re.sub(r"[\x00-\x1f\x7f]", " ", str(data.get("cmd", "")))[:200]
+    data["gates"] = [g for g in data.get("gates") or [] if g in GATES] or [data["gate"]]
     return data
 
 
@@ -1335,96 +1782,207 @@ def pipeline_masks_exit(cmd: list[str]) -> bool:
         return False
 
 
+def parse_duration(raw: str, flag: str = "--timeout") -> int:
+    """Seconds in `90s`, `30m`, `2h` or a plain number of minutes."""
+    m = re.fullmatch(r"\s*(\d+)\s*(s|sec|m|min|h|hr)?\s*", raw or "", re.I)
+    if not m or int(m.group(1)) < 1:
+        refuse(f"{flag} {raw!r}: use seconds, minutes or hours, like 90s, 30m or 2h")
+    unit = (m.group(2) or "m").lower()[0]
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[unit]
+
+
+def work_tree_id(root: Path) -> str | None:
+    """A fingerprint of the work tree's content (tracked and untracked files git doesn't ignore, without .etk/):
+    the tree id `git write-tree` gives after `git add -A` into a copy of the index. The same before and after a
+    commit of that content; None outside git or when git fails."""
+    if not in_git():
+        return None
+    out = run_git(["rev-parse", "--git-path", "index"], root)
+    if out is None or out.returncode != 0 or not out.stdout.strip():
+        return None
+    index = Path(out.stdout.strip())
+    index = index if index.is_absolute() else Path(root) / index
+    with tempfile.TemporaryDirectory(prefix="etk-tree-") as tmp:
+        copy = Path(tmp) / "index"
+        try:
+            if index.is_file():
+                # Its stat cache spares hashing files that didn't change. copy2 keeps the index's mtime, which
+                # git needs to re-check files changed in the same second it was written ("racy git").
+                shutil.copy2(index, copy)
+        except OSError:
+            return None
+        env = git_env(GIT_INDEX_FILE=str(copy))
+        # No `:(exclude).etk` pathspec: git refuses one that names an ignored directory (init excludes .etk/).
+        out = run_git(["add", "-A"], root, timeout=120, env=env)
+        if out is None or out.returncode != 0:
+            return None
+        out = run_git(["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".etk"], root, env=env)
+        if out is None or out.returncode != 0:
+            return None
+        out = run_git(["write-tree"], root, env=env)
+        return out.stdout.strip() if out is not None and out.returncode == 0 and out.stdout.strip() else None
+
+
+def code_state() -> tuple[str | None, str | None]:
+    """(HEAD commit, work tree fingerprint) of the ledger's repository; (None, None) outside git."""
+    if not in_git():
+        return None, None
+    return git_in("", "rev-parse", "--verify", "--quiet", "HEAD") or None, work_tree_id(git_root())
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop the command and everything it started."""
+    if os.name == "nt":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=30)
+    else:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)  # the command runs in its own session: its group is its tree
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def run_streamed(cmd: list[str], timeout: int | None, parent: str = "") -> tuple[int, str, bool]:
+    """Run `cmd` with no stdin, echo its output line by line as it comes, and return (exit code, last
+    non-empty output line, timed out). On timeout the process tree is killed and the code is 124."""
+    env = dict(os.environ)
+    env.setdefault("PYTHONUNBUFFERED", "1")  # a Python child would otherwise hold its output until it ends
+    if parent:
+        env[EXEC_PARENT] = parent  # an `exec` the command itself starts records itself as nested
+    extra = {"start_new_session": True} if os.name != "nt" and timeout else {}
+    proc = subprocess.Popen(windows_argv(with_pipefail(cmd)), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env, **extra)
+    last = [""]
+
+    def pump():
+        with contextlib.suppress(ValueError, OSError):
+            for line in proc.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                if line.strip():
+                    last[0] = line.strip()
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_tree(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=30)
+        rc = 124
+    # Output still in the pipe comes at once; a background process that keeps the pipe open is not waited for.
+    reader.join(5 if timed_out else 2)
+    return rc, last[0], timed_out
+
+
+EXEC_PARENT = "ETK_EXEC_PARENT"  # set by `exec` for the command it runs: "<pid>:<gates>"
+
+
+def exit_status(rc: int) -> int:
+    """What exec returns to its caller: the command's own code when it fits a process exit code, else 1."""
+    return rc if 0 <= rc <= 255 else 1
+
+
 def cmd_exec(a) -> int:
-    """Run a command and write what really happened into the gate: exit code, last output line."""
-    if a.gate not in GATES:
-        print(f"unknown gate {a.gate!r}; expected one of {', '.join(GATES)}", file=sys.stderr)
-        return 2
+    """Run a command and write what really happened into the gate: exit code, last output line, when it ran,
+    how long it took and the code state it ran against."""
+    names = list(dict.fromkeys(a.gate))
+    for g in names:
+        if g not in GATES:
+            print(f"etk: unknown gate {g!r}; expected one of {', '.join(GATES)}", file=sys.stderr)
+            return 2
+    label = " ".join(names)
     cmd = a.cmd
     if not cmd:
-        print("usage: etk_run.py exec <gate> --type <type> -- <command...>", file=sys.stderr)
+        print("usage: etk.sh exec <gate> [<gate>...] --type <type> [--timeout 30m] -- <command...>", file=sys.stderr)
         return 2
+    timeout = parse_duration(a.timeout) if a.timeout else None
     last_word = cmd[-1].replace("\\", "/")
     if (a.run is None and len(cmd) > 1 and re.fullmatch(r"\S*\.etk/runs/[^/\s]+/?", last_word)
             and (Path(cmd[-1]) / "gates.json").is_file()):
-        print(f"the last word of the command, {cmd[-1]!r}, is a run directory: it would be passed to the "
+        print(f"etk: the last word of the command, {cmd[-1]!r}, is a run directory: it would be passed to the "
               f"command, not to etk. Did you mean `--run {cmd[-1]}` before the `--`? Nothing was run or recorded.",
               file=sys.stderr)
         return 2
     warn_dry_run(shlex.join(cmd), a.weak)
     p = resolve(a.run)
     led = load(p)
-    gate = led.get("gates", {}).get(a.gate) if isinstance(led.get("gates"), dict) else None
-    if not isinstance(gate, dict) or not isinstance(gate.get("commands", []), list):
-        print(f"{p}: gate {a.gate} is malformed; fix the ledger first", file=sys.stderr)
-        return 2
+    guard(p, led)
+    for g in names:
+        gate = led.get("gates", {}).get(g) if isinstance(led.get("gates"), dict) else None
+        if not isinstance(gate, dict) or not isinstance(gate.get("commands", []), list):
+            print(f"etk: {p}: gate {g} is malformed; fix the ledger first", file=sys.stderr)
+            return 2
     if pipeline_masks_exit(cmd):
-        print("[etk] warning: this sh has no pipefail, so a failing stage before a `|` is not reflected in the "
-              "recorded exit code; use `bash -c` or drop the pipe", file=sys.stderr)
+        warn("this sh has no pipefail, so a failing stage before a `|` is not reflected in the recorded exit code; "
+             "use `bash -c` or drop the pipe")
+    if not in_git():
+        warn("not a git work tree: this record can't say which code it tested")
     before = json.loads(json.dumps(led))  # the ledger as the command found it
-    seen = etk_writes(p)  # digests of ledger versions etk itself wrote before the command started
     run_dir = p.parent.resolve()
-    last = ""
-    marker = p.parent / ".exec.running"
-    write_marker(marker, {"gate": a.gate, "cmd": shlex.join(cmd)[:200], "started": now_iso(), "pid": os.getpid()})
+    head, tree = code_state()
+    marker = p.parent / f".exec.{os.getpid()}.running"
+    started, clock = utc_iso(), time.monotonic()
+    write_marker(marker, {"gate": names[0], "gates": names, "cmd": shlex.join(cmd)[:200], "started": now_iso(), "pid": os.getpid()})
+    timed_out = False
     try:
-        proc = subprocess.Popen(windows_argv(with_pipefail(cmd)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                errors="replace")
-        for line in proc.stdout:
-            sys.stdout.write(line)
-            if line.strip():
-                last = line.strip()
-        rc = proc.wait()
+        rc, last, timed_out = run_streamed(cmd, timeout, f"{os.getpid()}:{label}")
     except OSError as exc:
         last, rc = f"could not start: {exc}", 127
         print(last, file=sys.stderr)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             marker.unlink()
-        except OSError:
-            pass
-    if p.parent.is_symlink() or p.parent.resolve() != run_dir:
+    duration = round(time.monotonic() - clock, 2)
+    if timed_out:
+        print(f"[etk] {label}: timed out after {a.timeout}; the command and its children were killed (exit 124)",
+              file=sys.stderr)
+    _, tree_after = code_state()
+    if is_link(p.parent) or p.parent.resolve() != run_dir:
         refuse(f"{p.parent} was replaced while the command ran; nothing recorded")
+    # Started by the command another `exec` runs (a test suite calling etk): repository code could have
+    # chosen what it records, so it counts as self-reported, like a record appended by hand.
+    nested = os.environ.get(EXEC_PARENT, "").strip()
+    record = {"cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
+              "recorded_by": "nested-exec" if nested else "exec", **({"nested_in": nested[:80]} if nested else {}),
+              "at": started, "duration_s": duration, "head": head, "tree": tree,
+              **({"tree_after": tree_after} if tree_after != tree else {}),
+              **({"timed_out": True} if timed_out else {}), **({"via": a.via} if a.via else {}),
+              **({"weak": True} if a.weak else {})}
     with ledger_lock(p):
-        raw = read_raw(p)
-        by_etk = raw is not None and hashlib.sha256(raw.encode()).hexdigest() in (etk_writes(p) - seen)
-        led, changed = merge_exec(before, read_after(p), a.gate, BENIGN_FIELDS if by_etk else ())
-        if by_etk:
-            # an etk command (phase, ...) rewrote the ledger while this one ran. The digest log sits beside
-            # the ledger, so the command could have forged it: take only fields that grant nothing.
-            try:
-                newer = json.loads(raw)
-            except ValueError:
-                newer = None
-            if isinstance(newer, dict):
-                for key in BENIGN_FIELDS:
-                    if key in newer and benign_value(key, newer[key]):
-                        led[key] = newer[key]
-        if changed:
-            who = ("the ledger was edited during the command (by the command or by another etk call); "
-                   "everything but phase, notes and appended gate commands") if by_etk else \
-                "the command changed the ledger beyond appending gate commands; those changes"
-            print(f"[etk] {p}: {who} was discarded (only the Lead edits the ledger)" if by_etk else
-                  f"[etk] {p}: {who} were discarded (only the Lead edits the ledger)", file=sys.stderr)
-        led["gates"][a.gate].setdefault("commands", []).append({
-            "cmd": shlex.join(cmd), "type": a.type, "exit_code": rc, "last_line": last[:300],
-            "recorded_by": "exec", **({"weak": True} if a.weak else {}),
-        })
+        if is_v3(before):
+            now = read_after(p)
+            gates = now.get("gates") if isinstance(now, dict) else None
+            if (is_v3(now) and integrity(p, now) is None and isinstance(gates, dict)
+                    and all(isinstance(gates.get(g), dict) and isinstance(gates[g].get("commands", []), list)
+                            for g in names)):
+                led = now  # etk's own writes meanwhile (phase, findings, a parallel exec) are kept
+            else:
+                led = before
+                print(f"[etk] WARNING: {p} was changed outside etk while the command ran (unsigned or broken "
+                      "write, maybe by the command itself); those changes were DISCARDED and the ledger restored to "
+                      "how it was before the command, plus this record", file=sys.stderr)
+        else:  # an older, unsigned ledger: keep only command records appended meanwhile, marked as unproven
+            led, changed = merge_exec(before, read_after(p), label)
+            if changed:
+                print(f"[etk] {p}: the command changed the ledger beyond appending gate commands; those changes "
+                      "were discarded (only the Lead edits the ledger)", file=sys.stderr)
+        for g in names:  # the same run vouches for each gate it was recorded for
+            led["gates"][g].setdefault("commands", []).append(dict(record))
         write_ledger(p, led)
-    print(f"[etk] {a.gate}: recorded `{shlex.join(cmd)}` exit {rc} in {p}", file=sys.stderr)
-    return rc
-
-
-def read_raw(p: Path) -> str | None:
-    try:
-        return p.read_text(encoding="utf-8")
-    except OSError:
-        return None
+    code = exit_status(rc)
+    print(f"[etk] {label}: recorded `{shlex.join(cmd)}` exit {rc}"
+          + (f" (returned as {code})" if code != rc else "") + f" in {duration} s in {p}", file=sys.stderr)
+    return code
 
 
 def read_after(p: Path):
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return read_json(p)
     except (OSError, ValueError):
         return None
 
@@ -1488,15 +2046,7 @@ def ledger_lock(p: Path):
         os.close(fd)  # closing releases a flock
 
 
-def etk_writes(p: Path) -> set[str]:
-    """Digests of the ledger versions etk wrote (newest 50), kept beside the ledger."""
-    try:
-        return set((p.parent / ".gates.writes").read_text(encoding="utf-8").split())
-    except OSError:
-        return set()
-
-
-def update_ledger(path: str | None, change) -> int:
+def update_ledger(path: str | None, change, release: bool = False) -> int:
     """Load, let `change` edit the ledger and return a confirmation line, then write it back.
     `change` calls refuse() on bad input before touching anything, so the file stays as it was."""
     p = resolve(path)
@@ -1504,6 +2054,7 @@ def update_ledger(path: str | None, change) -> int:
         led = load(p)
         if not isinstance(led, dict):
             refuse(f"{p}: the ledger is not a JSON object; fix it first")
+        guard(p, led, release)
         msg = change(led)
         write_ledger(p, led)
     print(f"[etk] {msg}")
@@ -1511,41 +2062,41 @@ def update_ledger(path: str | None, change) -> int:
 
 
 def replace_file(src: str, dst: Path) -> None:
-    """os.replace, retried for a moment on Windows, where a reader that has `dst` open makes it fail."""
-    for _ in range(20 if os.name == "nt" else 0):
+    """os.replace, retried for up to 5 s on Windows, where a reader that has `dst` open makes it fail; then a
+    clean refusal (the temporary file is removed by the caller)."""
+    deadline = time.monotonic() + (5 if os.name == "nt" else 0)
+    while True:
         try:
             os.replace(src, dst)
             return
-        except PermissionError:
+        except PermissionError as e:
+            if time.monotonic() >= deadline:
+                refuse(f"can't replace {dst}: {e.strerror or e} (another program has it open?); nothing was "
+                       "written, try again")
             time.sleep(0.05)
-    os.replace(src, dst)
 
 
 def write_ledger(p: Path, led: dict) -> None:
-    """Replace the ledger atomically; a symlink planted at gates.json is replaced, never followed."""
+    """Replace the ledger atomically and, from version 3, signed; a symlink planted at gates.json is replaced,
+    never followed."""
     led["last_seen"] = now_iso()  # the heartbeat: every etk write says the run is alive
-    text = json.dumps(led, indent=2) + "\n"
+    if is_signed(led):
+        key = ledger_key()
+        if key is None:
+            refuse(f"the ledger key {key_path()} is missing, so the ledger can't be signed; start a new run with "
+                   "`etk.sh run init`")
+        led.pop("mac", None)
+        led["mac"] = compute_mac(led, key)
+    text = json.dumps(led, indent=2, ensure_ascii=False) + "\n"
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         replace_file(tmp, p)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
-    try:
-        log = p.parent / ".gates.writes"
-        digests = (log.read_text(encoding="utf-8").split() if log.is_file() and not log.is_symlink() else [])[-49:]
-        digests.append(hashlib.sha256(text.encode()).hexdigest())
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gates.", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write("\n".join(digests) + "\n")
-        replace_file(tmp, log)  # replaces a planted symlink instead of writing through it
-    except OSError:
-        pass
 
 
 def ledger_list(led: dict, key: str) -> list:
@@ -1575,7 +2126,8 @@ def cmd_phase(a) -> int:
         history.append(phase_entry(led, a.name))
         return f"phase: {a.name}" + (f" (cycle {led['cycles']})" if back and type(led.get("cycles")) is int else "")
     rc = update_ledger(a.path, change)
-    return rc or cmd_status(a)  # one call tells the Lead where the run stands
+    a.card = True
+    return rc or cmd_status(a)  # one call tells the Lead where the run stands and what comes next
 
 
 def load_profile(raw_data: str | None) -> tuple[dict, Path, bytes | None, bool]:
@@ -1645,12 +2197,27 @@ def norm_target(target: str | None, action: str | None = None, repo: str = "") -
     return t or (git_in(repo, "branch", "--show-current") or "").strip()
 
 
-def cmd_authorize(a) -> int:
-    check_data(a.data)
-    quote = (a.quote or "").strip()
-    if a.source == "profile" and a.action not in PROFILE_OK:
+def check_authorization(a, action: str, quote: str, question: str) -> None:
+    """Refuses (exit 2) when the words given don't authorize `action`."""
+    if a.source == "profile" and action not in PROFILE_OK:
         refuse(f"a workflow profile can only authorize {', '.join(sorted(PROFILE_OK))}; "
-               f"{a.action} needs the user's own words (--source prompt|answer)")
+               f"{action} needs the user's own words (--source prompt|answer)")
+    if question and not (says_yes(quote) or quote_affirms(quote, action, a.target or "")):
+        refuse(f"--quote {quote!r} isn't a clear yes to the question and doesn't itself allow {action}, so it "
+               "isn't recorded as that approval. Do the step only after the user says yes")
+    if (a.source != "profile" and action != "commit" and not a.quote_scope
+            and not quote_names(quote, action, a.target or "")
+            and not (question and quote_names(question, action, a.target or ""))):
+        refuse(f"the quote names neither {action} nor its target. Ask the user about {action}, naming it and "
+               "the target, and record the question with --question and the answer with --quote; or, if their "
+               "words really cover it as a general permission, add --quote-scope blanket")
+
+
+def cmd_authorize(a) -> int:
+    """One authorization record per --action, all with the same words; all recorded or none."""
+    check_data(a.data)
+    actions = list(dict.fromkeys(a.action))
+    quote = (a.quote or "").strip()
     question = a.question.strip()
     if question and a.source != "answer":
         refuse("--question is what you asked the user; it goes with --source answer")
@@ -1664,16 +2231,11 @@ def cmd_authorize(a) -> int:
                "in the profile, with --data DIR")
     if a.source == "profile" and a.quote_scope:
         refuse("--quote-scope describes the user's own words; it can't be used with --source profile")
-    if question and not (says_yes(quote) or quote_affirms(quote, a.action, a.target or "")):
-        refuse(f"--quote {quote!r} isn't a clear yes to the question and doesn't itself allow {a.action}, so it "
-               "isn't recorded as that approval. Do the step only after the user says yes")
-    if (a.source != "profile" and a.action != "commit" and not a.quote_scope
-            and not quote_names(quote, a.action, a.target or "")
-            and not (question and quote_names(question, a.action, a.target or ""))):
-        refuse(f"the quote names neither {a.action} nor its target. Ask the user about {a.action}, naming it and "
-               "the target, and record the question with --question and the answer with --quote; or, if their "
-               "words really cover it as a general permission, add --quote-scope blanket")
-    digest = None
+    if a.retroactive and a.source == "profile":
+        refuse("--retroactive records the user's own earlier words; it can't be used with --source profile")
+    for action in actions:
+        check_authorization(a, action, quote, question)
+    digest = bound = None
     if a.source == "profile":
         if not a.data:
             refuse("--source profile needs --data DIR (the plugin data dir) so the profile can be checked")
@@ -1681,47 +2243,48 @@ def cmd_authorize(a) -> int:
         if raw is None:
             refuse(f"no workflow profile at {path}; --source profile needs one that says auto")
         try:  # what was confirmed is the stored file, not the view with hidden `auto` values removed
-            stored = json.loads(raw.decode("utf-8", errors="replace"))
+            stored = json.loads(raw.decode("utf-8-sig", errors="replace"))
         except ValueError:
             stored = {}
-        why = profile_says_auto(prof, a.action) or profile_unconfirmed(stored if isinstance(stored, dict) else {})
-        if why:
-            refuse(f"the workflow profile doesn't pre-authorize {a.action}: {why}"
-                   + (f" ({etk_profile.RECONFIRM})" if stale else ""))
+        for action in actions:
+            why = profile_says_auto(prof, action) or profile_unconfirmed(stored if isinstance(stored, dict) else {})
+            if why:
+                refuse(f"the workflow profile doesn't pre-authorize {action}: {why}"
+                       + (f" ({etk_profile.RECONFIRM})" if stale else ""))
         digest = hashlib.sha256(raw).hexdigest()
         # the hashes just checked against this checkout (`stale` would have refused above), not a second look
         proj = stored.get("project") if isinstance(stored, dict) else None
         bound = {k: proj[k] for k in etk_profile.BOUND_FIELDS}
 
-    if a.retroactive and a.source == "profile":
-        refuse("--retroactive records the user's own earlier words; it can't be used with --source profile")
-
     def change(led):
-        granted = now_iso()
-        target = norm_target(a.target, a.action) if a.target else ""
-        if a.retroactive:  # the user said yes before the step was recorded: date it just before the first one
-            times = sorted(t for t in (_ts(x.get("at")) for x in ledger_list(led, "actions")
-                                       if isinstance(x, dict) and x.get("action") == a.action
-                                       and (not target or norm_target(str(x.get("target") or ""), a.action) == target))
-                           if t)
-            if not times:
-                refuse(f"--retroactive: no recorded {a.action}{' of ' + target if target else ''} to cover")
-            granted = (times[0] - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
-        au = {"action": a.action, "target": target, "source": a.source, "quote": quote,
-              "condition": a.condition or "pass", "granted_at": granted}
-        if question:
-            au["question"] = question
-        if a.quote_scope:
-            au["quote_scope"] = a.quote_scope
-        if a.retroactive:
-            au["retroactive"] = True
-            au["recorded_at"] = now_iso()
-        if digest:
-            au["profile_hash"] = digest
-            au["binding"] = bound
-            led["profile_hash"] = digest
-        ledger_list(led, "authorizations").append(au)
-        return f"authorized {a.action}{' ' + target if target else ''} ({a.source}: {quote[:60]!r})"
+        done = []
+        for action in actions:
+            granted = now_iso()
+            target = norm_target(a.target, action) if a.target else ""
+            if a.retroactive:  # the user said yes before the step was recorded: date it just before the first one
+                times = sorted(t for t in (_ts(x.get("at")) for x in ledger_list(led, "actions")
+                                           if isinstance(x, dict) and x.get("action") == action
+                                           and (not target or norm_target(str(x.get("target") or ""), action) == target))
+                               if t)
+                if not times:
+                    refuse(f"--retroactive: no recorded {action}{' of ' + target if target else ''} to cover")
+                granted = (times[0] - dt.timedelta(seconds=1)).isoformat(timespec="seconds")
+            au = {"action": action, "target": target, "source": a.source, "quote": quote,
+                  "condition": a.condition or "pass", "granted_at": granted}
+            if question:
+                au["question"] = question
+            if a.quote_scope:
+                au["quote_scope"] = a.quote_scope
+            if a.retroactive:
+                au["retroactive"] = True
+                au["recorded_at"] = now_iso()
+            if digest:
+                au["profile_hash"] = digest
+                au["binding"] = bound
+                led["profile_hash"] = digest
+            ledger_list(led, "authorizations").append(au)
+            done.append(f"{action}{' ' + target if target else ''}")
+        return f"authorized {', '.join(done)} ({a.source}: {quote[:60]!r})"
     return update_ledger(a.path, change)
 
 
@@ -1775,10 +2338,35 @@ def kind_blocker(led: dict) -> str | None:
     return None
 
 
+def code_changed(led: dict) -> str | None:
+    """Why the newest passing G3/G4 `exec` record doesn't vouch for the code as it is now, or None. Records
+    without a fingerprint (older ones, `command add`) and work outside git are not compared."""
+    gates = led.get("gates") if isinstance(led.get("gates"), dict) else {}
+    recs = [c for g in sorted(COMMAND_BACKED) if isinstance(gates.get(g), dict)
+            for c in gates[g].get("commands") or [] if isinstance(c, dict) and c.get("recorded_by") == "exec"
+            and c.get("exit_code") == 0 and not is_superseded(c) and isinstance(c.get("tree"), str)]
+    if not recs:
+        return None
+    if not in_git():
+        warn("not a git work tree: can't tell whether the code changed since the tests ran")
+        return None
+    newest = max(enumerate(recs), key=lambda nc: (_utc(nc[1].get("at")) or dt.datetime.min, nc[0]))[1]
+    now = work_tree_id(git_root())
+    if now is None:
+        warn("git could not fingerprint the work tree: can't tell whether the code changed since the tests ran")
+        return None
+    if now not in (newest.get("tree"), newest.get("tree_after")):
+        return (f"code changed since the tests ran (`{newest.get('cmd')}` at {newest.get('at')}); re-run them "
+                "(`etk.sh verify …` or `etk.sh exec G3 --type test -- <cmd>`)")
+    return None
+
+
 def cmd_ready(a) -> int:
     p = resolve(a.path)
-    led = load(p)
-    blockers = release_blockers(led) + [b for b in [kind_blocker(led)] if b]
+    with ledger_lock(p):  # no etk write lands between the read and the verdict
+        led = load(p)
+        guard(p, led, release=True)
+        blockers = release_blockers(led) + [b for b in [kind_blocker(led), code_changed(led)] if b]
     if blockers:
         print(f"NOT READY: {len(blockers)} thing(s) block a release step in {p}")
         for b in blockers:
@@ -1793,12 +2381,16 @@ def cmd_preflight(a) -> int:
     profile-authorized push or PR, which `act` can only audit after the fact."""
     check_data(a.data)
     p = resolve(a.path)
-    led = load(p)
-    unauthorized = [] if any(isinstance(x, dict) and x.get("action") == a.action
-                             for x in ledger_list(led, "authorizations")) else [f"no {a.action} authorization is recorded"]
-    direct = default_push_problem(led, a.data) if a.action == "push" else None
-    problems = (release_blockers(led) + unauthorized
-                + [b for b in [kind_blocker(led), profile_authorization_moved(led, a.action, a.data), direct] if b])
+    with ledger_lock(p):  # no etk write lands between the read and the verdict
+        led = load(p)
+        guard(p, led, release=True)
+        unauthorized = [] if any(isinstance(x, dict) and x.get("action") == a.action
+                                 for x in ledger_list(led, "authorizations")) else [
+                                     f"no {a.action} authorization is recorded"]
+        direct = default_push_problem(led, a.data) if a.action == "push" else None
+        problems = (release_blockers(led) + unauthorized
+                    + [b for b in [kind_blocker(led), profile_authorization_moved(led, a.action, a.data), direct,
+                                   code_changed(led)] if b])
     if problems:
         print(f"NOT READY TO {a.action.upper()}: {len(problems)} thing(s) in {p}")
         for b in problems:
@@ -1923,7 +2515,7 @@ def cmd_act(a) -> int:
         return (f"recorded {a.action}{' ' + act_target if act_target else ''} exit {a.exit}"
                 + (" (production)" if production else "") + ("" if ok else " (gates had not passed)")
                 + (" (binding had moved)" if moved else ""))
-    return update_ledger(a.path, change)
+    return update_ledger(a.path, change, release=True)
 
 
 def cmd_skip(a) -> int:
@@ -2106,7 +2698,7 @@ def read_import(a) -> list:
     try:
         if not Path(a.file).is_file():
             raise OSError("not a file")
-        items = json.loads(Path(a.file).read_text(encoding="utf-8"))
+        items = read_json(a.file)
     except (OSError, ValueError) as e:
         refuse(f"--file {a.file}: can't read a JSON list of findings ({type(e).__name__})")
     if not isinstance(items, list):
@@ -2171,7 +2763,7 @@ def cmd_finding(a) -> int:
                 f = write_finding(findings, entry)
             except SystemExit:
                 if a.op == "import":
-                    print(f"etk_run: --file entry #{n} was rejected; nothing was imported", file=sys.stderr)
+                    print(f"etk: --file entry #{n} was rejected; nothing was imported", file=sys.stderr)
                 raise
             (done if old is None else updated).append(f)
             warnings += finding_warnings(led, f, entry)
@@ -2217,6 +2809,8 @@ def cmd_ac(a) -> int:
                 ac["status"] = a.status
             if a.evidence:
                 ac["evidence"] = real_text("--evidence", a.evidence)
+            if is_v3(led) and str(ac.get("status")).lower() in AC_MET and not _text(ac.get("evidence")):
+                warn(f"{ident} is met without --evidence; G1 can't PASS until it says how it was proven")
             done.append(f"{ident}: {ac['status']}")
         return ", ".join(done)
     return update_ledger(a.path, change)
@@ -2255,6 +2849,9 @@ def cmd_gate(a) -> int:
             why = reviewed_gate_problem(led, g, a.ref) if a.status == "PASS" else None
             if why:
                 refuse(why)
+            missing = g1_problems(led) if a.status == "PASS" and g == "G1" else []
+            if missing:
+                refuse("; ".join(missing))
         text = real_text("--evidence", a.evidence) if a.status != "NOT_RUN" else None
         for g in a.gate:
             gate = gates[g]
@@ -2290,7 +2887,7 @@ def cmd_command_add(a) -> int:
                 refuse(f"ledger has no gate {g}")
             ledger_list(gate, "commands").append({
                 "cmd": a.ran.strip(), "exit_code": a.exit, "type": a.type, "recorded_by": "lead",
-                "output_tail": tail[:300], "at": now_iso(), **({"weak": True} if a.weak else {})})
+                "output_tail": tail[:300], "at": utc_iso(), **({"weak": True} if a.weak else {})})
         return f"{', '.join(a.gate)}: recorded `{a.ran.strip()}` exit {a.exit} (self-reported)"
     return update_ledger(a.path, change)
 
@@ -2437,6 +3034,8 @@ def cmd_note(a) -> int:
 
 
 def cmd_spawn(a) -> int:
+    made = []
+
     def change(led):
         spawns = ledger_list(led, "spawns")
         entry = {"id": next_id(spawns, "S"), "role": a.role, "model": a.model,
@@ -2444,8 +3043,11 @@ def cmd_spawn(a) -> int:
         if a.agent_id:
             entry["agent_id"] = a.agent_id
         spawns.append(entry)
+        made.append(entry["id"])
         return f"spawn {entry['id']}: {a.role} on {a.model}" + (" (resumed)" if a.resumed else "")
-    return update_ledger(a.path, change)
+    rc = update_ledger(a.path, change)
+    print(made[0])  # alone on the last line, for `gate set --ref`
+    return rc
 
 
 def minutes(since: dt.datetime | None) -> int | None:
@@ -2456,6 +3058,9 @@ def cmd_status(a) -> int:
     """One screen for the user: where the run is, how long it has taken, what is open."""
     p = resolve(a.path)
     led = load(p)
+    tampered = tamper_line(p, led)
+    if tampered:
+        print(tampered)
     hist = led.get("phase_history") if isinstance(led.get("phase_history"), list) else []
     entered = _ts(hist[-1].get("at")) if hist and isinstance(hist[-1], dict) else None
     tb = led.get("timebox_minutes")
@@ -2472,19 +3077,22 @@ def cmd_status(a) -> int:
           f"cycle {cycles}/{cap} · outcome {led.get('outcome')}")
     print(f"open findings {len(open_f)} ({len(blocking)} blocking) · pending decisions {len(decisions)} · "
           f"followups {len(led.get('followups') or [])}")
+    spent = phase_minutes(led, until_now=True)
+    if spent:
+        print("minutes per phase: " + " · ".join(f"{ph} {round(m)}" for ph, m in spent.items())
+              + f" (now in {led.get('phase')})")
     for text in (led.get("in_scope") or []) if isinstance(led.get("in_scope"), list) else []:
         print(f"in scope: {str(text)[:100]}")
-    running = read_marker(p.parent / ".exec.running")
-    if running:
-        print(f"running: {running.get('gate')} `{running.get('cmd')}` for {minutes(_ts(running.get('started')))} min")
-    else:
-        last = None
-        for g, gate in (led.get("gates") or {}).items():
-            for c in (gate.get("commands") or []) if isinstance(gate, dict) else []:
-                if isinstance(c, dict) and not is_superseded(c) and c.get("exit_code") is not None:
-                    last = (g, c)  # the ledger lists commands in the order they ran within a gate
-        if last:
-            print(f"last command: {last[0]} `{last[1].get('cmd')}` exit {last[1].get('exit_code')}")
+    running = [m for m in map(read_marker, sorted(p.parent.glob(".exec.*.running"))) if m]
+    for m in running:
+        print(f"running: {' '.join(m['gates']) if isinstance(m.get('gates'), list) else m.get('gate')} `{m.get('cmd')}` for {minutes(_ts(m.get('started')))} min")
+    if not running:
+        cmds = [(g, c) for g, gate in (led.get("gates") or {}).items() if isinstance(gate, dict)
+                for c in gate.get("commands") or [] if isinstance(c, dict) and not is_superseded(c)
+                and c.get("exit_code") is not None]
+        if cmds:  # by when it ran; records without a time keep their order, before the timed ones
+            g, c = max(enumerate(cmds), key=lambda nc: (_utc(nc[1][1].get("at")) or dt.datetime.min, nc[0]))[1]
+            print(f"last command: {g} `{c.get('cmd')}` exit {c.get('exit_code')}")
     if type(tb) is int and total is not None and total > tb:
         print(f"OVER TIMEBOX: {total} min used of {tb}")
     if led.get("outcome") == "IN_PROGRESS" and type(cycles) is int and type(cap) is int and cycles > 0:
@@ -2498,33 +3106,72 @@ def cmd_status(a) -> int:
     if led.get("outcome") == "IN_PROGRESS" and idle is not None and idle >= STALE_MINUTES:
         print(f"STALE: no activity for {idle // 60} h. Resume it, or end it with "
               f"`run close --outcome INCOMPLETE|BLOCKED --reason \"...\"`")
-    return 0
+    if getattr(a, "card", False) and not tampered:
+        print_card(led)
+    return 1 if tampered else 0
+
+
+def card_tags(led: dict) -> set:
+    kind, cx = str(led.get("kind") or "build"), str(led.get("complexity") or "standard")
+    mode = str(led.get("mode"))
+    risky = bool(led.get("risk"))
+    tags = {kind, cx, "risk" if risky else "norisk", "full" if MODE_ALIASES.get(mode, mode) == "full" else "lean"}
+    if kind in NEEDS_AC:
+        tags.add("change")
+    if cx == "tiny" and not risky:
+        tags.add("self")
+    return tags
+
+
+def card_lines(led: dict) -> list[str]:
+    """The run card's steps for the ledger's current phase (see CARD)."""
+    tags = card_tags(led)
+    holds = lambda w: (w[1:] not in tags) if w.startswith("!") else (w in tags)
+    return [step for ph, when, step in CARD if ph == led.get("phase") and all(map(holds, when.split()))][:CARD_LINES]
+
+
+def print_card(led: dict, file=None) -> None:
+    lines = card_lines(led) if isinstance(led, dict) else []
+    if lines:
+        print("Next:", *(f"- {x}" for x in lines), sep="\n", file=file or sys.stdout)
 
 
 def cmd_close(a) -> int:
-    """Set the final outcome. COMPLETE only if the ledger would pass `check` with it; releases nothing."""
+    """Set the final outcome after the `check --final` checks, then print the report tables. COMPLETE only if
+    the ledger supports it; releases nothing."""
     if a.outcome != "COMPLETE" and not a.reason:
         refuse(f"--reason is required for {a.outcome}")
+    lessons = [real_text("--lesson", x, 5) for x in a.lesson or []]
+    found = []
 
     def change(led):
         if led.get("outcome") != "IN_PROGRESS":
             refuse(f"run is already {led.get('outcome')}; nothing to close")
-        if a.outcome == "COMPLETE":
-            errors, _ = validate({**led, "outcome": "COMPLETE"})
-            if errors:
-                refuse("cannot close as COMPLETE:\n  " + "\n  ".join(errors))
         led["outcome"] = a.outcome
         led["phase"] = "done"
         ledger_list(led, "phase_history").append(phase_entry(led, "done"))
         if a.reason:
             ledger_list(led, "notes").append(f"closed {a.outcome}: {a.reason}")
-        return f"closed: {a.outcome}"
-    return update_ledger(a.path, change)
+        for text in lessons:
+            ledger_list(led, "lessons").append({"text": text, "at": now_iso()})
+        errors, warnings = validate(led)  # what `check --final` would say about the closed run
+        if errors:
+            refuse(f"cannot close as {a.outcome}:\n  " + "\n  ".join(errors))
+        found.extend(warnings)
+        return f"closed: {a.outcome}" + (f" ({len(lessons)} lesson(s) kept)" if lessons else "")
+    update_ledger(a.path, change, release=True)
+    for w in found:
+        print(f"warning: {w}")
+    print()
+    return cmd_render(a)
 
 
 def cmd_check(a) -> int:
     p = resolve(a.path)
     led = load(p)
+    tampered = tamper_line(p, led)
+    if tampered:
+        print(tampered)
     errors, warnings = validate(led)
     if getattr(a, "final", False) and led.get("outcome") == "IN_PROGRESS":
         errors.append("outcome is still IN_PROGRESS: set COMPLETE (every gate and AC done), INCOMPLETE or BLOCKED "
@@ -2536,6 +3183,9 @@ def cmd_check(a) -> int:
     if errors:
         print(f"\nFAILED: {len(errors)} problem(s) in {p}")
         return 1
+    if tampered:
+        print(f"\nFAILED: {p} was changed outside etk")
+        return 1
     print(f"OK: {p}")
     return 0
 
@@ -2543,6 +3193,9 @@ def cmd_check(a) -> int:
 def cmd_render(a) -> int:
     p = resolve(a.path)
     led = load(p)
+    tampered = tamper_line(p, led)
+    if tampered:
+        print(f"**{tampered}**\n")
     errors, _ = validate(led)
     cx = f" · **Complexity:** {led['complexity']}" if led.get("complexity") else ""
     print(f"**Task:** {led.get('task')}  \n**Mode:** {led.get('mode')}{cx} · **Kind:** {led.get('kind')} · "
@@ -2552,10 +3205,14 @@ def cmd_render(a) -> int:
     hist = [h for h in (led.get("phase_history") if isinstance(led.get("phase_history"), list) else [])
             if isinstance(h, dict)]
     if hist:
-        print("**Phase timeline** (phase, cycle, time)")
-        for h in hist:
+        print("**Phase timeline** (phase, cycle, time, minutes in it)")
+        for h, nxt in zip(hist, [*hist[1:], None]):
             cycle = h["cycle"] if type(h.get("cycle")) is int else "—"
-            print(f"- {h.get('phase')} · cycle {cycle} · {h.get('at')}")
+            start, end = _ts(h.get("at")), (_ts(nxt.get("at")) if nxt else None)
+            if nxt is None and h.get("phase") != "done":
+                end = dt.datetime.now()
+            spent = f" · {round((end - start).total_seconds() / 60)} min" if start and end else ""
+            print(f"- {h.get('phase')} · cycle {cycle} · {h.get('at')}{spent}")
         print()
     acs = led.get("acceptance_criteria")
     if isinstance(acs, list) and acs:
@@ -2650,26 +3307,37 @@ def cmd_render(a) -> int:
         for x in skips:
             print(f"- {one_line(x.get('action'))}{' ' + one_line(x['target']) if x.get('target') else ''}: "
                   f"{one_line(x.get('reason'))}")
+    lessons = [x for x in (led.get("lessons") if isinstance(led.get("lessons"), list) else []) if isinstance(x, dict)]
+    if lessons:
+        print("\n**Lessons**")
+        for x in lessons:
+            print(f"- {one_line(x.get('text'))}")
     print(f"\nLedger check: {'OK' if not errors else 'FAILED — ' + '; '.join(errors)}")
-    return 0
+    return 1 if tampered else 0
 
 
 def cmd_latest(a) -> int:
     problem = runs_area_problem(git_root())
     if problem:
-        refuse(f"cannot pick the newest run: {problem}")
-    print(latest_run() or "")
+        refuse(f"cannot pick the run: {problem}")
+    run = default_run()
+    if run is None:
+        print("etk: no run yet; start one with `etk.sh run init \"<task>\"`", file=sys.stderr)
+        return 1
+    print(run)
     return 0
 
 
-def phase_minutes(led: dict) -> dict:
-    """Minutes spent in each phase, from phase_history timestamps (the last, current phase has no end)."""
+def phase_minutes(led: dict, until_now: bool = False) -> dict:
+    """Minutes spent in each phase, from phase_history timestamps. The last, current phase has no end, unless
+    `until_now` (then it counts until now; `done` counts nothing)."""
     hist = [h for h in (led.get("phase_history") if isinstance(led.get("phase_history"), list) else [])
             if isinstance(h, dict) and _ts(h.get("at"))]
     out: dict = {}
-    for cur, nxt in zip(hist, hist[1:]):
-        if isinstance(cur.get("phase"), str):
-            out[cur["phase"]] = out.get(cur["phase"], 0) + (_ts(nxt["at"]) - _ts(cur["at"])).total_seconds() / 60
+    ends = [*(_ts(h["at"]) for h in hist[1:]), dt.datetime.now() if until_now else None]
+    for cur, end in zip(hist, ends):
+        if isinstance(cur.get("phase"), str) and end is not None and cur["phase"] != "done":
+            out[cur["phase"]] = out.get(cur["phase"], 0) + max(0.0, (end - _ts(cur["at"])).total_seconds() / 60)
     return out
 
 
@@ -2681,6 +3349,13 @@ def clean_run(led: dict) -> dict:
     out["cycles"] = led.get("cycles") if type(led.get("cycles")) is int else None
     out["gates"] = led.get("gates") if isinstance(led.get("gates"), dict) else {}
     out["phase_minutes"] = phase_minutes(led)
+    out["total_minutes"] = sum(out["phase_minutes"].values()) if out["phase_minutes"] else None
+    out["exec_seconds"] = [c["duration_s"] for g in out["gates"].values() if isinstance(g, dict)
+                           for c in (g.get("commands") if isinstance(g.get("commands"), list) else [])
+                           if isinstance(c, dict) and c.get("recorded_by") == "exec"
+                           and type(c.get("duration_s")) in (int, float)]
+    out["lessons"] = [x["text"] for x in (led.get("lessons") if isinstance(led.get("lessons"), list) else [])
+                      if isinstance(x, dict) and isinstance(x.get("text"), str)]
     out["spawns"] = [str(x.get("model")) for x in (led.get("spawns") if isinstance(led.get("spawns"), list) else [])
                      if isinstance(x, dict)]
     out["findings"] = [{"severity": text(f.get("severity")), "category": text(f.get("category")),
@@ -2697,7 +3372,7 @@ def cmd_stats(a) -> int:
     d = runs_dir()
     tracked = tracked_under_etk(root)
     paths = sorted(x for x in d.glob("*/gates.json")
-                   if not x.parent.is_symlink() and not x.is_symlink() and not is_tracked(x, root, tracked)) \
+                   if not is_link(x.parent) and not is_link(x) and not is_tracked(x, root, tracked)) \
         if d.exists() else []
     if a.last is not None:
         if a.last < 1:
@@ -2707,10 +3382,14 @@ def cmd_stats(a) -> int:
     runs, warns = [], []
     for p in paths:
         try:
-            led = json.loads(p.read_text(encoding="utf-8"))
+            led = read_json(p)
             if not isinstance(led, dict):
                 raise ValueError("not an object")
-            runs.append(clean_run(led))
+            why = integrity(p, led)
+            if why:
+                warns.append(f"left out {p.parent.name}: {TAMPERED.format(why=why).split(';')[0]}")
+                continue
+            runs.append(dict(clean_run(led), name=p.parent.name))
         except (OSError, ValueError, TypeError, AttributeError) as e:
             warns.append(f"skipped {p.parent.name}: {e}")
     cnt = lambda key: dict(Counter(str(r.get(key)) for r in runs))
@@ -2738,6 +3417,7 @@ def cmd_stats(a) -> int:
                if len(e["runs"]) >= 2 and e["sev"] & {"medium", "high", "critical"}]
     n = len(runs)
     avg = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+    med = lambda xs: round(statistics.median(xs), 1) if xs else None
     half = n // 2
     old, new = avg([len(x) for x in per_run[:half]]), avg([len(x) for x in per_run[half:]])
     trend = "n/a" if old is None or new is None else "down" if new < old - 0.25 else "up" if new > old + 0.25 else "flat"
@@ -2747,6 +3427,13 @@ def cmd_stats(a) -> int:
         "avg_cycles": avg(cycles),
         "avg_minutes_by_phase": {ph: avg([r["phase_minutes"][ph] for r in runs if ph in r.get("phase_minutes", {})])
                                  for ph in PHASES if any(ph in r.get("phase_minutes", {}) for r in runs)},
+        "median_minutes_by_phase": {ph: med([r["phase_minutes"][ph] for r in runs if ph in r["phase_minutes"]])
+                                    for ph in PHASES if any(ph in r["phase_minutes"] for r in runs)},
+        "median_minutes_by_kind": {k: med([r["total_minutes"] for r in runs if str(r.get("kind")) == k
+                                           and r.get("total_minutes") is not None])
+                                   for k in sorted({str(r.get("kind")) for r in runs if r.get("total_minutes") is not None})},
+        "median_exec_seconds": med([s for r in runs for s in r["exec_seconds"]]),
+        "latest_lessons": [{"run": r["name"], "text": t} for r in runs for t in r["lessons"]][-5:][::-1],
         "spawns_by_model": dict(Counter(m for r in runs for m in r.get("spawns", []))),
         "findings_by_severity": {s: sev[s] for s in SEVERITIES if sev[s]},
         "top_categories": top, "ratchet_candidates": ratchet,
@@ -2771,7 +3458,13 @@ def cmd_stats(a) -> int:
         return 0
     print(f"- kind: {fmt(out['by_kind'])}\n- mode: {fmt(out['by_mode'])}\n- outcome: {fmt(out['by_outcome'])}\n"
           f"- avg cycles: {out['avg_cycles']}\n- avg minutes by phase: {fmt(out['avg_minutes_by_phase'])}\n"
+          f"- median minutes by phase: {fmt(out['median_minutes_by_phase'])}\n"
+          f"- median minutes by kind: {fmt(out['median_minutes_by_kind'])}\n"
+          f"- median exec duration: {out['median_exec_seconds'] if out['median_exec_seconds'] is not None else '—'} s\n"
           f"- spawns by model: {fmt(out['spawns_by_model'])}\n- findings by severity: {fmt(out['findings_by_severity'])}")
+    if out["latest_lessons"]:
+        print("\n**Latest lessons**")
+        print("\n".join(f"- {' '.join(x['text'].split())} ({x['run']})" for x in out["latest_lessons"]))
     print("\n**Top categories** (findings / runs)")
     print("\n".join(f"- {c['category']}: {c['findings']} / {c['runs']}" for c in top) or "- none")
     print("\n**Ratchet candidates** (>=2 runs, severity >= medium)")
@@ -2789,11 +3482,54 @@ class Parser(argparse.ArgumentParser):
     """Says what is wrong first, in one line (with the valid values), instead of a usage dump."""
 
     def error(self, message):
-        self.exit(2, f"etk_run: error: {message}\n(`{self.prog} -h` shows the usage)\n")
+        self.exit(2, f"etk: error: {message}\n(`{self.prog} -h` shows the usage)\n")
+
+
+def pull_run_path(parser: argparse.ArgumentParser, args: list[str]) -> tuple[list[str], str | None]:
+    """Take the positional run directory out of a subcommand's arguments, wherever it stands. argparse's
+    handling of an optional positional after options differs between patch releases (3.12.4 rejects
+    `note add --text x RUN`), so the run path never reaches it. Returns (the other arguments, the path)."""
+    if not any(x.dest == "path" for x in parser._actions):
+        return args, None
+    others = [x for x in parser._actions if not x.option_strings and x.dest != "path"]
+    fixed = sum(1 for x in others if x.nargs is None)
+    variadic = any(x.nargs in ("+", "*") for x in others)
+    options = parser._option_string_actions
+    found, i = [], 0  # indexes of positional words
+    while i < len(args):
+        w = args[i]
+        if w == "--":
+            found += range(i + 1, len(args))
+            break
+        if w.startswith("-") and len(w) > 1:
+            name = w.split("=", 1)[0]
+            prefixed = [o for o in options if o.startswith(name)] if name.startswith("--") else []
+            act = options.get(name) or (options[prefixed[0]] if len(prefixed) == 1 else None)
+            i += 1
+            if act is None or "=" in w or act.nargs == 0:
+                continue
+            if act.nargs in ("+", "*"):
+                while i < len(args) and not args[i].startswith("-"):
+                    i += 1
+            elif act.nargs == "?":
+                i += 1 if i < len(args) and not args[i].startswith("-") else 0
+            else:
+                i += act.nargs if isinstance(act.nargs, int) else 1
+            continue
+        found.append(i)
+        i += 1
+    if variadic:  # `gate set G2 G6 RUN`, `command add G3 RUN`: the one word after the fixed ones that is no gate
+        extra = [n for n in found[fixed:] if args[n] not in GATES]
+    else:
+        extra = found[fixed:]
+    if len(extra) != 1:
+        return args, None  # nothing to take, or too much: argparse says what is wrong
+    n = extra[0]
+    return args[:n] + args[n + 1:], args[n]
 
 
 def main() -> int:
-    ap = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = Parser(prog="etk.sh run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
     i.add_argument("task")
@@ -2807,6 +3543,8 @@ def main() -> int:
                         "task text are detected; `none` turns that off")
     i.add_argument("--kind", choices=["build", "fix", "review", "test", "improve-ui", "ship"], default="build")
     i.add_argument("--max-cycles", type=int, default=None, help="default: project config max_cycles, else 3")
+    i.add_argument("--ac", action="append", default=[], metavar="TEXT",
+                   help="an acceptance criterion in the user's words (repeatable): AC-1, AC-2, ...")
     i.add_argument("--timebox", default=None, metavar="45m|2h",
                    help="soft time limit: status and check say so when the run goes past it")
     i.add_argument("--scope", action="append", default=[], metavar="TEXT",
@@ -2822,13 +3560,18 @@ def main() -> int:
     cl = sub.add_parser("close", help="set the final outcome; COMPLETE only if the ledger supports it (releases nothing)")
     cl.add_argument("--outcome", required=True, choices=["COMPLETE", "INCOMPLETE", "BLOCKED"])
     cl.add_argument("--reason", default="", help="required unless COMPLETE")
+    cl.add_argument("--lesson", action="append", default=[], metavar="TEXT",
+                    help="one thing to do differently next time (repeatable); `stats` lists the latest")
     cl.add_argument("path", nargs="?", metavar="RUN")
     cl.set_defaults(fn=cmd_close)
     ex = sub.add_parser("exec", help="run a command and record its real exit code in a gate")
-    ex.add_argument("gate")
+    ex.add_argument("gate", nargs="+", help="one or more gates (G3 G4) to record the command in")
     ex.add_argument("--type", choices=sorted(COMMAND_TYPES), default="test")
     ex.add_argument("--run", default=None, metavar="RUN_DIR", help="default: the newest run")
     ex.add_argument("--weak", action="store_true", help="a dry run, fake or inner call, not the real entry point")
+    ex.add_argument("--timeout", default=None, metavar="30m|90s|2h",
+                    help="kill the command and its children after this long; recorded as exit 124, timed_out")
+    ex.add_argument("--via", default=None, metavar="TEXT", help="what started it, e.g. profile:<name> (stored as via)")
     ex.set_defaults(fn=cmd_exec)
     st = sub.add_parser("stats")
     st.add_argument("--json", action="store_true")
@@ -2839,7 +3582,8 @@ def main() -> int:
     ph = sub.add_parser("phase", help="move the run to a phase")
     ph.add_argument("name", metavar="{" + ",".join(PHASES) + "}")
     au = sub.add_parser("authorize", help="record the user's permission for a release action")
-    au.add_argument("--action", required=True, choices=RELEASE_ACTIONS)
+    au.add_argument("--action", required=True, choices=RELEASE_ACTIONS, action="append",
+                    help="repeat to record several actions with the same words (one record each)")
     au.add_argument("--source", required=True, choices=sorted(AUTH_SOURCES))
     au.add_argument("--quote", default="", help="the user's verbatim words (required unless --source profile)")
     au.add_argument("--target", default="")
@@ -2873,7 +3617,7 @@ def main() -> int:
     sk.add_argument("--target", default="", help="the authorization's target; leave out if it has none")
     sk.add_argument("--reason", required=True, help="why it was not done")
     pf = sub.add_parser("preflight", help="right before a push or PR: ready, plus the profile binding re-check")
-    pf.add_argument("--action", required=True, choices=["commit", "push", "pr"])
+    pf.add_argument("--action", required=True, choices=["push", "pr"])
     pf.add_argument("--data", default=None, metavar="DIR", help="plugin data dir; needed when the profile authorized it")
     pf.add_argument("path", nargs="?", metavar="RUN")
     pf.set_defaults(fn=cmd_preflight)
@@ -2969,8 +3713,14 @@ def main() -> int:
     if argv[:1] == ["exec"] and "--" in argv:  # everything after `--` is the command, untouched by argparse
         i = argv.index("--")
         argv, cmd = argv[:i], argv[i + 1:]
+    run_path = None
+    if argv and argv[0] in sub.choices:
+        rest, run_path = pull_run_path(sub.choices[argv[0]], argv[1:])
+        argv = [argv[0], *rest]
     a = ap.parse_args(argv)
     a.cmd = cmd
+    if run_path is not None:
+        a.path = run_path
     if getattr(a, "run_dir", None) is not None:
         if a.path:
             ap.error("give the run directory once: positionally or with --run")

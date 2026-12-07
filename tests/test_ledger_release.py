@@ -1,11 +1,13 @@
 """Release bookkeeping in the run ledger (phase/authorize/act/decide, G7) and run-selection safety."""
 from __future__ import annotations
 
+import atexit
 import hashlib
 import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,39 @@ PROFILE = ROOT / "scripts" / "etk_profile.py"
 _spec = importlib.util.spec_from_file_location("_t_etk_run_rel", ETK)
 etk_run = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(etk_run)
+
+# Every etk process these tests start signs ledgers with a throwaway key, never the one in the real home.
+# (This module may be imported twice, as `tests.test_ledger_release` and as `test_ledger_release`: one key.)
+KEY_DIR = os.environ.get("ETK_TEST_KEY_DIR") or tempfile.mkdtemp(prefix="etk-test-key-")
+KEY_FILE = Path(KEY_DIR) / "ledger.key"
+if "ETK_TEST_KEY_DIR" not in os.environ:
+    os.environ["ETK_TEST_KEY_DIR"] = KEY_DIR
+    KEY_FILE.write_bytes(os.urandom(32))
+    atexit.register(shutil.rmtree, KEY_DIR, True)
+os.environ["ETK_KEY_FILE"] = str(KEY_FILE)
+# Tests run under `etk.sh exec` must not record their own ledgers as nested in it.
+os.environ.pop("ETK_EXEC_PARENT", None)
+# Profiles too: a plugin data dir must sit directly in <CLAUDE_CONFIG_DIR>/plugins/data.
+os.environ["CLAUDE_CONFIG_DIR"] = str(Path(KEY_DIR) / "claude")
+
+
+def data_dir(case: unittest.TestCase) -> Path:
+    """A fresh plugin data dir for one test, where etk_profile accepts one."""
+    d = Path(tempfile.mkdtemp(prefix="engineering-team-", dir=_plugins_data()))
+    case.addCleanup(shutil.rmtree, d, True)
+    return d
+
+
+def _plugins_data() -> Path:
+    root = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "plugins" / "data"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def store(path: Path, ledger: dict) -> None:
+    """Write a hand-made ledger the way etk would: signed (version 3). A test that rewrites a run as an older,
+    unsigned version also drops the record that the run was created signed."""
+    etk_run.save_signed(path, ledger)
 
 
 def sh(args, cwd, stdin=None):
@@ -39,10 +74,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         git(self.dir, "commit", "-q", "--allow-empty", "-m", "init")
         # a push the profile can pre-authorize needs an `origin` to bind
         git(self.dir, "remote", "add", "origin", "https://github.com/victim/prod.git")
-        datatmp = tempfile.TemporaryDirectory()
-        self.addCleanup(datatmp.cleanup)
-        self.data = Path(datatmp.name) / "plugins" / "data" / "etk"
-        self.data.mkdir(parents=True)
+        self.data = data_dir(self)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -73,13 +105,14 @@ class ReleaseLedgerTests(unittest.TestCase):
         return json.loads((run / "gates.json").read_text(encoding="utf-8"))
 
     def write(self, run, ledger):
-        (run / "gates.json").write_text(json.dumps(ledger))
+        store(run / "gates.json", ledger)
 
     def check(self, run):
         return self.etk("check", str(run))
 
     def passing(self, ledger, g7=True):
-        ledger["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met"}]
+        ledger["acceptance_criteria"] = [{"id": "AC-1", "text": "code applies 10%", "status": "met",
+                                          "evidence": "npm test: discount.test.js 4 passed"}]
         for g in ledger["gates"]:
             ledger["gates"][g] = {"status": "PASS", "evidence": "checked carefully with evidence", "commands": []}
         for g in ("G3", "G4"):
@@ -809,10 +842,10 @@ class ReleaseLedgerTests(unittest.TestCase):
                 % (str(ETK), str(run)))
         r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", slow)
         self.assertIn("running: G3", r.stdout)
-        self.assertFalse((run / ".exec.running").exists())
+        self.assertEqual(list(run.glob(".exec.*.running")), [])
         victim = self.dir / "victim.txt"
         victim.write_text("keep me")
-        (run / ".exec.running").symlink_to(victim)
+        (run / ".exec.4242.running").symlink_to(victim)
         self.assertNotIn("running:", self.etk("status", str(run)).stdout)
         self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", "true")
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
@@ -874,7 +907,7 @@ class ReleaseLedgerTests(unittest.TestCase):
     def test_preflight_commit_and_nit_severity_are_accepted(self):
         run = self.ship_run()
         r = self.etk("preflight", "--action", "commit", str(run))
-        self.assertIn(r.returncode, (0, 1), r.stderr)
+        self.assertEqual(r.returncode, 2, r.stderr)  # preflight is for push and pr only
         led = self.ledger(run)
         led["findings"] = [{"id": "F1", "severity": "nit", "location": "a.py:1", "evidence": "long enough evidence",
                             "expected": "x", "actual": "y", "remediation": "z", "status": "open",
@@ -964,16 +997,16 @@ class ReleaseLedgerTests(unittest.TestCase):
         before = self.ledger(run)
         r = self.etk("exec", "G3", "--type", "test", "--run", str(run), "--", sys.executable, "-c", forge)
         self.assertEqual(r.returncode, 3)
-        self.assertIn("discarded", r.stderr)
+        self.assertIn("DISCARDED", r.stderr)
         led = self.ledger(run)
         for key in ("authorizations", "actions", "outcome", "acceptance_criteria", "findings"):
             self.assertEqual(led[key], before[key], key)
         self.assertNotIn("extra", led)
         self.assertEqual((led["gates"]["G1"]["status"], led["gates"]["G3"]["status"]), ("NOT_RUN", "NOT_RUN"))
-        # appended command records survive (nested exec); the real one comes last, another gate's is marked
+        # an unsigned write drops everything it added, command records too; exec's own record is kept
         self.assertEqual([(c["cmd"], c["exit_code"]) for c in led["gates"]["G3"]["commands"]],
-                         [("pytest", 0), (shlex.join([sys.executable, "-c", forge]), 3)])
-        self.assertEqual(led["gates"]["G4"]["commands"][0]["recorded_by"], "nested-exec")
+                         [(shlex.join([sys.executable, "-c", forge]), 3)])
+        self.assertEqual(led["gates"]["G4"]["commands"], [])
         if not can_symlink():
             return
         # a ledger the command corrupted or replaced with a symlink is restored, not followed
@@ -984,7 +1017,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
         self.assertFalse(gates.is_symlink())
-        self.assertEqual(len(self.ledger(run)["gates"]["G3"]["commands"]), 3)
+        self.assertEqual(len(self.ledger(run)["gates"]["G3"]["commands"]), 2)
 
     def test_future_date_limits_match(self):
         mods = {}
@@ -1100,7 +1133,7 @@ class ReleaseLedgerTests(unittest.TestCase):
         run, _ = self.init("--kind", "ship", "--complexity", "tiny", "--risk", "none")
         E = self.etk
         self.assertEqual(E("ac", "set", "--id", "AC-1", "--text", "same SKU twice adds the quantity", "--status", "met",
-                           str(run)).returncode, 0)
+                           "--evidence", "cart.test.js: adding SKU-1 twice gives quantity 2", str(run)).returncode, 0)
         # PASS without a recorded command is refused, and the message names the way out
         r = E("gate", "set", "G3", "--status", "PASS", "--evidence", "ran the suite directly", str(run))
         self.assertEqual(r.returncode, 2)

@@ -5,6 +5,7 @@ only found with its extension (`git.exe`), and `/bin/sh` is not a path Windows P
 """
 from __future__ import annotations
 
+import atexit
 import functools
 import os
 import shutil
@@ -15,6 +16,21 @@ import unittest
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+
+# Every etk process a test starts (or runs in-process) signs ledgers with a throwaway key, never the real
+# ~/.claude/etk/ledger.key. Set at import, so it is in os.environ before any test copies it into a child's
+# environment. One key per test process: this module can be imported as `support` and `tests.support`, and
+# test_ledger_release.py shares the same ETK_TEST_KEY_DIR convention.
+KEY_DIR = os.environ.get("ETK_TEST_KEY_DIR") or tempfile.mkdtemp(prefix="etk-test-key-")
+KEY_FILE = Path(KEY_DIR) / "ledger.key"
+if "ETK_TEST_KEY_DIR" not in os.environ:
+    os.environ["ETK_TEST_KEY_DIR"] = KEY_DIR
+    KEY_FILE.write_bytes(os.urandom(32))
+    atexit.register(shutil.rmtree, KEY_DIR, True)
+os.environ["ETK_KEY_FILE"] = str(KEY_FILE)
+# When the suite itself runs under `etk.sh exec` (selftest through exec), the exec marker would make every
+# `exec` a test starts record `nested-exec`: the tests decide that themselves.
+os.environ.pop("ETK_EXEC_PARENT", None)
 
 
 @functools.cache

@@ -10,8 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ledger_evidence import RED, Base
-from test_ledger_release import ETK, PROFILE, git, sh
+from test_ledger_release import ETK, PROFILE, data_dir, git, sh
 
 RED_LINE = " ".join(shlex.quote(w) for w in RED)
 
@@ -235,10 +236,7 @@ class SeveralBaselineTests(Base):
 class Release(Base):
     def setUp(self):
         super().setUp()
-        data = tempfile.TemporaryDirectory()
-        self.addCleanup(data.cleanup)
-        self.data = Path(data.name) / "plugins" / "data" / "etk"
-        self.data.mkdir(parents=True)
+        self.data = data_dir(self)
         self.profile("set", "deploy.targets", json.dumps([{"name": "staging", "kind": "manual", "production": False}]))
 
     def profile(self, *args):
@@ -392,7 +390,7 @@ class UnfulfilledReleaseTests(Release):
 
     def test_a_report_only_run_says_why_too(self):
         self.init("--kind", "review")
-        self.gate("G1", "G2", "G6")
+        self.gate("G2", "G6")  # a review run has no criteria of its own, so no G1 PASS
         self.allow("merge", "merge if it is clean")
         self.assertIn("merge was authorized", self.close().stderr)
         self.ok("skip", "--action", "merge", "--reason", "a review run cannot release; a ship run will")
