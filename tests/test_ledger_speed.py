@@ -35,7 +35,7 @@ print("\n@@" + json.dumps({"rc": rc, "spawns": calls}))
 
 class SpawnBudgetTests(Base):
     def spawns(self, *args):
-        r = subprocess.run([sys.executable, "-c", PROBE, str(ETK), *args], cwd=self.dir, capture_output=True,
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", PROBE, str(ETK), *args], cwd=self.dir, capture_output=True,
                            text=True, encoding="utf-8", timeout=60)
         out = json.loads(r.stdout.rsplit("@@", 1)[1])
         self.assertIn(out["rc"], (0, None), r.stdout + r.stderr)
