@@ -1191,7 +1191,9 @@ class LauncherPythonTests(unittest.TestCase):
             env = {"PATH": bin_path(self.bin, *([] if WINDOWS else ["/usr/bin", "/bin"])), "CLAUDE_PLUGIN_DATA": str(data)}
             t = subprocess.run([SH, "-x", str(script)], input='{"agent_type":"engineering-team:developer"}', env=env,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-            self.fail("cache dropped:\n" + "\n".join(t.stderr.splitlines()[-60:]))
+            lines = t.stderr.splitlines()
+            at = next((i for i, x in enumerate(lines) if "cache=" in x and "guard-python" in x), 0)
+            self.fail("cache dropped:\n" + "\n".join(lines[at:at + 90]))
         # without CLAUDE_PLUGIN_DATA nothing is read or written
         self.fake_python("python3", version_ok=False)
         self.fake_python("python3.13", version_ok=True)
