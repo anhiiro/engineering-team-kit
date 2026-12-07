@@ -1199,8 +1199,10 @@ class LauncherPythonTests(unittest.TestCase):
         data.mkdir()
         cache = data / "guard-python"
         env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(data), ETK_PYTHON=sys.executable)
+        proj = self.tmp / "proj"  # beside the data dir: a cache inside the project is never read
+        proj.mkdir()
         push = json.dumps({"agent_type": "engineering-team:developer", "tool_name": "Bash",
-                           "tool_input": {"command": "git push"}, "cwd": str(self.tmp)})
+                           "tool_input": {"command": "git push"}, "cwd": str(proj)})
         for planted in ("/bin/true", "/usr/bin/true"):
             if not os.path.exists(planted):
                 continue

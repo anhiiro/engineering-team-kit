@@ -2603,6 +2603,7 @@ class GuardCorpus(unittest.TestCase):
     @unittest.skipIf(WINDOWS, "a colon or a trailing dot names another file on Windows")
     def test_protected_entries_with_a_colon_or_trailing_dot(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests", prefix=".corpus-") as tmp:
+            (Path(tmp) / ".git").mkdir()  # its own project root, not this repository
             (Path(tmp) / ".claude").mkdir()
             (Path(tmp) / ".claude" / "engineering-team.json").write_text(
                 json.dumps({"protected_paths": ["data/a:b.csv", "data/rel.v1."]}), encoding="utf-8")
