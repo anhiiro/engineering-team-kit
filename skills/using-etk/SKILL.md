@@ -32,6 +32,11 @@ Read only the topic that matches the change.
 records a confirmed profile command; `exec G3 --type test -- <cmd>` runs and records any other
 command (asks permission).
 
+**Sessions** (in any project, with or without a run): work in short sessions; nobody needs to ask
+for a handoff. Each session keeps one checkpoint in `.etk/handoff/` (git-excluded), saved with
+`handoff save` as the start note below shows; the Stop hook asks once if a turn changed files
+without one. A new session gets the latest open checkpoint, checked against the repo.
+
 If another installed process plugin also applies (superpowers, for example), etk's process
 governs runs the user started with etk or `/engineering-team:team`; otherwise the user's choice
 wins. If the request is a question about etk, answer from this page and the files above; don't

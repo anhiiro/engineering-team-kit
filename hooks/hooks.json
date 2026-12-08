@@ -1,14 +1,14 @@
 {
-  "description": "SessionStart injects the one-page using-etk skill (and the names of docs/agent/*.md files, if any). PreToolUse runs on every tool call in every session: the main session and other plugins' agents pay only a `sh` start and leave at once; engineering-team subagents get the guard, which blocks push/deploy/destructive git, secret files, ledger writes and write-style MCP tools.",
+  "description": "SessionStart injects the one-page using-etk skill (and the names of docs/agent/*.md files, if any), plus the latest session checkpoint worth restoring. Stop asks the main session once for a checkpoint when the work tree changed since its last one; SessionEnd notes the end and flags unsaved work, without a model call. PreToolUse runs on every tool call in every session: the main session and other plugins' agents pay only a `sh` start and leave at once (a `handoff save|show` call of this plugin is allowed); engineering-team subagents get the guard, which blocks push/deploy/destructive git, secret files, ledger writes and write-style MCP tools.",
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
             "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
-            "timeout": 5
+            "timeout": 15
           }
         ]
       }
@@ -20,6 +20,28 @@
           {
             "type": "command",
             "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run-guard.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh\" handoff hook stop || true",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/etk.sh\" handoff hook end || true",
             "timeout": 10
           }
         ]
