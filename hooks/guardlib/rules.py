@@ -388,7 +388,7 @@ TOOL_HOME_FILES = (".claude.json",)
 GLOB_CAP = 256
 
 
-ETK_ENTRYPOINTS = {"etk.sh", "etk_run.py"}
+ETK_ENTRYPOINTS = {"etk.sh", "etk_run.py", "etk_handoff.py"}
 
 
 PROFILE_WRITES = {"set", "unset", "confirm", "remember"}

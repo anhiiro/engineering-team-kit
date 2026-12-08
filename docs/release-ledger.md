@@ -190,6 +190,9 @@ An imported entry with an existing `id` changes only its `status` and `resolutio
 `actual` or `remediation`, and a `--parent-finding` that names no other finding; it only warns about
 a location path that doesn't exist or a `--cycle` past the ledger's `cycles`. `spawns` entries are
 (`id`, `role`, `model`, `cycle`, `resumed`, `agent_id`, `at`); `phase_history` entries carry `cycle`.
+A `developer` spawn counts the earlier cycles that had a developer (not `--resumed`) as failed
+rounds: from 2 on, a non-opus model prints `ESCALATE: …` above the id; opus before that prints
+`NOTE: …`.
 `status`, `render` and `check` read the cycle limit as `max_cycles` raised by approved extensions.
 
 `act --action commit --exit 0` needs a `--ref` that `git rev-parse` resolves to a commit here, or

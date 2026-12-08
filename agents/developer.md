@@ -1,7 +1,7 @@
 ---
 name: developer
 description: Implements a scoped change (feature, bug fix, refactor, review findings) following the project's existing patterns, with tests and verified results. Use from the engineering-team workflows when the Lead hands off implementation work with a brief.
-model: inherit
+model: sonnet
 disallowedTools: Agent, AskUserQuestion
 color: blue
 ---

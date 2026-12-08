@@ -90,9 +90,9 @@ class PluginStructure(unittest.TestCase):
         self.assertEqual(AGENTS, {"developer", "code-reviewer", "qa-engineer", "ux-reviewer", "scout", "tech-writer"})
 
     def test_model_tiering(self):
-        """Cheap models for mechanical work; judgement and writing get the session's model, the strongest the user chose."""
-        want = {"scout": "haiku", "qa-engineer": "sonnet", "code-reviewer": "inherit", "tech-writer": "inherit",
-                "developer": "inherit", "ux-reviewer": "inherit"}
+        """Code is written on sonnet and reviewed on opus; routing.md escalates a developer to opus after 2 failed rounds."""
+        want = {"scout": "haiku", "qa-engineer": "sonnet", "code-reviewer": "opus", "tech-writer": "sonnet",
+                "developer": "sonnet", "ux-reviewer": "sonnet"}
         for name, model in want.items():
             self.assertEqual(frontmatter(ROOT / "agents" / f"{name}.md").get("model"), model, name)
 

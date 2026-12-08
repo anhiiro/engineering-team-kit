@@ -21,13 +21,13 @@ how to trigger it) and stop.
    hide it.
    Check whether the same mistake exists in sibling code paths, and mention them, but only
    fix them if they're clearly the same bug.
-4. **Size** per `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a tiny or standard fix without
-   a risk tag you do yourself; a risk-tagged standard fix or a large one goes to a developer.
+4. **Size** per `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`: a tiny fix you do yourself;
+   a standard or large one goes to a developer.
    A security-sensitive or data-corrupting bug carries a risk tag (full mode).
 5. **Fix** minimally. Run the reproduction test (now green) and the module's tests, recorded
    with `etk.sh verify` or `etk.sh exec`.
 6. **Review** (every fix but a tiny lean one): one fresh `code-reviewer`, or the full loop in
-   `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` when a developer implemented. Ask the
+   `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md` when the fix is risk-tagged or large. Ask the
    reviewer specifically: does the fix address the root cause, and could it break other
    callers?
 7. **Regression (G4):** the wider suite + lint/typecheck, once, before release (it may run in

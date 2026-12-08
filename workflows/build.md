@@ -22,11 +22,11 @@ report. Subagent reports are inputs you check, not facts. Read each file referen
 
 Staffing follows `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`:
 
-- **tiny**, or **standard** without a risk tag: implement it yourself, following the project's
-  patterns, with a test. You already have the context; a handoff would only lose it.
-- **standard** with a risk tag, or **large**: `engineering-team:developer` with a brief built
-  from `${CLAUDE_PLUGIN_ROOT}/workflows/briefs.md`; work that splits by files follows
-  `${CLAUDE_PLUGIN_ROOT}/workflows/parallel.md`.
+- **tiny**: implement it yourself, following the project's patterns, with a test. You already
+  have the context; a handoff would only lose it.
+- **standard** or **large**: `engineering-team:developer` (sonnet; opus after 2 failed rounds,
+  `routing.md` §Models) with a brief built from `${CLAUDE_PLUGIN_ROOT}/workflows/briefs.md`;
+  work that splits by files follows `${CLAUDE_PLUGIN_ROOT}/workflows/parallel.md`.
 
 When a developer reports back, look at `git diff --stat` and the key hunks yourself, and re-run
 its tests once with `etk.sh verify` (a self-reported result is not evidence; a run already
@@ -37,8 +37,9 @@ running it proves the feature.
 ## 3. Review → fix → re-test
 
 - **tiny** without a risk tag: self-review `git diff`.
-- **standard** without a risk tag: one fresh `engineering-team:code-reviewer`; you fix its
-  findings and a fresh reviewer verifies only the changed ones (`review-loop.md`, lean).
+- **standard** without a risk tag: one fresh `engineering-team:code-reviewer`; a fresh developer
+  fixes its findings (a one-or-two-line fix: you) and a fresh reviewer verifies only the
+  changed ones (`review-loop.md`, lean).
 - Everything else: the full loop in `${CLAUDE_PLUGIN_ROOT}/workflows/review-loop.md`.
 
 Triage findings into the ledger (`${CLAUDE_PLUGIN_ROOT}/quality/findings.md`). Hardening

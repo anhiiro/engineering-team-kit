@@ -1162,7 +1162,7 @@ def etk_program(words: list[str]) -> tuple[int, str] | None:
                         k += 1
                         value = words[k] if k < len(words) else ""
                     name = value.rsplit(".", 1)[-1].lower() + ".py"
-                    return (k, name) if name in {"etk_run.py", "etk_profile.py"} else None
+                    return (k, name) if name in {"etk_run.py", "etk_profile.py", "etk_handoff.py"} else None
                 k += 1 if value else 2
                 continue
         elif "c" in w[1:] and w[0] == "-":
@@ -1191,7 +1191,7 @@ def etk_name(words: list[str], k: int, run: tuple[int, str] | None) -> str:
     else:
         module = w if k and re.fullmatch(r"-[A-Za-z]*m|--module", words[k - 1]) else ""
     name = module.rsplit(".", 1)[-1].lower() + ".py"
-    return name if name in {"etk_run.py", "etk_profile.py"} else file_name(w)
+    return name if name in {"etk_run.py", "etk_profile.py", "etk_handoff.py"} else file_name(w)
 
 
 def shell_strings(prog: str, words: list[str], k: int) -> list[list[str]]:
@@ -1289,9 +1289,12 @@ def check_etk_state(words: list[str]) -> None:
         ran = run is not None and run[0] == k
         base = etk_name(words, k, run)
         rest = words[k + 1:]
-        if base == "etk.sh" and rest[:1] in (["profile"], ["run"]):
-            base, rest = ("etk_profile.py" if rest[0] == "profile" else "etk_run.py"), rest[1:]
-        if base == "etk_profile.py":
+        if base == "etk.sh" and rest[:1] in (["profile"], ["run"], ["handoff"]):
+            base, rest = {"profile": "etk_profile.py", "run": "etk_run.py", "handoff": "etk_handoff.py"}[rest[0]], rest[1:]
+        if base == "etk_handoff.py":  # session checkpoints are the Lead's; a subagent may only read one
+            sub = next((x for x in rest if not x.startswith("-")), "")
+            hit = sub != "show" if ran else sub in {"save", "hook", "allow"}
+        elif base == "etk_profile.py":
             hit = any(x in PROFILE_WRITES for x in rest)  # `--data DIR` can sit anywhere: any write verb counts
         elif base == "etk_run.py":
             sub = next((x for x in rest[rest[:1] == ["run"]:] if not x.startswith("-")), "")

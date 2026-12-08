@@ -155,7 +155,10 @@ CARD = [
     ("intake", "test", "etk.sh run phase test"),
     ("plan", "", 'guesses: etk.sh run decide --id D1 --level L1 --question "<what you chose>" --status autonomous'),
     ("plan", "", "etk.sh run phase implement"),
-    ("implement", "", "make the change, then test: " + VERIFY),
+    ("implement", "tiny", "make the change, then test: " + VERIFY),
+    ("implement", "!tiny", "brief a developer (sonnet; opus after 2 failed rounds), then "
+                           "etk.sh run spawn --role developer --model <m>"),
+    ("implement", "!tiny", "test its work: " + VERIFY),
     ("implement", "self", "etk.sh run phase review (self-review)"),
     ("implement", "!self", "etk.sh run phase review"),
     ("review", "self", 'self-review the diff: etk.sh run gate set G2 --status PASS --evidence "self-review: <what>"'),
@@ -3033,11 +3036,21 @@ def cmd_note(a) -> int:
     return update_ledger(a.path, change)
 
 
+def failed_developer_rounds(spawns: list, cycles) -> int:
+    """Developer rounds that didn't pass: the cycles before this one that had a developer, since each went back to
+    implement after its tests or its review."""
+    if type(cycles) is not int:
+        return 0
+    return len({x.get("cycle") for x in spawns if isinstance(x, dict) and x.get("role") == "developer"
+                and not x.get("resumed") and type(x.get("cycle")) is int and x["cycle"] < cycles})
+
+
 def cmd_spawn(a) -> int:
-    made = []
+    made, failed = [], []
 
     def change(led):
         spawns = ledger_list(led, "spawns")
+        failed.append(failed_developer_rounds(spawns, led.get("cycles")))
         entry = {"id": next_id(spawns, "S"), "role": a.role, "model": a.model,
                  "cycle": led.get("cycles", 0) if a.cycle is None else a.cycle, "resumed": a.resumed, "at": now_iso()}
         if a.agent_id:
@@ -3046,6 +3059,14 @@ def cmd_spawn(a) -> int:
         made.append(entry["id"])
         return f"spawn {entry['id']}: {a.role} on {a.model}" + (" (resumed)" if a.resumed else "")
     rc = update_ledger(a.path, change)
+    if a.role == "developer" and not a.resumed:
+        opus = "opus" in a.model.lower()
+        if failed[0] >= 2 and not opus:
+            print(f"ESCALATE: {failed[0]} developer rounds didn't pass; spawn the next developer on opus "
+                  '(model "opus")')
+        elif opus and failed[0] < 2:
+            print("NOTE: developer on opus before 2 failed rounds; routing.md uses sonnet first, unless the "
+                  "project config or profile sets models.developer")
     print(made[0])  # alone on the last line, for `gate set --ref`
     return rc
 
@@ -3108,6 +3129,9 @@ def cmd_status(a) -> int:
               f"`run close --outcome INCOMPLETE|BLOCKED --reason \"...\"`")
     if getattr(a, "card", False) and not tampered:
         print_card(led)
+        if led.get("phase") == "implement" and "tiny" not in card_tags(led) and \
+                failed_developer_rounds(led.get("spawns") if isinstance(led.get("spawns"), list) else [], led.get("cycles")) >= 2:
+            print("- next developer: opus (2 developer rounds didn't pass; routing.md §Models)")
     return 1 if tampered else 0
 
 

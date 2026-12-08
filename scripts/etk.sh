@@ -10,6 +10,8 @@
 #                              run a command and record its real exit code in the ledger
 #   etk.sh verify <gate...> --name <name> --data <dir> [--type <t>] [--timeout <d>] [--run <dir>]
 #                              run the workflow profile's confirmed `commands.<name>` through `exec`
+#   etk.sh handoff save|show|hook|allow
+#                              session checkpoints (.etk/handoff/), and the Stop/SessionEnd/SessionStart hooks
 # `exec` and `verify` are their own entry points on purpose: the skills pre-approve `etk.sh run:*`,
 # and a pre-approved `run exec` would let any command skip the permission prompt. `verify` runs only
 # a command the developer confirmed in their profile, so the skills may pre-approve it.
@@ -49,7 +51,8 @@ case ${1:-} in
   exec) script=$dir/etk_run.py ;;
   verify) script=$dir/etk_profile.py ;;
   profile) script=$dir/etk_profile.py ;;
-  *) echo "usage: etk.sh discover | run <args> | exec <gate> --type <t> -- <cmd> | verify <gate...> --name <name> --data <dir> | profile <sub> --data <dir>" >&2; exit 2 ;;
+  handoff) script=$dir/etk_handoff.py ;;
+  *) echo "usage: etk.sh discover | run <args> | handoff save|show|hook | exec <gate> --type <t> -- <cmd> | verify <gate...> --name <name> --data <dir> | profile <sub> --data <dir>" >&2; exit 2 ;;
 esac
 # etk_profile.py runs `verify` only when ETK_ENTRY says this launcher was called as `etk.sh verify`:
 # `etk.sh profile verify` (or `profile --data D verify`) must not ride on a `profile:*` pre-approval.

@@ -3,6 +3,37 @@
 All notable changes to this plugin. Versions follow semver; the version in
 `.claude-plugin/plugin.json` is what installed copies pin to.
 
+## Unreleased
+
+### Models
+
+- Code on sonnet, review on opus: `developer`, `qa-engineer`, `ux-reviewer` and `tech-writer`
+  default to sonnet, `code-reviewer` to opus, `scout` stays haiku (project config or profile
+  `models` still override). A lean `standard` change now goes to one sonnet `developer` instead of
+  the Lead; `tiny` stays with the Lead.
+- After 2 failed developer rounds (cycles sent back to implement) the next developer runs on opus:
+  `run spawn --role developer` prints `ESCALATE:` then, and `NOTE:` for opus any earlier.
+
+### Session handoff
+
+- Every session keeps one checkpoint in `.etk/handoff/<session>.json` (git-excluded; one file per
+  session, so concurrent sessions never overwrite each other). `etk.sh handoff save --session ID`
+  takes only the keys that changed, as JSON on stdin (objective, done, checks, remaining, pending
+  decisions with options and a recommendation, next, files, refs…); `handoff show` prints a card.
+  A session that continues one says `"continues": true` and takes it over instead of adding a summary.
+- SessionStart restores the latest open checkpoint (about 1,500 tokens at most), checked against the
+  repo (branch, HEAD, changed files, interrupted, possibly still live), with the etk run's state, and
+  tells the model to ask pending decisions with AskUserQuestion only if the user continues that work.
+- Stop asks the main session once for a checkpoint when the work tree (or the live run) changed since
+  its last one; never on `stop_hook_active`, never twice for the same state. SessionEnd records the
+  end and flags unsaved changes as interrupted, with no model call; a session that changed nothing
+  leaves no file.
+- The PreToolUse hook allows the main session's exact `handoff save|show` command; subagents may only
+  `show`.
+- Only in git work trees (nothing is written into a plain folder). Checkpoints are signed with the local
+  ledger key: one planted in the repository (or edited by hand), dated in the future, or a run
+  ledger that isn't this machine's signed one is never shown to the model. A checkpoint with a pending decision is never pruned or hidden.
+
 ## 0.9.0
 
 ### Behaviour changes to check when upgrading

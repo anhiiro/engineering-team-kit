@@ -13,8 +13,8 @@
    `etk.sh verify` or `exec` recorded; re-run a developer's self-reported result once. A
    baseline first only in full mode or when the first targeted run fails. Run the feature for
    real early: it finds more than a second review round does.
-5. **One review loop** (`workflows/review-loop.md`), at most 3 cycles. Reviewers report, the
-   implementer (the Lead in lean mode, else a developer) fixes, a fresh reviewer verifies.
+5. **One review loop** (`workflows/review-loop.md`), at most 3 cycles. Reviewers report, a fresh
+   developer fixes (a one-or-two-line fix: the Lead), a fresh reviewer verifies.
 6. **Record with commands, as it happens** (the ledger is signed; a hand-edited `gates.json`
    is refused): `run ac`, `run finding`, `run gate`, `run phase`; `run close` ends a run,
    finished or not, and runs the final check. `etk.sh verify` and `exec` record tests with

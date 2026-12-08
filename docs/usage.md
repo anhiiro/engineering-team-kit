@@ -73,8 +73,8 @@ also just ask: "use etk to fix this".
 What you'll see:
 
 1. A short restatement of the goal and 1–7 acceptance criteria (with any assumptions).
-2. The size it picked and why. Tiny: the Lead alone. Standard: the Lead implements and one
-   fresh reviewer checks. Large, or anything touching auth, money, migrations, security or
+2. The size it picked and why. Tiny: the Lead alone. Standard: a developer agent implements
+   and one fresh reviewer checks. Large, or anything touching auth, money, migrations, security or
    user data: developer agents and the full review loop.
 3. One status line per phase, then the developer, reviewer and QA/UX agents' findings the
    Lead accepted or rejected and why.

@@ -77,10 +77,11 @@ Only `team` can be started by Claude on its own; the others, `init` included, ru
 ## How it works
 
 - **Sizing.** One or two obvious files: the Lead does it and reviews its own diff. A
-  standard change: the Lead implements it and one fresh reviewer checks. Large or
+  standard change: a developer agent (sonnet) implements it and one fresh reviewer (opus)
+  checks. Large or
   security-sensitive work: developer agents plus independent reviewers; several independent
   parts get a contract first, then parallel developers. ([routing](workflows/routing.md))
-- **Review loop.** Findings go back to whoever implemented (the Lead, or a fresh developer)
+- **Review loop.** Findings go back to a fresh developer (the Lead fixes tiny changes and one-or-two-line findings)
   and a fresh reviewer verifies the fix, for up to `max_cycles` rounds (3 by default), then
   it escalates to you.
   ([review loop](workflows/review-loop.md))

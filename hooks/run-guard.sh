@@ -8,6 +8,13 @@
 input=$(cat)
 case "$input" in
   *'"agent_type"'*'engineering-team:'*) ;;
+  *'"agent_type"'*) exit 0 ;;
+  *'etk.sh'*' handoff s'*)
+    # The main session saving or showing its checkpoint: allowed when the command is exactly that
+    # (scripts/etk_handoff.py `allow` decides; anything else gets no answer and the user's rules apply).
+    here0=${0%/*}; [ "$here0" = "$0" ] && here0=.
+    printf '%s' "$input" | /bin/sh "$here0/../scripts/etk.sh" handoff allow 2>/dev/null
+    exit 0 ;;
   *) exit 0 ;;
 esac
 # Only absolute PATH entries (a literal `~/...` is expanded): an empty or relative one (`.`, `bin`)

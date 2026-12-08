@@ -673,6 +673,58 @@ class FewerCallsTests(Base):
         self.assertEqual(self.ok("spawn", "--role", "code-reviewer", "--model", "opus").stdout.splitlines()[-1], "S1")
         self.assertEqual(self.ok("spawn", "--role", "qa", "--model", "sonnet").stdout.splitlines()[-1], "S2")
 
+    def test_spawn_escalates_the_developer_to_opus_after_two_failed_rounds(self):
+        self.init()
+        out = self.ok("spawn", "--role", "developer", "--model", "sonnet").stdout
+        self.assertNotIn("ESCALATE", out)
+        for cycle in (1, 2):
+            self.ok("phase", "review")
+            self.ok("phase", "implement")  # back from review: the round didn't pass
+            self.assertEqual(self.ledger()["cycles"], cycle)
+            out = self.ok("spawn", "--role", "developer", "--model", "sonnet").stdout
+            self.assertEqual("ESCALATE" in out, cycle == 2, out)
+        self.assertIn("ESCALATE: 2 developer rounds didn't pass", out)
+        self.assertEqual(out.splitlines()[-1], "S3")
+        out = self.ok("spawn", "--role", "developer", "--model", "claude-opus-4", "--resumed").stdout
+        self.assertNotIn("ESCALATE", out)
+        out = self.ok("spawn", "--role", "developer", "--model", "opus").stdout
+        self.assertNotIn("ESCALATE", out)
+        self.assertNotIn("NOTE", out)
+        self.assertEqual(out.splitlines()[-1], "S5")
+
+    def test_implement_card_names_opus_before_the_third_developer_is_spawned(self):
+        self.init()
+        self.ok("spawn", "--role", "developer", "--model", "sonnet")
+        self.ok("phase", "review")
+        out = self.ok("phase", "implement").stdout
+        self.assertNotIn("next developer: opus", out)
+        self.ok("spawn", "--role", "developer", "--model", "sonnet")
+        self.ok("phase", "review")
+        self.assertIn("next developer: opus", self.ok("phase", "implement").stdout)
+
+    def test_spawn_notes_an_early_opus_developer(self):
+        self.init()
+        out = self.ok("spawn", "--role", "developer", "--model", "opus").stdout
+        self.assertIn("NOTE: developer on opus before 2 failed rounds", out)
+        self.assertEqual(out.splitlines()[-1], "S1")
+        out = self.ok("spawn", "--role", "code-reviewer", "--model", "opus").stdout
+        self.assertNotIn("NOTE", out)
+        self.ok("spawn", "--role", "developer", "--model", "sonnet")
+        self.ok("spawn", "--role", "developer", "--model", "sonnet")  # the same round twice is one failure at most
+        self.ok("phase", "review")
+        self.ok("phase", "implement")
+        out = self.ok("spawn", "--role", "developer", "--model", "sonnet").stdout
+        self.assertNotIn("ESCALATE", out)
+
+    def test_card_sends_non_tiny_work_to_a_developer(self):
+        led = {"kind": "build", "complexity": "standard", "risk": [], "mode": "lean", "phase": "implement"}
+        card = "\n".join(etk_run.card_lines(led))
+        self.assertIn("run spawn --role developer", card)
+        self.assertNotIn("make the change", card)
+        card = "\n".join(etk_run.card_lines(dict(led, complexity="tiny")))
+        self.assertIn("make the change", card)
+        self.assertNotIn("--role developer", card)
+
     def test_close_checks_renders_and_keeps_lessons(self):
         self.settled()
         self.ok("gate", "set", "G7", "--status", "NOT_APPLICABLE", "--evidence", "user said to leave it uncommitted")

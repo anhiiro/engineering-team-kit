@@ -4,10 +4,8 @@ implement → review → findings → fix → re-test → re-review → gates. O
 findings fixed + a fresh reviewer re-checks. `run phase implement` after a review or test phase
 increments `cycles` by itself.
 
-**Lean mode** (`standard` without a risk tag, `routing.md`): the Lead implemented, so the Lead
-also fixes. Steps 1, 2, 4 and 5 still apply; step 3 is "the Lead fixes the batch", and the
-re-reviewer gets only the changed findings and their diff. The full loop below, with a developer
-fixing, is for risk-tagged and `large` runs.
+**Lean mode** (`standard` without a risk tag, `routing.md`): a `developer` implemented, so
+all steps apply; the re-reviewer gets only the changed findings and their diff.
 
 ## Steps
 
@@ -22,11 +20,12 @@ fixing, is for risk-tagged and `large` runs.
    - Resolve conflicts: project rules > ACs > reviewer preference. Write the reason.
    - **Tie-breaker.** If the implementer disputes a critical/high finding and the evidence
      doesn't settle it, spawn one more reviewer on a *different* model than the first (pass
-     `model`, e.g. `sonnet` when the session runs Opus) with both arguments and the code. If
+     `model`, e.g. `sonnet` when the first ran on opus) with both arguments and the code. If
      it's still unclear, ask the user.
 3. **Fix.** Send open critical/high/medium findings to a developer as one batch: a **fresh**
    one with the original brief + the findings, because a long-lived agent carries its own blind
-   spots forward. Small fixes: the Lead may fix directly. The developer returns, per finding,
+   spots forward. On sonnet; after 2 failed developer rounds, on opus (`routing.md` §Models).
+   A one-or-two-line fix: the Lead may make it directly. The developer returns, per finding,
    `fixed` (what changed + test) or `disputed` (evidence). A new finding in the same family as
    a fixed one: write a state matrix (states × paths → expected) into this brief and the next
    reviewer's, who checks every cell.
