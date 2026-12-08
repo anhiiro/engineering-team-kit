@@ -38,13 +38,14 @@ class Repo:
         subprocess.run(["git", "commit", "-qm", "init"], cwd=self.path, check=True)
 
     def run(self, *args, stdin: str = "") -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(HANDOFF), *args], cwd=self.path, input=stdin,
-                              capture_output=True, text=True, timeout=60)
+        env = {**os.environ, "ETK_HANDOFF_DEBUG": "1"}
+        return subprocess.run([sys.executable, str(HANDOFF), *args], cwd=self.path, input=stdin, env=env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
 
     def hook(self, event: str, sid: str, **extra) -> str:
         h = {"session_id": sid, "cwd": str(self.path), **extra}
         out = self.run("hook", event, stdin=json.dumps(h))
-        assert out.returncode == 0, out.stderr
+        assert out.returncode == 0 and not out.stderr, out.stderr  # ETK_HANDOFF_DEBUG shows a swallowed error
         return out.stdout.strip()
 
     def save(self, sid: str, data: dict) -> subprocess.CompletedProcess:
@@ -265,7 +266,7 @@ class HandoffTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
         out = subprocess.run([SH, str(ROOT / "hooks" / "session-start.sh")], cwd=r.path, env=env,
                              input=json.dumps({"session_id": B, "cwd": str(r.path), "source": "startup"}),
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
         ctx = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("etk is installed", ctx)
         self.assertIn("from the shell hook", ctx)
@@ -374,14 +375,18 @@ class HandoffTest(unittest.TestCase):
     def test_held_lock_never_costs_the_session_start(self):
         r = self.r
         r.hook("start", A, source="startup")
-        import fcntl
         fd = os.open(r.path / ".etk" / "handoff" / ".lock", os.O_RDWR)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
             out = subprocess.run([SH, str(ROOT / "hooks" / "session-start.sh")], cwd=r.path, env=env,
                                  input=json.dumps({"session_id": B, "cwd": str(r.path), "source": "startup"}),
-                                 capture_output=True, text=True, timeout=10)
+                                 capture_output=True, text=True, encoding="utf-8", timeout=10)
         finally:
             os.close(fd)
         self.assertIn("etk is installed", out.stdout)
@@ -405,7 +410,7 @@ class HandoffTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
         out = subprocess.run([SH, str(ROOT / "hooks" / "session-start.sh")], cwd=r.path, env=env,
                              input=json.dumps({"session_id": C, "cwd": str(r.path), "source": "fork"}),
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
         ctx = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(C, ctx)
         self.assertNotIn("in one page", ctx)          # not the using-etk page again
@@ -431,7 +436,7 @@ class HandoffTest(unittest.TestCase):
         r = self.r
         out = subprocess.run([sys.executable, str(ROOT / "scripts" / "etk_run.py"), "init", "real task",
                               "--kind", "ship", "--complexity", "tiny", "--ac", "it works"],
-                             cwd=r.path, capture_output=True, text=True, timeout=60)
+                             cwd=r.path, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("IN_PROGRESS", r.hook("start", A, source="startup"))
 

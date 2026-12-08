@@ -707,6 +707,11 @@ def hook_allow(h: dict) -> str | None:
 
 
 def main(argv: list[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):  # cards hold …, → and –: never fail on a Windows code page
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     args = argv[1:]
     if args[:1] == ["hook"] or args[:1] == ["allow"]:
         # A hook never fails the session: any error means "no opinion", exit 0, nothing on stdout. Short waits:
@@ -729,7 +734,9 @@ def main(argv: list[str]) -> int:
             if out:
                 print(out)
         except (Exception, SystemExit):  # noqa: BLE001  (etk_run.refuse exits; a hook must not)
-            pass
+            if os.environ.get("ETK_HANDOFF_DEBUG"):
+                import traceback
+                traceback.print_exc()
         return 0
     sid = None
     if "--session" in args:
