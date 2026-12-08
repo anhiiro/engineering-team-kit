@@ -30,8 +30,9 @@ All notable changes to this plugin. Versions follow semver; the version in
   leaves no file.
 - The PreToolUse hook allows the main session's exact `handoff save|show` command; subagents may only
   `show`.
-- Only in git work trees (nothing is written into a plain folder). A checkpoint git tracks, or one
-  dated in the future, is never read. A checkpoint with a pending decision is never pruned or hidden.
+- Only in git work trees (nothing is written into a plain folder). Checkpoints are signed with the local
+  ledger key: one planted in the repository (or edited by hand), dated in the future, or a run
+  ledger that isn't this machine's signed one is never shown to the model. A checkpoint with a pending decision is never pruned or hidden.
 
 ## 0.9.0
 

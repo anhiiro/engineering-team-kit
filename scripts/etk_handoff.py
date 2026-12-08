@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -97,16 +98,32 @@ def handoff_dir(root: Path) -> Path:
     return root / ".etk" / "handoff"
 
 
+def own_ledger(root: Path, name: str | None) -> dict | None:
+    """A run ledger this machine's etk wrote: a real (not linked) file, signed with the local ledger key. A
+    ledger that came with the repository, or was edited by hand, is never shown to the model."""
+    if not name or not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+        return None
+    g = root / ".etk" / "runs" / name / "gates.json"
+    try:
+        if any(etk_run.is_link(x) for x in (root / ".etk", g.parent.parent, g.parent, g)):
+            return None
+        led = json.loads(g.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(led, dict) or not etk_run.is_signed(led) or etk_run.integrity(g, led) is not None:
+        return None
+    return led
+
+
 def live_run(root: Path) -> tuple[str, dict] | None:
     """The run `.etk/current` names, with its ledger, while it is IN_PROGRESS."""
     try:
-        name = (root / ".etk" / "current").read_text(encoding="utf-8-sig").strip()
-        if not name or re.search(r"[\\/]", name) or name in (".", ".."):
-            return None
-        led = json.loads((root / ".etk" / "runs" / name / "gates.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        f = root / ".etk" / "current"
+        name = None if etk_run.is_link(f) else f.read_text(encoding="utf-8-sig").strip()
+    except OSError:
         return None
-    return (name, led) if isinstance(led, dict) and led.get("outcome") == "IN_PROGRESS" else None
+    led = own_ledger(root, name)
+    return (name, led) if led is not None and led.get("outcome") == "IN_PROGRESS" else None
 
 
 def tree_state(root: Path) -> dict:
@@ -151,22 +168,36 @@ def cp_path(d: Path, sid: str) -> Path:
     return d / f"{sid}.json"
 
 
+def mac(data: dict, key: bytes) -> str:
+    return hmac.new(key, b"handoff:" + etk_run.canonical(data), hashlib.sha256).hexdigest()
+
+
 def load(p: Path) -> dict | None:
+    """A checkpoint this machine's etk wrote, signed with the local ledger key (outside the repository). One
+    planted in the work tree, by a clone or a commit under any spelling, fails the check and is never read."""
     try:
         if etk_run.is_link(p):
             return None
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) and data.get("v") == 1 else None
+    if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("mac"), str):
+        return None
+    key = etk_run.ledger_key()
+    if key is None or not hmac.compare_digest(data["mac"], mac(data, key)):
+        return None
+    data.pop("mac")
+    return data
 
 
 def write(p: Path, data: dict) -> None:
     """Atomic: a reader sees the old checkpoint or the new one, never half of one."""
+    signed = {k: v for k, v in data.items() if k != "mac"}
+    signed["mac"] = mac(signed, etk_run.ledger_key(create=True))
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".cp.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
+            json.dump(signed, f, ensure_ascii=False, indent=1)
         etk_run.replace_file(tmp, p)
     finally:
         if os.path.exists(tmp):
@@ -404,13 +435,8 @@ def cmd_save(sid: str, text: str, cwd: str | None = None) -> str:
 # --- show ----------------------------------------------------------------------------------------------
 
 def run_summary(root: Path, name: str | None) -> str | None:
-    if not name or not re.fullmatch(r"[\w.-]+", name):
-        return None
-    try:
-        led = json.loads((root / ".etk" / "runs" / name / "gates.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(led, dict):
+    led = own_ledger(root, name)
+    if led is None:
         return None
     if led.get("outcome") != "IN_PROGRESS":
         return f"etk run {name}: closed, {led.get('outcome')}"
