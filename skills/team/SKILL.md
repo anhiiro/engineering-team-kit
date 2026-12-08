@@ -34,8 +34,9 @@ detail. Ledger commands use the newest run: pass no run directory unless two run
 no shell variables, `cd` or `&&` chains (they can't be pre-approved).
 
 **Who does what** (`${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`): `tiny`, you implement and
-self-review; `standard`, you implement and one fresh `code-reviewer` reviews; risk-tagged
-`standard` or `large`, `developer` subagents and the full review loop. A risk tag always means
+self-review; `standard`, one `developer` (sonnet) implements and one fresh `code-reviewer`
+(opus) reviews; risk-tagged `standard` or `large`, `developer` subagents and the full review
+loop. A developer goes to opus only after 2 failed rounds. A risk tag always means
 fresh reviewers plus a security lens, never a self-review.
 
 ## Phases

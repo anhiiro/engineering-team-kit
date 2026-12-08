@@ -13,7 +13,7 @@ Session chính sẽ đóng vai **Lead** và làm lần lượt các việc sau:
 - đọc rule của project (CLAUDE.md, skills, agents, tài liệu kiến trúc) và viết tiêu chí nghiệm thu
 - tự đánh giá độ lớn của task:
   - **nhỏ** (`tiny`): Lead tự làm và tự review diff
-  - **vừa** (`standard`): Lead tự làm, rồi một reviewer độc lập mới kiểm tra; nếu có rủi ro (auth, tiền, migration, bảo mật, dữ liệu người dùng) thì giao cho developer và chạy vòng review đầy đủ
+  - **vừa** (`standard`): một developer (sonnet) làm, rồi một reviewer độc lập mới (opus) kiểm tra; nếu có rủi ro (auth, tiền, migration, bảo mật, dữ liệu người dùng) thì chạy vòng review đầy đủ
   - **lớn** (`large`): chốt contract trước, sau đó nhiều developer làm song song, mỗi người trong một git worktree riêng
 - chạy vòng review → sửa → test lại, tối đa 3 vòng
 - ghi kết quả 6 quality gate kèm bằng chứng
@@ -64,7 +64,7 @@ Cách ghim version, cài cho cả team, nâng cấp, rollback và gỡ cài đ�
 - Quy tắc quan trọng được kiểm tra bằng script (`run close` chạy bước kiểm tra cuối, ledger có chữ ký nên sửa tay sẽ bị từ chối, guard hook), không chỉ viết bằng lời.
 - Rule của project là ưu tiên cao nhất trong phạm vi của nó. Plugin chỉ áp dụng rule Shopify khi phát hiện project thật sự là Shopify.
 - Chỉ Lead mới commit/push/merge/deploy, theo workflow profile của bạn và lời cho phép trong cuộc trò chuyện; subagent không bao giờ làm. Không đụng vào thay đổi chưa commit của bạn.
-- Mỗi vai trò dùng model phù hợp: `scout` (haiku) tìm file và xuất dữ liệu, `qa-engineer` (sonnet) chạy test và chạy thử, còn `developer`, `code-reviewer`, `ux-reviewer` và `tech-writer` dùng model của phiên (model mạnh nhất bạn đã chọn). Có thể đổi bằng `models` trong config.
+- Mỗi vai trò dùng model phù hợp: `scout` (haiku) tìm file và xuất dữ liệu, `qa-engineer` (sonnet) chạy test và chạy thử, `code-reviewer` (opus) review, còn `developer`, `ux-reviewer` và `tech-writer` dùng sonnet. Developer chỉ chuyển sang opus khi đã 2 vòng không pass. Có thể đổi bằng `models` trong config.
 - Test chứng minh code, chạy thật mới chứng minh tính năng: developer và QA chạy thử thay đổi và ghi bằng chứng `runtime`.
 - Mỗi lỗi từ mức medium có đề xuất `hardening`, tức kiểm tra tự động rẻ nhất để lỗi đó không lặp lại. Chỉ đề xuất, bạn quyết định có áp dụng hay không.
 - Nếu không có trình duyệt (Playwright MCP hoặc Claude in Chrome), G5 sẽ là `BLOCKED`. Cách cài: `claude mcp add playwright -- npx @playwright/mcp@latest`. Xem [limitations.md](limitations.md).

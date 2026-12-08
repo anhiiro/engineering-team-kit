@@ -27,7 +27,7 @@ and then works through it without checking in.
 | Phase | What happens |
 |---|---|
 | intake | Load your profile (and ask what's missing, once, unless `init` already did), size the task, open the ledger, note the permissions your request already gives |
-| implement | Same as `workflows/build.md`, `fix.md` or `improve-ui.md`: the Lead itself for tiny and standard changes, developer agents for large or risk-tagged ones |
+| implement | Same as `workflows/build.md`, `fix.md` or `improve-ui.md`: the Lead itself for tiny changes, developer agents (sonnet; opus after 2 failed rounds) for the rest |
 | review, test | A fresh reviewer and QA run the review loop until gates G1–G6 pass, or `max_cycles` is reached |
 | release | Commit only this run's files, push the current branch, open a PR or merge, tag |
 | deploy | Run the target you named, then its verify step |

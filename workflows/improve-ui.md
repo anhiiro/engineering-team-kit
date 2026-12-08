@@ -20,7 +20,7 @@ and after.
    user didn't ask about. If a change alters product behavior or branding, ask first. Size the
    change with `${CLAUDE_PLUGIN_ROOT}/workflows/routing.md`; markup/style only in 1-2 files, not
    security-sensitive, is tiny.
-5. **Implement.** Tiny or standard without a risk tag → yourself. Otherwise
+5. **Implement.** Tiny → yourself. Otherwise
    `engineering-team:developer` with the ACs, the design-system constraints and the baseline
    findings. Reuse existing components and tokens; no one-off colors or spacing values.
 6. **Verify.** A fresh `engineering-team:ux-reviewer` re-walks the same journey at the same

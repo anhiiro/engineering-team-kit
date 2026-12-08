@@ -11,11 +11,11 @@ skills/                commands; the main session runs them as Lead
   team/ using-etk/ retro/ readme/ init/   team is the one work command; build, fix, review, test, ui live in workflows/
 agents/                subagents the Lead spawns as engineering-team:<name>
   scout.md             haiku; read-only fact gathering and run-data export
-  developer.md         session model; full tools except Agent
-  code-reviewer.md     session model; read-only (no Edit/Write), no Agent; lenses
+  developer.md         sonnet (opus after 2 failed rounds); full tools except Agent
+  code-reviewer.md     opus; read-only (no Edit/Write), no Agent; lenses
   qa-engineer.md       sonnet; no Edit (may Write new test files), no Agent
-  ux-reviewer.md       session model; read-only, inherits MCP tools so it can use a browser
-  tech-writer.md       session model; Markdown only, verifies every claim against the code
+  ux-reviewer.md       sonnet; read-only, inherits MCP tools so it can use a browser
+  tech-writer.md       sonnet; Markdown only, verifies every claim against the code
 workflows/             reference docs the Lead reads at the step that needs them
   discovery.md routing.md briefs.md review-loop.md parallel.md project-memory.md
   decisions.md (when to ask) profile.md (onboarding) ship.md (commit/push/PR/deploy)
@@ -82,14 +82,13 @@ other plugins behave.
 3. **Size + ledger.** `etk_run.py init` with the ACs; it prints a "Next:" card with the
    commands for this kind, size, risk and phase. A baseline test run only in full mode, or
    when the first targeted test run fails.
-4. **Build.** Tiny or standard without a risk tag: the Lead. Otherwise `developer` with a
-   brief. Large or full mode across
+4. **Build.** Tiny: the Lead. Otherwise `developer` with a brief. Large or full mode across
    independent modules: plan.md (contract + file-disjoint workstreams) → worktree developers →
    integrate with plain `git apply` after checking the files are untouched (no commits,
    nothing staged).
 5. **Review loop.** Fresh reviewer (+ a security-lens reviewer when it matters, +QA,
-   +UX in parallel) → Lead triages findings → the Lead (lean standard) or a fresh developer
-   fixes → re-test → fresh reviewer verifies. Max 3 cycles. Disputed critical/high findings get a tie-breaker
+   +UX in parallel) → Lead triages findings → a fresh developer (or the Lead, for a
+   one-or-two-line fix) fixes → re-test → fresh reviewer verifies. Max 3 cycles. Disputed critical/high findings get a tie-breaker
    on a different model.
 5b. **Run it.** The developer and QA drive the change for real and record `runtime`
    commands; the checker warns on a non-tiny build without any.
@@ -101,10 +100,10 @@ other plugins behave.
 
 ## Model tiering
 
-Agent frontmatter sets a default `model` per role (haiku for the scout, sonnet for QA, the
-session's model for building, review, UX and writing, so judgement runs on the strongest
-model you chose). Project config
-`models` overrides it, and the Lead passes `model` when spawning. Rationale: mechanical
+Agent frontmatter sets a default `model` per role: haiku for the scout, opus for the code
+reviewer, sonnet for everyone else. Code is written on sonnet and reviewed on opus; after 2
+failed developer rounds the next developer runs on opus, and `run spawn` prints that reminder.
+Project config `models` overrides it, and the Lead passes `model` when spawning. Rationale: mechanical
 work (finding files, exporting data, running suites) is fine on a fast model; finding
 real bugs and writing durable docs is where accuracy pays.
 
